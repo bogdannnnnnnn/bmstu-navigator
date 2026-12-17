@@ -1,0 +1,491 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>journey-map · dev</title>
+<style>
+  @font-face { font-family: 'Onest'; src: url('assets/fonts/onest/onest-400.ttf') format('truetype'); font-weight: 400; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('assets/fonts/onest/onest-500.ttf') format('truetype'); font-weight: 500; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('assets/fonts/onest/onest-600.ttf') format('truetype'); font-weight: 600; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('assets/fonts/onest/onest-700.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; background: #F2F5FA; color: #152037; font-family: 'Onest', system-ui, -apple-system, 'Segoe UI', sans-serif; overflow: hidden; }
+  header { flex: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 12px; background: #fff; border-bottom: 1px solid #DCE4F0; box-shadow: 0 2px 10px rgba(16,28,52,.05); z-index: 5; }
+  .brand { font: 700 13px/1 'Onest', system-ui, sans-serif; color: #152037; margin-right: 6px; letter-spacing: .01em; white-space: nowrap; }
+  .brand span { color: #255FF5; }
+  .group { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+  button { appearance: none; border: 1px solid #D3DEEE; background: #fff; color: #1C2B45; border-radius: 8px; padding: 6px 9px; font: 500 12px/1.15 'Onest', system-ui, sans-serif; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s, color .12s; }
+  button:hover { background: #F2F6FD; border-color: #B9CBF0; }
+  button.primary { background: #255FF5; border-color: #255FF5; color: #fff; font-weight: 600; }
+  button.primary:hover { background: #1B4FE0; }
+  button.active { background: #E8EFFF; border-color: #255FF5; color: #1740B5; }
+  button:disabled { opacity: .45; cursor: default; }
+  .sep { width: 1px; align-self: stretch; background: #E1E8F3; margin: 0 2px; }
+  #stepLabel { font: 600 12px/1.25 'Onest', system-ui, sans-serif; color: #152037; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #stepMeta { font: 400 11px/1.25 'Onest', system-ui, sans-serif; color: #5B6B85; }
+  #stateLine { margin-left: auto; font: 500 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; color: #5B6B85; white-space: nowrap; }
+  main { position: relative; flex: 1 1 auto; min-height: 0; }
+  #map { position: absolute; inset: 0; }
+  #status { position: absolute; right: 12px; top: 12px; z-index: 3; max-width: 60%; background: rgba(255,255,255,.94); border: 1px solid #E4D2C4; color: #7A3A20; border-radius: 8px; padding: 5px 9px; font: 500 11.5px/1.35 'Onest', system-ui, sans-serif; display: none; white-space: pre-wrap; }
+  #stepsBar { position: absolute; left: 12px; bottom: 12px; right: 12px; z-index: 3; display: flex; flex-wrap: wrap; gap: 5px; pointer-events: none; }
+  #stepsBar button { pointer-events: auto; background: rgba(255,255,255,.93); box-shadow: 0 1px 4px rgba(16,28,52,.10); font-size: 11.5px; padding: 4px 8px; }
+  #stepsBar button.active { background: #255FF5; border-color: #255FF5; color: #fff; }
+  #noDataHint { font: 500 11.5px/1.3 'Onest', system-ui, sans-serif; color: #7A6A4A; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">journey-map <span>· dev</span></div>
+  <div class="group" id="exampleBtns"></div>
+  <div class="sep"></div>
+  <div class="group">
+    <button id="prevStep" type="button" title="Предыдущий шаг (←)">‹</button>
+    <div>
+      <div id="stepLabel">—</div>
+      <div id="stepMeta"></div>
+    </div>
+    <button id="nextStep" type="button" title="Следующий шаг (→)">›</button>
+  </div>
+  <div class="sep"></div>
+  <div class="group">
+    <button id="zoomOut" type="button" title="Уменьшить">−</button>
+    <button id="zoomIn" type="button" title="Увеличить">+</button>
+    <button id="fitBtn" type="button" title="Вписать (двойной клик)">⤢ вписать</button>
+    <button id="allSteps" type="button" title="Показать все шаги (activeStep = -1)">все шаги</button>
+  </div>
+  <div id="stateLine">…</div>
+</header>
+<main>
+  <div id="map"></div>
+  <div id="status"></div>
+  <div id="stepsBar"></div>
+</main>
+
+<script type="module">
+import { loadAtlasIndex } from './js/atlas-api.js';
+import { buildJourneyIndex, searchJourney, planJourney, journeyPoint } from './js/journey.js';
+import { mountJourneyMap } from './js/journey-map.js';
+
+const statusEl = document.getElementById('status');
+function setStatus(msg) {
+  if (!msg) { statusEl.style.display = 'none'; statusEl.textContent = ''; return; }
+  statusEl.textContent = msg;
+  statusEl.style.display = 'block';
+}
+window.addEventListener('error', (e) => setStatus(`Ошибка: ${e.message || e.error}`));
+window.addEventListener('unhandledrejection', (e) => setStatus(`Ошибка: ${(e.reason && e.reason.message) || e.reason}`));
+
+async function fetchOptionalJson(url) {
+  try {
+    const r = await fetch(url, { cache: 'no-store' });
+    if (!r.ok) return null;
+    return await r.json();
+  } catch (_e) {
+    return null;
+  }
+}
+
+/* ── синтетическая сеть (используется, пока network/*.json ещё нет) ───────── */
+// Точки коридоров сняты с планов 78 / 103 / 121 (interiors) для наглядной демонстрации.
+const SYN_NODES = [
+  // 121 — южное крыло (4 этаж)
+  { id: 'p:121:420ю', sheet: 121, point: [1467, 2800], kind: 'room', label: '420ю', center: [1512, 2882], building: 22, access: 'door', aliases: ['ауд. 420ю'] },
+  { id: 'p:121:427ю', sheet: 121, point: [3023, 1438], kind: 'room', label: '427ю', center: [2916, 1228], building: 22, access: 'door', aliases: ['ауд. 427ю'] },
+  { id: 'j:121:seam', sheet: 121, point: [4009, 1210], kind: 'junction' },
+  // 78 — высотка (4 этаж)
+  { id: 'j:78:w', sheet: 78, point: [102, 785], kind: 'junction' },
+  { id: 'j:78:e', sheet: 78, point: [3184, 785], kind: 'junction' },
+  { id: 'j:78:431c', sheet: 78, point: [2958, 785], kind: 'junction' },
+  { id: 'p:78:433', sheet: 78, point: [1156, 938], kind: 'room', label: '433', center: [1493, 1212], building: 19, access: 'door', aliases: ['ауд. 433'] },
+  { id: 'p:78:431', sheet: 78, point: [2958, 938], kind: 'room', label: '431', center: [2959, 1181], building: 19, access: 'door', aliases: ['ауд. 431'] },
+  // 103 — северное крыло (4 этаж)
+  { id: 'j:103:seam', sheet: 103, point: [101, 1463], kind: 'junction' },
+  { id: 'p:103:420', sheet: 103, point: [1568, 2515], kind: 'room', label: '420', center: [1722, 2454], building: 21, access: 'door', aliases: ['ауд. 420'] },
+  { id: 'p:103:419', sheet: 103, point: [3324, 2965], kind: 'room', label: '419', center: [3370, 3054], building: 21, access: 'door', aliases: ['ауд. 419'] },
+  // улица (лист 0, метры)
+  { id: 'b:19', sheet: 0, point: [-70, -91], kind: 'building', building: 19, label: 'ГУК', aliases: ['Главный учебный корпус', 'проходная №1'] },
+  { id: 'b:20', sheet: 0, point: [370, -547], kind: 'building', building: 20, label: 'УЛК', aliases: ['Учебно-лабораторный корпус'] },
+];
+
+const SYN_EDGES = [
+  // 121: 420ю → 427ю вдоль нижнего коридора и дуги
+  {
+    a: 'p:121:420ю', b: 'p:121:427ю', kind: 'walk',
+    via: [[1467, 2730], [2100, 2730], [2440, 2730], [2550, 2450], [2600, 2180], [2620, 1980], [2710, 1825], [2815, 1695], [2930, 1585], [3075, 1478]],
+  },
+  // 121 → шов склейки 9104
+  {
+    a: 'p:121:420ю', b: 'j:121:seam', kind: 'walk',
+    via: [[1467, 2730], [2100, 2730], [2440, 2730], [2550, 2450], [2600, 2180], [2620, 1980], [2710, 1825], [2815, 1695], [2930, 1585], [3075, 1478], [3248, 1387], [3420, 1340], [3720, 1255], [3930, 1220]],
+  },
+  // шов южное крыло (121) — высотка (78) в координатах склейки
+  { a: 'j:121:seam', b: 'j:78:w', kind: 'seam' },
+  // 78: коридор высотки от западного шва до восточного
+  {
+    a: 'j:78:w', b: 'j:78:e', kind: 'walk',
+    via: [[560, 800], [1100, 785], [1640, 805], [2200, 785], [2700, 800]],
+  },
+  // шов высотка (78) — северное крыло (103)
+  { a: 'j:78:e', b: 'j:103:seam', kind: 'seam' },
+  // 103: от шва вдоль восточного коридора и дуги к ауд. 420
+  {
+    a: 'j:103:seam', b: 'p:103:420', kind: 'walk',
+    via: [[420, 1480], [700, 1560], [900, 1620], [979, 1630], [1133, 1720], [1264, 1831], [1372, 1979], [1463, 2163], [1523, 2359], [1548, 2500]],
+  },
+  // 78: 433 → коридор → 431 (для одиночного листа 78)
+  {
+    a: 'p:78:433', b: 'j:78:431c', kind: 'walk',
+    via: [[1156, 785], [1600, 795], [2200, 785], [2800, 800]],
+  },
+  { a: 'j:78:431c', b: 'p:78:431', kind: 'walk', via: [] },
+  // 78: 433 → западный шов склейки 9104 (для маршрута 433 → 427ю)
+  { a: 'p:78:433', b: 'j:78:w', kind: 'walk', via: [[1156, 785], [700, 790]] },
+  // 121: шов склейки → 427ю по дуге (для маршрута 433 → 427ю)
+  {
+    a: 'j:121:seam', b: 'p:121:427ю', kind: 'walk',
+    via: [[3930, 1220], [3720, 1255], [3420, 1340], [3248, 1387], [3075, 1478]],
+  },
+  // 103: 420 → нижний коридор → 419 (для одиночного листа 103)
+  {
+    a: 'p:103:420', b: 'p:103:419', kind: 'walk',
+    via: [[1548, 2600], [1560, 2860], [1600, 2890], [2200, 2890], [2800, 2890], [3250, 2920]],
+  },
+  // улица b:19 → b:20 (метры; вдоль 2-й Бауманской, мимо Госпитального переулка, без пересечения Яузы)
+  {
+    a: 'b:19', b: 'b:20', kind: 'street',
+    via: [[-58, -165], [-23, -297], [45, -367], [55, -368], [66, -450], [72, -529], [114, -520], [131, -531], [227, -522], [250, -514], [289, -517], [311, -533], [340, -538], [367, -536]],
+  },
+];
+
+const EXAMPLES = [
+  {
+    key: '9104', level: 9104, composite: true,
+    label: '9104 · 433 → 427ю',
+    refs: ['p:78:433', 'p:121:427ю'],
+  },
+  {
+    key: 'ulk', level: null, composite: false,
+    label: '99→97 · 1015л → 822л',
+    refs: ['p:99:1015л', 'p:97:822л'],
+  },
+  {
+    key: '78', level: 78, composite: false,
+    label: '78 · 4 этаж · высотка',
+    refs: ['p:78:433', 'j:78:431c', 'p:78:431'],
+  },
+  {
+    key: '103', level: 103, composite: false,
+    label: '103 · 4 этаж · север',
+    refs: ['p:103:420', 'p:103:419'],
+  },
+  {
+    key: '121', level: 121, composite: false,
+    label: '121 · 4 этаж · юг',
+    refs: ['p:121:420ю', 'p:121:427ю'],
+  },
+  {
+    key: 'street', level: 0, composite: false,
+    label: '0 · улица · b:19 → b:20',
+    refs: ['b:19', 'b:20'],
+  },
+];
+
+// Скрытый пример для проверки маркеров gap/stop: ?example=gap
+const GAP_EXAMPLE = {
+  key: 'gap', level: 121, composite: false, hidden: true,
+  label: 'gap/stop · маркеры',
+  manualSteps: [
+    { kind: 'gap', title: 'Участок не размечен', detail: 'Пунктирный серо-охристый маркер.', level: 121, points: [[2488, 2730]], from: 'a', to: 'b' },
+    { kind: 'stop', title: 'Остановка: «427ю»', detail: 'Точка-маркер вида.', level: 121, points: [[3023, 1438]], from: 'b', to: 'b' },
+  ],
+};
+
+const params = new URLSearchParams(location.search);
+const forceReduced = params.get('reduced') === '1';
+const reducedMotion = () => forceReduced
+  || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+async function boot() {
+  const map = mountJourneyMap(document.getElementById('map'), {
+    atlas: { index: null },
+    composites: { byId: new Map(), list: [], anchors: { left: [102, 785], right: [3184, 785] } },
+    siteData: null,
+    osmData: null,
+    campusScene: null,
+    reducedMotion,
+  });
+
+  let atlasIndex = null;
+  try { atlasIndex = await loadAtlasIndex(); } catch (_e) { atlasIndex = null; }
+
+  const [compRaw, siteData, osmData, campusScene] = await Promise.all([
+    fetchOptionalJson('data/composites.json'),
+    fetchOptionalJson('data/site-layout.json'),
+    fetchOptionalJson('data/osm-context.json'),
+    fetchOptionalJson('data/campus-scene.json'),
+  ]);
+
+  const compList = compRaw && Array.isArray(compRaw.composites)
+    ? compRaw.composites.slice().sort((a, b) => (a.floor || 0) - (b.floor || 0))
+    : [];
+  const composites = {
+    byId: new Map(compList.map((c) => [Number(c.id), c])),
+    list: compList,
+    anchors: compRaw && compRaw.anchors ? compRaw.anchors : { left: [102, 785], right: [3184, 785] },
+  };
+  const compDoc = compRaw && Array.isArray(compRaw.composites) ? compRaw : { composites: compList };
+
+  // реальные network/*.json, если уже появились
+  const realChunks = [];
+  for (const name of ['street', 'guk', 'ulk', 'tower', 'other']) {
+    const chunk = await fetchOptionalJson(`network/${name}.json`);
+    if (chunk && Array.isArray(chunk.nodes) && Array.isArray(chunk.edges)) realChunks.push(chunk);
+  }
+  const realIndex = realChunks.length ? buildJourneyIndex(realChunks, atlasIndex, compDoc) : null;
+
+  // синтетическая сеть: один индекс со склейкой (9104), другой — без (одиночные листы)
+  const synChunks = [{ nodes: SYN_NODES, edges: SYN_EDGES }];
+  const synCompIndex = buildJourneyIndex(synChunks, atlasIndex, compDoc);
+  const synPlainIndex = buildJourneyIndex(synChunks, atlasIndex, { composites: [] });
+
+  // карта подписей узлов (id -> label) для подписей концов активного шага
+  const labelMap = new Map();
+  for (const n of SYN_NODES) {
+    if (n && typeof n.id === 'string' && typeof n.label === 'string' && n.label.trim()) labelMap.set(n.id, n.label.trim());
+  }
+  for (const chunk of realChunks) {
+    for (const n of (chunk.nodes || [])) {
+      if (n && typeof n.id === 'string' && typeof n.label === 'string' && n.label.trim()) labelMap.set(n.id, n.label.trim());
+    }
+  }
+  const labelFor = (id) => labelMap.get(id) || '';
+
+  // перемонтируем с реальными данными (старый экземпляр удаляем)
+  map.destroy();
+  const map2 = mountJourneyMap(document.getElementById('map'), {
+    atlas: { index: atlasIndex },
+    composites,
+    siteData,
+    osmData,
+    campusScene,
+    reducedMotion,
+    labelFor,
+  });
+
+  // необязательные insets для проверки: ?left=424&right=148&top=0&bottom=0
+  const insets = {};
+  for (const k of ['top', 'right', 'bottom', 'left']) {
+    if (params.has(k)) {
+      const v = Number(params.get(k));
+      if (Number.isFinite(v)) insets[k] = v;
+    }
+  }
+  if (Object.keys(insets).length) map2.setInsets(insets);
+
+  function stepsForExample(ex) {
+    if (ex.manualSteps) return { steps: ex.manualSteps.slice(), source: 'manual' };
+    const pick = (index, refs) => {
+      if (!index) return null;
+      if (!refs.every((r) => index.byId.has(r))) return null;
+      const res = planJourney(index, refs);
+      return res && res.steps && res.steps.length ? res : null;
+    };
+    if (ex.composite) {
+      if (realIndex) {
+        const real = pick(realIndex, ex.refs);
+        if (real) return { steps: real.steps, source: `real network (${real.status})` };
+      }
+      const syn = pick(synCompIndex, ex.refs);
+      if (syn) return { steps: syn.steps, source: `синтетика (${syn.status})` };
+      return { steps: [], source: 'нет данных' };
+    }
+    if (ex.level === null) {
+      if (realIndex) {
+        const real = pick(realIndex, ex.refs);
+        if (real) return { steps: real.steps, source: `real network (${real.status})` };
+      }
+      return { steps: [], source: 'нет данных' };
+    }
+    if (realIndex) {
+      const real = pick(realIndex, ex.refs);
+      if (real && real.steps.some((s) => (ex.level === 0 ? s.level === 0 : Number(s.level) === ex.level))) {
+        return { steps: real.steps, source: `real network (${real.status})` };
+      }
+    }
+    if (ex.level === 0) {
+      if (realIndex) {
+        const real = pick(realIndex, ex.refs);
+        if (real) return { steps: real.steps, source: `real network (${real.status})` };
+      }
+      const syn = pick(synPlainIndex, ex.refs);
+      if (syn) return { steps: syn.steps, source: `синтетика (${syn.status})` };
+      return { steps: [], source: 'нет данных' };
+    }
+    const syn = pick(synPlainIndex, ex.refs);
+    if (syn) return { steps: syn.steps, source: `синтетика (${syn.status})` };
+    return { steps: [], source: 'нет данных' };
+  }
+
+  const allExamples = [...EXAMPLES, GAP_EXAMPLE];
+  const exampByKey = new Map(allExamples.map((e) => [e.key, e]));
+  const state = { ex: EXAMPLES[0], steps: [], source: '', activeStep: 0, shownLevel: 9104 };
+
+  const exampleBtns = document.getElementById('exampleBtns');
+  for (const ex of EXAMPLES) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = ex.label;
+    b.dataset.example = ex.key;
+    b.addEventListener('click', () => selectExample(ex.key));
+    exampleBtns.appendChild(b);
+  }
+  // подпись, если network/*.json ещё нет
+  const hint = document.createElement('span');
+  hint.id = 'noDataHint';
+  hint.textContent = realIndex ? 'network: реальные данные' : 'network: синтетика';
+  exampleBtns.appendChild(hint);
+
+  const stepsBar = document.getElementById('stepsBar');
+  const stepLabel = document.getElementById('stepLabel');
+  const stepMeta = document.getElementById('stepMeta');
+  const prevBtn = document.getElementById('prevStep');
+  const nextBtn = document.getElementById('nextStep');
+  const stateLine = document.getElementById('stateLine');
+
+  function updateUrl() {
+    const p = new URLSearchParams(location.search);
+    p.set('example', state.ex.key);
+    p.set('step', String(state.activeStep));
+    if (forceReduced) p.set('reduced', '1');
+    history.replaceState(null, '', `${location.pathname}?${p.toString()}`);
+  }
+
+  function updateStepUi() {
+    for (const b of stepsBar.children) {
+      b.classList.toggle('active', Number(b.dataset.step) === state.activeStep);
+    }
+    const st = state.activeStep >= 0 ? state.steps[state.activeStep] : null;
+    if (st) {
+      stepLabel.textContent = `${state.activeStep + 1}/${state.steps.length} · ${st.title || st.kind}`;
+      stepMeta.textContent = `${st.kind} · уровень ${st.level}${st.detail ? ' · ' + st.detail : ''}`;
+    } else if (state.steps.length) {
+      stepLabel.textContent = `все шаги (${state.steps.length})`;
+      stepMeta.textContent = 'активный шаг не выбран · бледные линии + начало/конец маршрута';
+    } else {
+      stepLabel.textContent = 'шагов нет';
+      stepMeta.textContent = 'level ' + (state.ex.level == null ? state.shownLevel : state.ex.level);
+    }
+    prevBtn.disabled = !state.steps.length;
+    nextBtn.disabled = !state.steps.length;
+    for (const b of exampleBtns.querySelectorAll('button')) {
+      b.classList.toggle('primary', b.dataset.example === state.ex.key);
+    }
+    const q = new URLSearchParams(location.search);
+    if (q.get('example') !== state.ex.key || q.get('step') !== String(state.activeStep)) updateUrl();
+  }
+
+  function rebuildStepsBar() {
+    stepsBar.innerHTML = '';
+    state.steps.forEach((st, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.dataset.step = String(i);
+      const kind = st.kind === 'walk' ? '🚶' : st.kind === 'street' ? '🛣' : st.kind === 'stop' ? '●' : st.kind === 'gap' ? '◌' : '•';
+      b.textContent = `${i + 1}. ${st.title || st.kind}`;
+      b.title = `${st.kind} · ${st.detail || ''}`;
+      b.addEventListener('click', () => setActive(i));
+      stepsBar.appendChild(b);
+    });
+  }
+
+  function selectExample(key, initialStep) {
+    const ex = exampByKey.get(key) || EXAMPLES[0];
+    const got = stepsForExample(ex);
+    state.ex = ex;
+    state.steps = got.steps;
+    state.source = got.source;
+    let active = Number.isFinite(initialStep) ? Math.trunc(initialStep) : 0;
+    if (active < -1 || active >= state.steps.length) active = state.steps.length ? 0 : -1;
+    state.activeStep = active;
+    let targetLevel = ex.level;
+    if (targetLevel == null) {
+      const st = state.steps[active >= 0 ? active : 0] || state.steps[0] || null;
+      targetLevel = st ? st.level : null;
+    }
+    state.shownLevel = targetLevel;
+    map2.show({ level: targetLevel, steps: state.steps, activeStep: active, mode: '2d' });
+    rebuildStepsBar();
+    updateStepUi();
+    if (got.source.includes('нет данных')) setStatus(`Для примера ${ex.key} нет данных шагов`);
+    else setStatus('');
+  }
+
+  function setActive(i, options) {
+    let idx = Math.trunc(i);
+    if (idx >= state.steps.length) idx = -1;
+    if (idx < -1) idx = -1;
+    state.activeStep = idx;
+    const st = idx >= 0 ? state.steps[idx] : null;
+    // многоуровневый маршрут (напр. УЛК 99→97): при смене уровня шага переключаем и лист
+    if (st && st.level != null && state.shownLevel != null && String(st.level) !== String(state.shownLevel)) {
+      state.shownLevel = st.level;
+      map2.show({ level: st.level, steps: state.steps, activeStep: idx, mode: '2d' });
+    } else {
+      map2.setActiveStep(idx, options);
+    }
+    updateStepUi();
+  }
+
+  prevBtn.addEventListener('click', () => {
+    if (!state.steps.length) return;
+    const cur = state.activeStep;
+    setActive(cur <= 0 ? state.steps.length - 1 : cur - 1);
+  });
+  nextBtn.addEventListener('click', () => {
+    if (!state.steps.length) return;
+    const cur = state.activeStep;
+    setActive(cur < 0 ? 0 : (cur + 1) % state.steps.length);
+  });
+  document.getElementById('allSteps').addEventListener('click', () => setActive(-1));
+  document.getElementById('zoomIn').addEventListener('click', () => map2.zoomBy(1.5));
+  document.getElementById('zoomOut').addEventListener('click', () => map2.zoomBy(1 / 1.5));
+  document.getElementById('fitBtn').addEventListener('click', () => map2.fit());
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target && ['INPUT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (e.key === 'ArrowLeft') { e.preventDefault(); prevBtn.click(); }
+    else if (e.key === 'ArrowRight') { e.preventDefault(); nextBtn.click(); }
+    else if (e.key === '+' || e.key === '=') { e.preventDefault(); map2.zoomBy(1.5); }
+    else if (e.key === '-') { e.preventDefault(); map2.zoomBy(1 / 1.5); }
+    else if (e.key === '0') { e.preventDefault(); map2.fit(); }
+  });
+
+  setInterval(() => {
+    const s = map2.getState();
+    const c = document.getElementById('map');
+    stateLine.textContent = `${c.clientWidth}×${c.clientHeight} · level ${s.level} · k ${s.k.toFixed(4)} · tx ${s.tx.toFixed(1)} · ty ${s.ty.toFixed(1)} · ${state.source}`;
+  }, 150);
+
+  const initialKey = params.get('example') || params.get('level') || '9104';
+  const initialStep = params.has('step') ? Number(params.get('step')) : 0;
+  selectExample(initialKey, initialStep);
+
+  // Для отладки/Playwright
+  window.__jmapDev = {
+    map: map2,
+    get exampByKey() { return exampByKey; },
+    get state() { return state; },
+    selectExample,
+    setActive,
+    setInsets: (v) => map2.setInsets(v),
+    searchJourney: (q) => searchJourney(synCompIndex, q, 5),
+    journeyPoint: (id) => journeyPoint(synCompIndex, id),
+    sources: { atlas: !!atlasIndex, composites: compList.length, site: !!siteData, osm: !!osmData, scene: !!campusScene, realChunks: realChunks.length },
+  };
+}
+
+boot().catch((e) => setStatus(`Ошибка запуска: ${(e && e.stack) || e}`));
+</script>
+</body>
+</html>

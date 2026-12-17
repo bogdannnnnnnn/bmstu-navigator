@@ -1,0 +1,29 @@
+/* Сцена B · «Почти сверху» — ортогональный атлас ГУК с деликатной 3D-высотой.
+   Стили самой сцены. Всё позиционирование канваса дублируется инлайном из scene.js,
+   чтобы сцена работала и без подключённого scene.css. */
+
+.nb-root {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: #e9eff6;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.nb-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+  outline: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.nb-canvas.is-pointer { cursor: pointer; }
+.nb-canvas.is-dragging { cursor: grabbing; }

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>floor3d · реальные уровни /atlas</title>
+<link rel="icon" href="data:,">
+<style>
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-500.ttf') format('truetype'); font-weight: 500; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-700.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #E9EFF6; }
+  body { font-family: 'Onest', system-ui, sans-serif; color: #152037; }
+  #stage { position: fixed; inset: 0; background: #E9EFF6; }
+  .ui { position: fixed; top: 12px; right: 12px; z-index: 20; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+  .panel { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: min(660px, calc(100vw - 24px)); padding: 8px; border-radius: 14px; background: rgba(255,255,255,0.93); border: 1px solid #D5DFEC; box-shadow: 0 8px 24px rgba(21,32,55,0.12); }
+  .panel button { font-family: inherit; font-size: 12.5px; font-weight: 600; color: #152037; height: 30px; padding: 0 10px; border-radius: 9px; border: 1px solid #D5DFEC; background: #fff; cursor: pointer; }
+  .panel button:hover { background: #F2F6FB; }
+  .panel button.on { background: #255FF5; border-color: #255FF5; color: #fff; }
+  .status { font-size: 11.5px; line-height: 1.45; color: #33445E; background: rgba(255,255,255,0.93); border: 1px solid #DCE4EF; border-radius: 10px; padding: 6px 10px; max-width: min(660px, calc(100vw - 24px)); white-space: pre-wrap; text-align: right; }
+  body.no-ui .ui { display: none; }
+  .mock-left, .mock-right { display: none; position: fixed; z-index: 15; background: rgba(255,255,255,0.90); border: 1px solid #D5DFEC; box-shadow: 0 10px 28px rgba(21,32,55,0.13); backdrop-filter: blur(6px); font-size: 12.5px; color: #33445E; }
+  .mock-left { left: 12px; top: 14px; bottom: 14px; width: 396px; border-radius: 18px; padding: 20px; box-sizing: border-box; }
+  .mock-right { right: 12px; top: 50%; transform: translateY(-50%); width: 126px; height: 220px; border-radius: 16px; padding: 14px; box-sizing: border-box; display: none; }
+  .mock-left b { display: block; font-size: 17px; color: #152037; margin-bottom: 6px; }
+  .mock-left .bar { height: 12px; border-radius: 6px; background: #E3EAF3; margin-top: 12px; }
+  .mock-left .bar.s { width: 62%; }
+  body.with-insets .mock-left { display: block; }
+  body.with-insets .mock-right { display: block; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div class="mock-left">
+  <b>Навигатор по Бауманке</b>
+  <div>Макет плавающей панели приложения (396 px + отступы = 420 px).</div>
+  <div class="bar"></div><div class="bar s"></div><div class="bar"></div><div class="bar s"></div>
+  <div class="bar"></div><div class="bar s"></div>
+</div>
+<div class="mock-right">
+  <b>Контролы</b>
+  <div class="bar"></div><div class="bar s"></div><div class="bar"></div>
+</div>
+<div class="ui">
+  <div class="panel" id="ids"></div>
+  <div class="panel">
+    <button id="b3d">3D</button>
+    <button id="b2d">2D</button>
+    <button data-az="-20">az −20</button>
+    <button data-az="70">az +70</button>
+    <button data-az="120">az +120</button>
+    <button data-tilt="30">tilt 30</button>
+    <button data-tilt="52">tilt 52</button>
+    <button id="fit">fit</button>
+    <button id="zoomIn">zoom +</button>
+  </div>
+  <div class="status" id="status">запуск…</div>
+</div>
+<script type="module">
+import { createFloorViewer } from '../../js/floor3d.js';
+
+const params = new URLSearchParams(location.search);
+const uiOff = params.get('ui') === '0';
+if (uiOff) document.body.classList.add('no-ui');
+const stage = document.getElementById('stage');
+const statusEl = document.getElementById('status');
+const idsEl = document.getElementById('ids');
+const IDS = ['103', '78', '92', '121', '155', '192', '223', '232', '30', '151', '196'];
+
+const insetsOn = params.get('insets') === '1';
+const INSETS_DEMO = { top: 14, right: 150, bottom: 14, left: 420 };
+const state = { viewer: null, info: null, errors: [], reduced: params.get('reduced') === '1', requestedMode: params.get('mode') === '2d' ? '2d' : '3d' };
+const log = [];
+function renderStatus(extra) {
+  const st = state.viewer ? state.viewer.getStats() : null;
+  const v = state.viewer ? state.viewer.getView() : null;
+  const lines = [];
+  if (state.info) {
+    const i = state.info;
+    lines.push(`уровень ${i.id}: json ${Math.round(i.fetchJsonMs)} мс · loadLevel ${Math.round(i.loadLevelMs)} мс · всего ${Math.round(i.totalMs)} мс`);
+    if (st) lines.push(`объекты: меши ${st.meshes} · треугольники ${st.triangles} · вызовы ${st.calls} · текстуры ${st.textures} · части ${st.level ? st.level.parts : 0}`);
+  }
+  if (v) lines.push(`вид: az ${v.az.toFixed(1)}° · tilt ${v.tilt.toFixed(1)}° · zoom ${v.zoom.toFixed(2)} · ${state.viewer.getMode()}`);
+  if (state.errors.length) lines.push('ошибки: ' + state.errors.map((e) => e.code).join(', '));
+  if (extra) lines.push(extra);
+  statusEl.textContent = lines.join('\n');
+}
+
+const viewer = createFloorViewer(stage, {
+  reducedMotion: () => state.reduced,
+  onError: (e) => { state.errors.push(e); log.push('onError ' + e.code + ' ' + e.message); renderStatus(); },
+  onReady: (info) => { log.push('onReady ' + JSON.stringify(info)); },
+});
+state.viewer = viewer;
+if (insetsOn) {
+  viewer.setInsets(INSETS_DEMO);
+  document.body.classList.add('with-insets');
+}
+if (state.requestedMode === '2d') viewer.setMode('2d');
+
+async function loadReal(id) {
+  state.errors = [];
+  const t0 = performance.now();
+  let data;
+  try {
+    const resp = await fetch(`/atlas/${id}.json`);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    data = await resp.json();
+  } catch (e) {
+    state.info = null;
+    renderStatus('не удалось загрузить /atlas/' + id + '.json: ' + e.message);
+    log.push('fetch fail ' + id);
+    return;
+  }
+  const tJson = performance.now();
+  const level = { id: Number(id), label: `Атлас · ${id}`, w: data.w, h: data.h, walls: data.walls, slabs: data.slabs, imageUrl: `/atlas/${id}.webp` };
+  const res = await viewer.loadLevel(level);
+  const t1 = performance.now();
+  state.info = { id, fetchJsonMs: tJson - t0, loadLevelMs: t1 - tJson, totalMs: t1 - t0, res, stats: viewer.getStats(), ready: log[log.length - 1] };
+  document.querySelectorAll('#ids button').forEach((b) => b.classList.toggle('on', b.dataset.id === String(id)));
+  renderStatus();
+  window.__real = { info: state.info, viewer, state };
+}
+
+IDS.forEach((id) => {
+  const b = document.createElement('button');
+  b.dataset.id = id;
+  b.textContent = id;
+  b.addEventListener('click', () => loadReal(id));
+  idsEl.appendChild(b);
+});
+document.getElementById('b3d').addEventListener('click', () => { state.viewer.setMode('3d'); renderStatus(); });
+document.getElementById('b2d').addEventListener('click', () => { state.viewer.setMode('2d'); renderStatus(); });
+document.querySelectorAll('[data-az]').forEach((b) => b.addEventListener('click', () => { state.viewer.setAzimuth(Number(b.dataset.az)); renderStatus(); }));
+document.querySelectorAll('[data-tilt]').forEach((b) => b.addEventListener('click', () => { state.viewer.setTilt(Number(b.dataset.tilt)); renderStatus(); }));
+document.getElementById('fit').addEventListener('click', () => { state.viewer.fit(); renderStatus(); });
+document.getElementById('zoomIn').addEventListener('click', () => { state.viewer.zoomBy(1.25); renderStatus(); });
+
+async function boot() {
+  const id = params.get('id') || '103';
+  await loadReal(id);
+  if (state.viewer.getMode() === '2d') state.viewer.setMode('2d');
+  const view = {};
+  if (params.has('az')) view.az = Number(params.get('az'));
+  if (params.has('tilt')) view.tilt = Number(params.get('tilt'));
+  if (params.has('zoom')) view.zoom = Number(params.get('zoom'));
+  if (Object.keys(view).length) {
+    state.viewer.setView(view);
+    await new Promise((r) => setTimeout(r, state.reduced ? 30 : 420));
+  }
+  renderStatus();
+  window.__realReady = true;
+}
+boot();
+</script>
+</body>
+</html>

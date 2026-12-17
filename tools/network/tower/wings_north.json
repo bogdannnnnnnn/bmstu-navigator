@@ -1,0 +1,6036 @@
+{
+ "nodes": [
+  {
+   "id": "p:109:135",
+   "sheet": 109,
+   "point": [
+    235,
+    200
+   ],
+   "kind": "room",
+   "label": "135",
+   "center": [
+    235,
+    200
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 135"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:195.3",
+   "sheet": 109,
+   "point": [
+    218,
+    710
+   ],
+   "kind": "room",
+   "label": "195.3",
+   "center": [
+    218,
+    710
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:195.8",
+   "sheet": 109,
+   "point": [
+    405,
+    700
+   ],
+   "kind": "room",
+   "label": "195.8",
+   "center": [
+    405,
+    700
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.8"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:195.4",
+   "sheet": 109,
+   "point": [
+    216,
+    850
+   ],
+   "kind": "room",
+   "label": "195.4",
+   "center": [
+    216,
+    850
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:195.2",
+   "sheet": 109,
+   "point": [
+    506,
+    840
+   ],
+   "kind": "room",
+   "label": "195.2",
+   "center": [
+    506,
+    840
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:195.5",
+   "sheet": 109,
+   "point": [
+    218,
+    1025
+   ],
+   "kind": "room",
+   "label": "195.5",
+   "center": [
+    218,
+    1025
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.5"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:195.1",
+   "sheet": 109,
+   "point": [
+    519,
+    1068
+   ],
+   "kind": "room",
+   "label": "195.1",
+   "center": [
+    519,
+    1068
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:195.6",
+   "sheet": 109,
+   "point": [
+    215,
+    1377
+   ],
+   "kind": "room",
+   "label": "195.6",
+   "center": [
+    215,
+    1377
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.6"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:195.7",
+   "sheet": 109,
+   "point": [
+    505,
+    1375
+   ],
+   "kind": "room",
+   "label": "195.7",
+   "center": [
+    505,
+    1375
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.7"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:187б",
+   "sheet": 109,
+   "point": [
+    160,
+    1570
+   ],
+   "kind": "room",
+   "label": "187б",
+   "center": [
+    160,
+    1570
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 187б"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:187а",
+   "sheet": 109,
+   "point": [
+    155,
+    1920
+   ],
+   "kind": "room",
+   "label": "187а",
+   "center": [
+    155,
+    1920
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 187а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:185.1",
+   "sheet": 109,
+   "point": [
+    905,
+    1700
+   ],
+   "kind": "room",
+   "label": "185.1",
+   "center": [
+    905,
+    1700
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 185.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:185.2",
+   "sheet": 109,
+   "point": [
+    940,
+    1950
+   ],
+   "kind": "room",
+   "label": "185.2",
+   "center": [
+    940,
+    1950
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 185.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:185.3",
+   "sheet": 109,
+   "point": [
+    1270,
+    1770
+   ],
+   "kind": "room",
+   "label": "185.3",
+   "center": [
+    1270,
+    1770
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 185.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:120.2а",
+   "sheet": 109,
+   "point": [
+    1475,
+    2135
+   ],
+   "kind": "room",
+   "label": "120.2а",
+   "center": [
+    1475,
+    2135
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 120.2а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:120.1",
+   "sheet": 109,
+   "point": [
+    1320,
+    2260
+   ],
+   "kind": "room",
+   "label": "120.1",
+   "center": [
+    1320,
+    2260
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 120.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:120.2",
+   "sheet": 109,
+   "point": [
+    1600,
+    2265
+   ],
+   "kind": "room",
+   "label": "120.2",
+   "center": [
+    1600,
+    2265
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 120.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:120.3",
+   "sheet": 109,
+   "point": [
+    1650,
+    2510
+   ],
+   "kind": "room",
+   "label": "120.3",
+   "center": [
+    1650,
+    2510
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 120.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:120.4",
+   "sheet": 109,
+   "point": [
+    1655,
+    2700
+   ],
+   "kind": "room",
+   "label": "120.4",
+   "center": [
+    1655,
+    2700
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 120.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:119",
+   "sheet": 109,
+   "point": [
+    1430,
+    2955
+   ],
+   "kind": "room",
+   "label": "119",
+   "center": [
+    1430,
+    2955
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 119"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:119.2",
+   "sheet": 109,
+   "point": [
+    1450,
+    3220
+   ],
+   "kind": "room",
+   "label": "119.2",
+   "center": [
+    1450,
+    3220
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 119.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:119-1",
+   "sheet": 109,
+   "point": [
+    1625,
+    3210
+   ],
+   "kind": "room",
+   "label": "119-1",
+   "center": [
+    1625,
+    3210
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 119-1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:118.1",
+   "sheet": 109,
+   "point": [
+    1890,
+    2960
+   ],
+   "kind": "room",
+   "label": "118.1",
+   "center": [
+    1890,
+    2960
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 118.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:118.3",
+   "sheet": 109,
+   "point": [
+    2240,
+    2955
+   ],
+   "kind": "room",
+   "label": "118.3",
+   "center": [
+    2240,
+    2955
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 118.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:118.5",
+   "sheet": 109,
+   "point": [
+    2590,
+    2955
+   ],
+   "kind": "room",
+   "label": "118.5",
+   "center": [
+    2590,
+    2955
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 118.5"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:118.6",
+   "sheet": 109,
+   "point": [
+    2880,
+    2960
+   ],
+   "kind": "room",
+   "label": "118.6",
+   "center": [
+    2880,
+    2960
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 118.6"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:118.2",
+   "sheet": 109,
+   "point": [
+    1900,
+    3210
+   ],
+   "kind": "room",
+   "label": "118.2",
+   "center": [
+    1900,
+    3210
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 118.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:118.4",
+   "sheet": 109,
+   "point": [
+    2240,
+    3200
+   ],
+   "kind": "room",
+   "label": "118.4",
+   "center": [
+    2240,
+    3200
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 118.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:117",
+   "sheet": 109,
+   "point": [
+    3210,
+    2850
+   ],
+   "kind": "room",
+   "label": "117",
+   "center": [
+    3210,
+    2850
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 117"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:181.5",
+   "sheet": 109,
+   "point": [
+    3365,
+    2915
+   ],
+   "kind": "room",
+   "label": "181.5",
+   "center": [
+    3365,
+    2915
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 181.5"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:181",
+   "sheet": 109,
+   "point": [
+    3465,
+    2915
+   ],
+   "kind": "room",
+   "label": "181",
+   "center": [
+    3465,
+    2915
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 181"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:181.1",
+   "sheet": 109,
+   "point": [
+    3640,
+    2925
+   ],
+   "kind": "room",
+   "label": "181.1",
+   "center": [
+    3640,
+    2925
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 181.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:181.2",
+   "sheet": 109,
+   "point": [
+    3700,
+    3080
+   ],
+   "kind": "room",
+   "label": "181.2",
+   "center": [
+    3700,
+    3080
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 181.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:181.3",
+   "sheet": 109,
+   "point": [
+    3660,
+    3170
+   ],
+   "kind": "room",
+   "label": "181.3",
+   "center": [
+    3660,
+    3170
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 181.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:181.4",
+   "sheet": 109,
+   "point": [
+    3430,
+    3210
+   ],
+   "kind": "room",
+   "label": "181.4",
+   "center": [
+    3430,
+    3210
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 181.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:182.9а",
+   "sheet": 109,
+   "point": [
+    3300,
+    2060
+   ],
+   "kind": "room",
+   "label": "182.9а",
+   "center": [
+    3300,
+    2060
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 182.9а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:182.10",
+   "sheet": 109,
+   "point": [
+    3410,
+    2060
+   ],
+   "kind": "room",
+   "label": "182.10",
+   "center": [
+    3410,
+    2060
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 182.10"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:182а.1",
+   "sheet": 109,
+   "point": [
+    3620,
+    2060
+   ],
+   "kind": "room",
+   "label": "182а.1",
+   "center": [
+    3620,
+    2060
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 182а.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:182.9",
+   "sheet": 109,
+   "point": [
+    3300,
+    2180
+   ],
+   "kind": "room",
+   "label": "182.9",
+   "center": [
+    3300,
+    2180
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 182.9"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:182.8",
+   "sheet": 109,
+   "point": [
+    3290,
+    2350
+   ],
+   "kind": "room",
+   "label": "182.8",
+   "center": [
+    3290,
+    2350
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 182.8"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:182А",
+   "sheet": 109,
+   "point": [
+    3650,
+    2335
+   ],
+   "kind": "room",
+   "label": "182А",
+   "center": [
+    3650,
+    2335
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 182А"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:182.7",
+   "sheet": 109,
+   "point": [
+    3290,
+    2470
+   ],
+   "kind": "room",
+   "label": "182.7",
+   "center": [
+    3290,
+    2470
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 182.7"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:189.1",
+   "sheet": 109,
+   "point": [
+    3300,
+    750
+   ],
+   "kind": "room",
+   "label": "189.1",
+   "center": [
+    3300,
+    750
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 189.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:189.2",
+   "sheet": 109,
+   "point": [
+    3290,
+    960
+   ],
+   "kind": "room",
+   "label": "189.2",
+   "center": [
+    3290,
+    960
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 189.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:189.3",
+   "sheet": 109,
+   "point": [
+    3290,
+    1310
+   ],
+   "kind": "room",
+   "label": "189.3",
+   "center": [
+    3290,
+    1310
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 189.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:189.4",
+   "sheet": 109,
+   "point": [
+    3275,
+    1620
+   ],
+   "kind": "room",
+   "label": "189.4",
+   "center": [
+    3275,
+    1620
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 189.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:189.6",
+   "sheet": 109,
+   "point": [
+    3385,
+    1620
+   ],
+   "kind": "room",
+   "label": "189.6",
+   "center": [
+    3385,
+    1620
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 189.6"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:189.5",
+   "sheet": 109,
+   "point": [
+    3650,
+    1610
+   ],
+   "kind": "room",
+   "label": "189.5",
+   "center": [
+    3650,
+    1610
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 189.5"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:188",
+   "sheet": 109,
+   "point": [
+    3490,
+    640
+   ],
+   "kind": "room",
+   "label": "188",
+   "center": [
+    3490,
+    640
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 188"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:188.2",
+   "sheet": 109,
+   "point": [
+    3675,
+    625
+   ],
+   "kind": "room",
+   "label": "188.2",
+   "center": [
+    3675,
+    625
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 188.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:109:188.1",
+   "sheet": 109,
+   "point": [
+    3650,
+    1080
+   ],
+   "kind": "room",
+   "label": "188.1",
+   "center": [
+    3650,
+    1080
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 188.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "j:109:118w",
+   "sheet": 109,
+   "point": [
+    1420,
+    3122
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:118a",
+   "sheet": 109,
+   "point": [
+    1750,
+    3122
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:118b",
+   "sheet": 109,
+   "point": [
+    2080,
+    3122
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:118c",
+   "sheet": 109,
+   "point": [
+    2400,
+    3122
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:118d",
+   "sheet": 109,
+   "point": [
+    2720,
+    3122
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:118e",
+   "sheet": 109,
+   "point": [
+    2985,
+    3122
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:185a",
+   "sheet": 109,
+   "point": [
+    250,
+    1925
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:185b",
+   "sheet": 109,
+   "point": [
+    520,
+    1938
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:182a",
+   "sheet": 109,
+   "point": [
+    3493,
+    2030
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:182b",
+   "sheet": 109,
+   "point": [
+    3493,
+    2250
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:182c",
+   "sheet": 109,
+   "point": [
+    3493,
+    2450
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:189a",
+   "sheet": 109,
+   "point": [
+    3404,
+    760
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:189b",
+   "sheet": 109,
+   "point": [
+    3404,
+    1100
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:109:189c",
+   "sheet": 109,
+   "point": [
+    3404,
+    1500
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "s:109:A",
+   "sheet": 109,
+   "point": [
+    3310,
+    610
+   ],
+   "kind": "stairs",
+   "label": "Лестница А (торец северного крыла)"
+  },
+  {
+   "id": "s:109:V",
+   "sheet": 109,
+   "point": [
+    1660,
+    2970
+   ],
+   "kind": "stairs",
+   "label": "Лестница В (у 119/118)"
+  },
+  {
+   "id": "s:109:G",
+   "sheet": 109,
+   "point": [
+    650,
+    1740
+   ],
+   "kind": "stairs",
+   "label": "Лестница Г (у 185.1)"
+  },
+  {
+   "id": "p:106:223",
+   "sheet": 106,
+   "point": [
+    415,
+    400
+   ],
+   "kind": "room",
+   "label": "223",
+   "center": [
+    415,
+    400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 223"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:195.А",
+   "sheet": 106,
+   "point": [
+    300,
+    1040
+   ],
+   "kind": "room",
+   "label": "195.А",
+   "center": [
+    300,
+    1040
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.А"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:195.А.1",
+   "sheet": 106,
+   "point": [
+    500,
+    790
+   ],
+   "kind": "room",
+   "label": "195.А.1",
+   "center": [
+    500,
+    790
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.А.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:195.А.2",
+   "sheet": 106,
+   "point": [
+    500,
+    1000
+   ],
+   "kind": "room",
+   "label": "195.А.2",
+   "center": [
+    500,
+    1000
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.А.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:195.А.3",
+   "sheet": 106,
+   "point": [
+    500,
+    1150
+   ],
+   "kind": "room",
+   "label": "195.А.3",
+   "center": [
+    500,
+    1150
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.А.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:195.А.4",
+   "sheet": 106,
+   "point": [
+    500,
+    1300
+   ],
+   "kind": "room",
+   "label": "195.А.4",
+   "center": [
+    500,
+    1300
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.А.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:195.А.5",
+   "sheet": 106,
+   "point": [
+    500,
+    1440
+   ],
+   "kind": "room",
+   "label": "195.А.5",
+   "center": [
+    500,
+    1440
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 195.А.5"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:294",
+   "sheet": 106,
+   "point": [
+    890,
+    1755
+   ],
+   "kind": "room",
+   "label": "294",
+   "center": [
+    890,
+    1755
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 294"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:292.2",
+   "sheet": 106,
+   "point": [
+    1085,
+    1830
+   ],
+   "kind": "room",
+   "label": "292.2",
+   "center": [
+    1085,
+    1830
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 292.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:292.1",
+   "sheet": 106,
+   "point": [
+    1010,
+    1950
+   ],
+   "kind": "room",
+   "label": "292.1",
+   "center": [
+    1010,
+    1950
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 292.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:292",
+   "sheet": 106,
+   "point": [
+    1200,
+    1915
+   ],
+   "kind": "room",
+   "label": "292",
+   "center": [
+    1200,
+    1915
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 292"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:290",
+   "sheet": 106,
+   "point": [
+    1297,
+    2163
+   ],
+   "kind": "room",
+   "label": "290",
+   "center": [
+    1330,
+    2085
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 290"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:106:288",
+   "sheet": 106,
+   "point": [
+    1405,
+    2312
+   ],
+   "kind": "room",
+   "label": "288",
+   "center": [
+    1680,
+    2425
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 288"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:106:286",
+   "sheet": 106,
+   "point": [
+    1559,
+    2645
+   ],
+   "kind": "room",
+   "label": "286",
+   "center": [
+    1720,
+    2665
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 286"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:106:284",
+   "sheet": 106,
+   "point": [
+    1584,
+    2852
+   ],
+   "kind": "room",
+   "label": "284",
+   "center": [
+    1740,
+    2865
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 284"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:106:282",
+   "sheet": 106,
+   "point": [
+    1930,
+    3080
+   ],
+   "kind": "room",
+   "label": "282",
+   "center": [
+    1930,
+    3080
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 282"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:280",
+   "sheet": 106,
+   "point": [
+    2160,
+    3080
+   ],
+   "kind": "room",
+   "label": "280",
+   "center": [
+    2160,
+    3080
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 280"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:278",
+   "sheet": 106,
+   "point": [
+    2390,
+    3080
+   ],
+   "kind": "room",
+   "label": "278",
+   "center": [
+    2390,
+    3080
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 278"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:276а",
+   "sheet": 106,
+   "point": [
+    2695,
+    3075
+   ],
+   "kind": "room",
+   "label": "276а",
+   "center": [
+    2695,
+    3075
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 276а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:276",
+   "sheet": 106,
+   "point": [
+    2825,
+    3075
+   ],
+   "kind": "room",
+   "label": "276",
+   "center": [
+    2825,
+    3075
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 276"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:274а.2",
+   "sheet": 106,
+   "point": [
+    3030,
+    3060
+   ],
+   "kind": "room",
+   "label": "274а.2",
+   "center": [
+    3030,
+    3060
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 274а.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:274а.1",
+   "sheet": 106,
+   "point": [
+    3040,
+    3170
+   ],
+   "kind": "room",
+   "label": "274а.1",
+   "center": [
+    3040,
+    3170
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 274а.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:274а",
+   "sheet": 106,
+   "point": [
+    3190,
+    3060
+   ],
+   "kind": "room",
+   "label": "274а",
+   "center": [
+    3190,
+    3060
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 274а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:274а.3",
+   "sheet": 106,
+   "point": [
+    3380,
+    3060
+   ],
+   "kind": "room",
+   "label": "274а.3",
+   "center": [
+    3380,
+    3060
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 274а.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:272а",
+   "sheet": 106,
+   "point": [
+    3530,
+    3060
+   ],
+   "kind": "room",
+   "label": "272а",
+   "center": [
+    3530,
+    3060
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 272а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:299б",
+   "sheet": 106,
+   "point": [
+    1355,
+    3255
+   ],
+   "kind": "room",
+   "label": "299б",
+   "center": [
+    1355,
+    3255
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 299б"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:299а",
+   "sheet": 106,
+   "point": [
+    1450,
+    3400
+   ],
+   "kind": "room",
+   "label": "299а",
+   "center": [
+    1450,
+    3400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 299а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:299",
+   "sheet": 106,
+   "point": [
+    1720,
+    3400
+   ],
+   "kind": "room",
+   "label": "299",
+   "center": [
+    1720,
+    3400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 299"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:295.1",
+   "sheet": 106,
+   "point": [
+    1990,
+    3400
+   ],
+   "kind": "room",
+   "label": "295.1",
+   "center": [
+    1990,
+    3400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 295.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:295",
+   "sheet": 106,
+   "point": [
+    2145,
+    3400
+   ],
+   "kind": "room",
+   "label": "295",
+   "center": [
+    2145,
+    3400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 295"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:293",
+   "sheet": 106,
+   "point": [
+    2295,
+    3400
+   ],
+   "kind": "room",
+   "label": "293",
+   "center": [
+    2295,
+    3400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 293"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:291",
+   "sheet": 106,
+   "point": [
+    2425,
+    3400
+   ],
+   "kind": "room",
+   "label": "291",
+   "center": [
+    2425,
+    3400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 291"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:289.1",
+   "sheet": 106,
+   "point": [
+    2670,
+    3400
+   ],
+   "kind": "room",
+   "label": "289.1",
+   "center": [
+    2670,
+    3400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 289.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:289.2",
+   "sheet": 106,
+   "point": [
+    2580,
+    3435
+   ],
+   "kind": "room",
+   "label": "289.2",
+   "center": [
+    2580,
+    3435
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 289.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:289",
+   "sheet": 106,
+   "point": [
+    2920,
+    3400
+   ],
+   "kind": "room",
+   "label": "289",
+   "center": [
+    2920,
+    3400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 289"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:287",
+   "sheet": 106,
+   "point": [
+    3055,
+    3400
+   ],
+   "kind": "room",
+   "label": "287",
+   "center": [
+    3055,
+    3400
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 287"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:285.2",
+   "sheet": 106,
+   "point": [
+    3150,
+    3350
+   ],
+   "kind": "room",
+   "label": "285.2",
+   "center": [
+    3150,
+    3350
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 285.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:285.1",
+   "sheet": 106,
+   "point": [
+    3170,
+    3485
+   ],
+   "kind": "room",
+   "label": "285.1",
+   "center": [
+    3170,
+    3485
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 285.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:285",
+   "sheet": 106,
+   "point": [
+    3350,
+    3410
+   ],
+   "kind": "room",
+   "label": "285",
+   "center": [
+    3350,
+    3410
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 285"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:283",
+   "sheet": 106,
+   "point": [
+    3500,
+    3350
+   ],
+   "kind": "room",
+   "label": "283",
+   "center": [
+    3500,
+    3350
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 283"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:283.2",
+   "sheet": 106,
+   "point": [
+    3500,
+    3485
+   ],
+   "kind": "room",
+   "label": "283.2",
+   "center": [
+    3500,
+    3485
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 283.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:283.1",
+   "sheet": 106,
+   "point": [
+    3650,
+    3430
+   ],
+   "kind": "room",
+   "label": "283.1",
+   "center": [
+    3650,
+    3430
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 283.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:250",
+   "sheet": 106,
+   "point": [
+    3675,
+    630
+   ],
+   "kind": "room",
+   "label": "250",
+   "center": [
+    3675,
+    630
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 250"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:250.2",
+   "sheet": 106,
+   "point": [
+    3775,
+    650
+   ],
+   "kind": "room",
+   "label": "250.2",
+   "center": [
+    3775,
+    650
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 250.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:250.3",
+   "sheet": 106,
+   "point": [
+    3885,
+    630
+   ],
+   "kind": "room",
+   "label": "250.3",
+   "center": [
+    3885,
+    630
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 250.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:250.1",
+   "sheet": 106,
+   "point": [
+    3640,
+    1250
+   ],
+   "kind": "room",
+   "label": "250.1",
+   "center": [
+    3640,
+    1250
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 250.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.8",
+   "sheet": 106,
+   "point": [
+    3460,
+    1875
+   ],
+   "kind": "room",
+   "label": "275.8",
+   "center": [
+    3460,
+    1875
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.8"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.9",
+   "sheet": 106,
+   "point": [
+    3650,
+    1875
+   ],
+   "kind": "room",
+   "label": "275.9",
+   "center": [
+    3650,
+    1875
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.9"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.7а",
+   "sheet": 106,
+   "point": [
+    3840,
+    1875
+   ],
+   "kind": "room",
+   "label": "275.7а",
+   "center": [
+    3840,
+    1875
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.7а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.7",
+   "sheet": 106,
+   "point": [
+    3685,
+    2000
+   ],
+   "kind": "room",
+   "label": "275.7",
+   "center": [
+    3685,
+    2000
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.7"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.7б",
+   "sheet": 106,
+   "point": [
+    3860,
+    2000
+   ],
+   "kind": "room",
+   "label": "275.7б",
+   "center": [
+    3860,
+    2000
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.7б"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.6б",
+   "sheet": 106,
+   "point": [
+    3405,
+    2130
+   ],
+   "kind": "room",
+   "label": "275.6б",
+   "center": [
+    3405,
+    2130
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.6б"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.6",
+   "sheet": 106,
+   "point": [
+    3530,
+    2130
+   ],
+   "kind": "room",
+   "label": "275.6",
+   "center": [
+    3530,
+    2130
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.6"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.5",
+   "sheet": 106,
+   "point": [
+    3850,
+    2185
+   ],
+   "kind": "room",
+   "label": "275.5",
+   "center": [
+    3850,
+    2185
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.5"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.6а",
+   "sheet": 106,
+   "point": [
+    3470,
+    2300
+   ],
+   "kind": "room",
+   "label": "275.6а",
+   "center": [
+    3470,
+    2300
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.6а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.4",
+   "sheet": 106,
+   "point": [
+    3470,
+    2445
+   ],
+   "kind": "room",
+   "label": "275.4",
+   "center": [
+    3470,
+    2445
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.3",
+   "sheet": 106,
+   "point": [
+    3850,
+    2430
+   ],
+   "kind": "room",
+   "label": "275.3",
+   "center": [
+    3850,
+    2430
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.2",
+   "sheet": 106,
+   "point": [
+    3470,
+    2590
+   ],
+   "kind": "room",
+   "label": "275.2",
+   "center": [
+    3470,
+    2590
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:275.1",
+   "sheet": 106,
+   "point": [
+    3850,
+    2590
+   ],
+   "kind": "room",
+   "label": "275.1",
+   "center": [
+    3850,
+    2590
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 275.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:277",
+   "sheet": 106,
+   "point": [
+    3845,
+    2820
+   ],
+   "kind": "room",
+   "label": "277",
+   "center": [
+    3845,
+    2820
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 277"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:279",
+   "sheet": 106,
+   "point": [
+    3845,
+    3085
+   ],
+   "kind": "room",
+   "label": "279",
+   "center": [
+    3845,
+    3085
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 279"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:281",
+   "sheet": 106,
+   "point": [
+    3845,
+    3280
+   ],
+   "kind": "room",
+   "label": "281",
+   "center": [
+    3845,
+    3280
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 281"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:106:281.1",
+   "sheet": 106,
+   "point": [
+    3845,
+    3410
+   ],
+   "kind": "room",
+   "label": "281.1",
+   "center": [
+    3845,
+    3410
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 281.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "j:106:275a",
+   "sheet": 106,
+   "point": [
+    3662,
+    2110
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:275b",
+   "sheet": 106,
+   "point": [
+    3662,
+    2320
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:275c",
+   "sheet": 106,
+   "point": [
+    3662,
+    2550
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:lowA",
+   "sheet": 106,
+   "point": [
+    1800,
+    3268
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:lowB",
+   "sheet": 106,
+   "point": [
+    2200,
+    3268
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:lowC",
+   "sheet": 106,
+   "point": [
+    2600,
+    3268
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:lowD",
+   "sheet": 106,
+   "point": [
+    3000,
+    3268
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:lowE",
+   "sheet": 106,
+   "point": [
+    3300,
+    3268
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "s:106:A",
+   "sheet": 106,
+   "point": [
+    3420,
+    615
+   ],
+   "kind": "stairs",
+   "label": "Лестница А (торец северного крыла)"
+  },
+  {
+   "id": "s:106:B",
+   "sheet": 106,
+   "point": [
+    3370,
+    2800
+   ],
+   "kind": "stairs",
+   "label": "Лестница Б (у лифта, 275.2)"
+  },
+  {
+   "id": "s:106:V",
+   "sheet": 106,
+   "point": [
+    1670,
+    3075
+   ],
+   "kind": "stairs",
+   "label": "Лестница В (у 282/299)"
+  },
+  {
+   "id": "s:106:G",
+   "sheet": 106,
+   "point": [
+    650,
+    1745
+   ],
+   "kind": "stairs",
+   "label": "Лестница Г (у 294)"
+  },
+  {
+   "id": "p:104:337.3",
+   "sheet": 104,
+   "point": [
+    195,
+    200
+   ],
+   "kind": "room",
+   "label": "337.3",
+   "center": [
+    195,
+    200
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 337.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:337.2",
+   "sheet": 104,
+   "point": [
+    215,
+    420
+   ],
+   "kind": "room",
+   "label": "337.2",
+   "center": [
+    215,
+    420
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 337.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:337",
+   "sheet": 104,
+   "point": [
+    345,
+    385
+   ],
+   "kind": "room",
+   "label": "337",
+   "center": [
+    345,
+    385
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 337"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:337.1",
+   "sheet": 104,
+   "point": [
+    475,
+    425
+   ],
+   "kind": "room",
+   "label": "337.1",
+   "center": [
+    475,
+    425
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 337.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:337.4",
+   "sheet": 104,
+   "point": [
+    345,
+    530
+   ],
+   "kind": "room",
+   "label": "337.4",
+   "center": [
+    345,
+    530
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 337.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:395.1",
+   "sheet": 104,
+   "point": [
+    240,
+    800
+   ],
+   "kind": "room",
+   "label": "395.1",
+   "center": [
+    240,
+    800
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 395.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:395.2",
+   "sheet": 104,
+   "point": [
+    480,
+    800
+   ],
+   "kind": "room",
+   "label": "395.2",
+   "center": [
+    480,
+    800
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 395.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:395.4",
+   "sheet": 104,
+   "point": [
+    155,
+    1385
+   ],
+   "kind": "room",
+   "label": "395.4",
+   "center": [
+    155,
+    1385
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 395.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:395.3",
+   "sheet": 104,
+   "point": [
+    155,
+    1495
+   ],
+   "kind": "room",
+   "label": "395.3",
+   "center": [
+    155,
+    1495
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 395.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:395.5",
+   "sheet": 104,
+   "point": [
+    490,
+    1260
+   ],
+   "kind": "room",
+   "label": "395.5",
+   "center": [
+    490,
+    1260
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 395.5"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:391",
+   "sheet": 104,
+   "point": [
+    160,
+    1960
+   ],
+   "kind": "room",
+   "label": "391",
+   "center": [
+    160,
+    1960
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 391"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:394.1",
+   "sheet": 104,
+   "point": [
+    818,
+    1677
+   ],
+   "kind": "room",
+   "label": "394.1",
+   "center": [
+    818,
+    1677
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 394.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:394.2",
+   "sheet": 104,
+   "point": [
+    918,
+    1714
+   ],
+   "kind": "room",
+   "label": "394.2",
+   "center": [
+    918,
+    1714
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 394.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:394",
+   "sheet": 104,
+   "point": [
+    876,
+    1927
+   ],
+   "kind": "room",
+   "label": "394",
+   "center": [
+    818,
+    1882
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 394"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:392",
+   "sheet": 104,
+   "point": [
+    1019,
+    1965
+   ],
+   "kind": "room",
+   "label": "392",
+   "center": [
+    1064,
+    1773
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 392"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:390",
+   "sheet": 104,
+   "point": [
+    1175,
+    2058
+   ],
+   "kind": "room",
+   "label": "390",
+   "center": [
+    1240,
+    1895
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 390"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:388",
+   "sheet": 104,
+   "point": [
+    1301,
+    2174
+   ],
+   "kind": "room",
+   "label": "388",
+   "center": [
+    1420,
+    2030
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 388"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:386",
+   "sheet": 104,
+   "point": [
+    1415,
+    2324
+   ],
+   "kind": "room",
+   "label": "386",
+   "center": [
+    1590,
+    2200
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 386"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:384",
+   "sheet": 104,
+   "point": [
+    1530,
+    2575
+   ],
+   "kind": "room",
+   "label": "384",
+   "center": [
+    1680,
+    2390
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 384"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:382",
+   "sheet": 104,
+   "point": [
+    1715,
+    2710
+   ],
+   "kind": "room",
+   "label": "382",
+   "center": [
+    1715,
+    2710
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 382"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:378",
+   "sheet": 104,
+   "point": [
+    1868,
+    3075
+   ],
+   "kind": "room",
+   "label": "378",
+   "center": [
+    1868,
+    3075
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 378"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:376",
+   "sheet": 104,
+   "point": [
+    2154,
+    3210
+   ],
+   "kind": "room",
+   "label": "376",
+   "center": [
+    2080,
+    3070
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 376"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:372а",
+   "sheet": 104,
+   "point": [
+    2309,
+    3210
+   ],
+   "kind": "room",
+   "label": "372а",
+   "center": [
+    2360,
+    3070
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 372а"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:372.1",
+   "sheet": 104,
+   "point": [
+    2516,
+    3045
+   ],
+   "kind": "room",
+   "label": "372.1",
+   "center": [
+    2516,
+    3045
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 372.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:372.2",
+   "sheet": 104,
+   "point": [
+    2516,
+    3165
+   ],
+   "kind": "room",
+   "label": "372.2",
+   "center": [
+    2516,
+    3165
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 372.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:372",
+   "sheet": 104,
+   "point": [
+    2613,
+    3210
+   ],
+   "kind": "room",
+   "label": "372",
+   "center": [
+    2616,
+    3070
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 372"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:370",
+   "sheet": 104,
+   "point": [
+    2750,
+    3210
+   ],
+   "kind": "room",
+   "label": "370",
+   "center": [
+    2769,
+    3070
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 370"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:368",
+   "sheet": 104,
+   "point": [
+    2922,
+    3210
+   ],
+   "kind": "room",
+   "label": "368",
+   "center": [
+    2918,
+    3070
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 368"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:350а",
+   "sheet": 104,
+   "point": [
+    3660,
+    630
+   ],
+   "kind": "room",
+   "label": "350а",
+   "center": [
+    3660,
+    630
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 350а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:350",
+   "sheet": 104,
+   "point": [
+    3845,
+    630
+   ],
+   "kind": "room",
+   "label": "350",
+   "center": [
+    3845,
+    630
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 350"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:352",
+   "sheet": 104,
+   "point": [
+    3470,
+    815
+   ],
+   "kind": "room",
+   "label": "352",
+   "center": [
+    3470,
+    815
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 352"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:351",
+   "sheet": 104,
+   "point": [
+    3845,
+    875
+   ],
+   "kind": "room",
+   "label": "351",
+   "center": [
+    3845,
+    875
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 351"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:352.1",
+   "sheet": 104,
+   "point": [
+    3420,
+    970
+   ],
+   "kind": "room",
+   "label": "352.1",
+   "center": [
+    3420,
+    970
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 352.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:352.2",
+   "sheet": 104,
+   "point": [
+    3550,
+    970
+   ],
+   "kind": "room",
+   "label": "352.2",
+   "center": [
+    3550,
+    970
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 352.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:354.2",
+   "sheet": 104,
+   "point": [
+    3470,
+    1130
+   ],
+   "kind": "room",
+   "label": "354.2",
+   "center": [
+    3470,
+    1130
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 354.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:353",
+   "sheet": 104,
+   "point": [
+    3770,
+    1130
+   ],
+   "kind": "room",
+   "label": "353",
+   "center": [
+    3770,
+    1130
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 353"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:353.1",
+   "sheet": 104,
+   "point": [
+    3870,
+    1130
+   ],
+   "kind": "room",
+   "label": "353.1",
+   "center": [
+    3870,
+    1130
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 353.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:354.1",
+   "sheet": 104,
+   "point": [
+    3435,
+    1285
+   ],
+   "kind": "room",
+   "label": "354.1",
+   "center": [
+    3435,
+    1285
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 354.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:354",
+   "sheet": 104,
+   "point": [
+    3562,
+    1285
+   ],
+   "kind": "room",
+   "label": "354",
+   "center": [
+    3562,
+    1285
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 354"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:353.2",
+   "sheet": 104,
+   "point": [
+    3845,
+    1290
+   ],
+   "kind": "room",
+   "label": "353.2",
+   "center": [
+    3845,
+    1290
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 353.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:354а",
+   "sheet": 104,
+   "point": [
+    3470,
+    1450
+   ],
+   "kind": "room",
+   "label": "354а",
+   "center": [
+    3470,
+    1450
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 354а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:355.1",
+   "sheet": 104,
+   "point": [
+    3790,
+    1465
+   ],
+   "kind": "room",
+   "label": "355.1",
+   "center": [
+    3790,
+    1465
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 355.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:355.3",
+   "sheet": 104,
+   "point": [
+    3895,
+    1460
+   ],
+   "kind": "room",
+   "label": "355.3",
+   "center": [
+    3895,
+    1460
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 355.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:356",
+   "sheet": 104,
+   "point": [
+    3470,
+    1630
+   ],
+   "kind": "room",
+   "label": "356",
+   "center": [
+    3470,
+    1630
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 356"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:355",
+   "sheet": 104,
+   "point": [
+    3772,
+    1595
+   ],
+   "kind": "room",
+   "label": "355",
+   "center": [
+    3772,
+    1595
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 355"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:355.2",
+   "sheet": 104,
+   "point": [
+    3890,
+    1615
+   ],
+   "kind": "room",
+   "label": "355.2",
+   "center": [
+    3890,
+    1615
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 355.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:360",
+   "sheet": 104,
+   "point": [
+    3470,
+    1805
+   ],
+   "kind": "room",
+   "label": "360",
+   "center": [
+    3470,
+    1805
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 360"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:355.5",
+   "sheet": 104,
+   "point": [
+    3788,
+    1760
+   ],
+   "kind": "room",
+   "label": "355.5",
+   "center": [
+    3788,
+    1760
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 355.5"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:355.4",
+   "sheet": 104,
+   "point": [
+    3895,
+    1760
+   ],
+   "kind": "room",
+   "label": "355.4",
+   "center": [
+    3895,
+    1760
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 355.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:360а",
+   "sheet": 104,
+   "point": [
+    3470,
+    2035
+   ],
+   "kind": "room",
+   "label": "360а",
+   "center": [
+    3470,
+    2035
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 360а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:357.1",
+   "sheet": 104,
+   "point": [
+    3845,
+    1920
+   ],
+   "kind": "room",
+   "label": "357.1",
+   "center": [
+    3845,
+    1920
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 357.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:362",
+   "sheet": 104,
+   "point": [
+    3470,
+    2200
+   ],
+   "kind": "room",
+   "label": "362",
+   "center": [
+    3470,
+    2200
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 362"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:357",
+   "sheet": 104,
+   "point": [
+    3845,
+    2050
+   ],
+   "kind": "room",
+   "label": "357",
+   "center": [
+    3845,
+    2050
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 357"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:359",
+   "sheet": 104,
+   "point": [
+    3845,
+    2165
+   ],
+   "kind": "room",
+   "label": "359",
+   "center": [
+    3845,
+    2165
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 359"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:361",
+   "sheet": 104,
+   "point": [
+    3845,
+    2315
+   ],
+   "kind": "room",
+   "label": "361",
+   "center": [
+    3845,
+    2315
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 361"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:363",
+   "sheet": 104,
+   "point": [
+    3845,
+    2470
+   ],
+   "kind": "room",
+   "label": "363",
+   "center": [
+    3845,
+    2470
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 363"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:365",
+   "sheet": 104,
+   "point": [
+    3845,
+    2615
+   ],
+   "kind": "room",
+   "label": "365",
+   "center": [
+    3845,
+    2615
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 365"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:367",
+   "sheet": 104,
+   "point": [
+    3845,
+    2825
+   ],
+   "kind": "room",
+   "label": "367",
+   "center": [
+    3845,
+    2825
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 367"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:366",
+   "sheet": 104,
+   "point": [
+    3074,
+    3210
+   ],
+   "kind": "room",
+   "label": "366",
+   "center": [
+    3144,
+    3070
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 366"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:366.1",
+   "sheet": 104,
+   "point": [
+    3372,
+    3070
+   ],
+   "kind": "room",
+   "label": "366.1",
+   "center": [
+    3372,
+    3070
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 366.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:364б",
+   "sheet": 104,
+   "point": [
+    3514,
+    2995
+   ],
+   "kind": "room",
+   "label": "364б",
+   "center": [
+    3514,
+    2995
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 364б"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:364а",
+   "sheet": 104,
+   "point": [
+    3514,
+    3055
+   ],
+   "kind": "room",
+   "label": "364а",
+   "center": [
+    3514,
+    3055
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 364а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:364",
+   "sheet": 104,
+   "point": [
+    3514,
+    3210
+   ],
+   "kind": "room",
+   "label": "364",
+   "center": [
+    3514,
+    3120
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 364"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:369",
+   "sheet": 104,
+   "point": [
+    3845,
+    3105
+   ],
+   "kind": "room",
+   "label": "369",
+   "center": [
+    3845,
+    3105
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 369"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:371",
+   "sheet": 104,
+   "point": [
+    3845,
+    3285
+   ],
+   "kind": "room",
+   "label": "371",
+   "center": [
+    3845,
+    3285
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 371"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:371.1",
+   "sheet": 104,
+   "point": [
+    3845,
+    3420
+   ],
+   "kind": "room",
+   "label": "371.1",
+   "center": [
+    3845,
+    3420
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 371.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:380",
+   "sheet": 104,
+   "point": [
+    1500,
+    3360
+   ],
+   "kind": "room",
+   "label": "380",
+   "center": [
+    1500,
+    3360
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 380"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:380.1",
+   "sheet": 104,
+   "point": [
+    1500,
+    3470
+   ],
+   "kind": "room",
+   "label": "380.1",
+   "center": [
+    1500,
+    3470
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 380.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:389",
+   "sheet": 104,
+   "point": [
+    1702,
+    3320
+   ],
+   "kind": "room",
+   "label": "389",
+   "center": [
+    1774,
+    3435
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 389"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:389а",
+   "sheet": 104,
+   "point": [
+    2010,
+    3320
+   ],
+   "kind": "room",
+   "label": "389а",
+   "center": [
+    2012,
+    3440
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 389а"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:387",
+   "sheet": 104,
+   "point": [
+    2154,
+    3320
+   ],
+   "kind": "room",
+   "label": "387",
+   "center": [
+    2158,
+    3440
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 387"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:383.1",
+   "sheet": 104,
+   "point": [
+    2300,
+    3420
+   ],
+   "kind": "room",
+   "label": "383.1",
+   "center": [
+    2300,
+    3420
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 383.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:383",
+   "sheet": 104,
+   "point": [
+    2612,
+    3320
+   ],
+   "kind": "room",
+   "label": "383",
+   "center": [
+    2585,
+    3435
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 383"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:381а",
+   "sheet": 104,
+   "point": [
+    2772,
+    3320
+   ],
+   "kind": "room",
+   "label": "381а",
+   "center": [
+    2768,
+    3435
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 381а"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:379",
+   "sheet": 104,
+   "point": [
+    3079,
+    3320
+   ],
+   "kind": "room",
+   "label": "379",
+   "center": [
+    2980,
+    3435
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 379"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "p:104:379.1",
+   "sheet": 104,
+   "point": [
+    3220,
+    3370
+   ],
+   "kind": "room",
+   "label": "379.1",
+   "center": [
+    3220,
+    3370
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 379.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:379.2",
+   "sheet": 104,
+   "point": [
+    3220,
+    3495
+   ],
+   "kind": "room",
+   "label": "379.2",
+   "center": [
+    3220,
+    3495
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 379.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:377",
+   "sheet": 104,
+   "point": [
+    3372,
+    3435
+   ],
+   "kind": "room",
+   "label": "377",
+   "center": [
+    3372,
+    3435
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 377"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:375.1",
+   "sheet": 104,
+   "point": [
+    3520,
+    3465
+   ],
+   "kind": "room",
+   "label": "375.1",
+   "center": [
+    3520,
+    3465
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 375.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:104:375",
+   "sheet": 104,
+   "point": [
+    3514,
+    3320
+   ],
+   "kind": "room",
+   "label": "375",
+   "center": [
+    3618,
+    3440
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 375"
+   ],
+   "access": "door"
+  },
+  {
+   "id": "j:104:cor26a",
+   "sheet": 104,
+   "point": [
+    3662,
+    2120
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:cor26b",
+   "sheet": 104,
+   "point": [
+    3662,
+    2380
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:cor26c",
+   "sheet": 104,
+   "point": [
+    3662,
+    2600
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "s:104:A",
+   "sheet": 104,
+   "point": [
+    3420,
+    620
+   ],
+   "kind": "stairs",
+   "label": "Лестница А (торец северного крыла)"
+  },
+  {
+   "id": "s:104:B",
+   "sheet": 104,
+   "point": [
+    3260,
+    2830
+   ],
+   "kind": "stairs",
+   "label": "Лестница Б (у лифта, 366)"
+  },
+  {
+   "id": "s:104:V",
+   "sheet": 104,
+   "point": [
+    1665,
+    3080
+   ],
+   "kind": "stairs",
+   "label": "Лестница В (у 378/380)"
+  },
+  {
+   "id": "s:104:G",
+   "sheet": 104,
+   "point": [
+    650,
+    1745
+   ],
+   "kind": "stairs",
+   "label": "Лестница Г (у 394.1)"
+  },
+  {
+   "id": "p:102:528а",
+   "sheet": 102,
+   "point": [
+    235,
+    1295
+   ],
+   "kind": "room",
+   "label": "528а",
+   "center": [
+    235,
+    1295
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 528а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:526а",
+   "sheet": 102,
+   "point": [
+    395,
+    1250
+   ],
+   "kind": "room",
+   "label": "526а",
+   "center": [
+    395,
+    1250
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 526а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:529б",
+   "sheet": 102,
+   "point": [
+    190,
+    1595
+   ],
+   "kind": "room",
+   "label": "529б",
+   "center": [
+    190,
+    1595
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 529б"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:526",
+   "sheet": 102,
+   "point": [
+    870,
+    1360
+   ],
+   "kind": "room",
+   "label": "526",
+   "center": [
+    870,
+    1360
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 526"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:524",
+   "sheet": 102,
+   "point": [
+    1285,
+    1515
+   ],
+   "kind": "room",
+   "label": "524",
+   "center": [
+    1285,
+    1515
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 524"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:522",
+   "sheet": 102,
+   "point": [
+    1445,
+    1830
+   ],
+   "kind": "room",
+   "label": "522",
+   "center": [
+    1445,
+    1830
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 522"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:520",
+   "sheet": 102,
+   "point": [
+    1625,
+    2220
+   ],
+   "kind": "room",
+   "label": "520",
+   "center": [
+    1625,
+    2220
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 520"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:516",
+   "sheet": 102,
+   "point": [
+    1805,
+    2670
+   ],
+   "kind": "room",
+   "label": "516",
+   "center": [
+    1805,
+    2670
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 516"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:514",
+   "sheet": 102,
+   "point": [
+    1995,
+    2675
+   ],
+   "kind": "room",
+   "label": "514",
+   "center": [
+    1995,
+    2675
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 514"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:512",
+   "sheet": 102,
+   "point": [
+    2200,
+    2675
+   ],
+   "kind": "room",
+   "label": "512",
+   "center": [
+    2200,
+    2675
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 512"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:512.1",
+   "sheet": 102,
+   "point": [
+    2295,
+    2675
+   ],
+   "kind": "room",
+   "label": "512.1",
+   "center": [
+    2295,
+    2675
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 512.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:510а",
+   "sheet": 102,
+   "point": [
+    2430,
+    2660
+   ],
+   "kind": "room",
+   "label": "510а",
+   "center": [
+    2430,
+    2660
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 510а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:510",
+   "sheet": 102,
+   "point": [
+    2730,
+    2675
+   ],
+   "kind": "room",
+   "label": "510",
+   "center": [
+    2730,
+    2675
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 510"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:518",
+   "sheet": 102,
+   "point": [
+    1470,
+    3040
+   ],
+   "kind": "room",
+   "label": "518",
+   "center": [
+    1470,
+    3040
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 518"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:527",
+   "sheet": 102,
+   "point": [
+    1870,
+    3040
+   ],
+   "kind": "room",
+   "label": "527",
+   "center": [
+    1870,
+    3040
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 527"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:525",
+   "sheet": 102,
+   "point": [
+    2245,
+    3035
+   ],
+   "kind": "room",
+   "label": "525",
+   "center": [
+    2245,
+    3035
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 525"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:523а",
+   "sheet": 102,
+   "point": [
+    2350,
+    3035
+   ],
+   "kind": "room",
+   "label": "523а",
+   "center": [
+    2350,
+    3035
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 523а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:523",
+   "sheet": 102,
+   "point": [
+    2540,
+    3035
+   ],
+   "kind": "room",
+   "label": "523",
+   "center": [
+    2540,
+    3035
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 523"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:521",
+   "sheet": 102,
+   "point": [
+    2810,
+    3035
+   ],
+   "kind": "room",
+   "label": "521",
+   "center": [
+    2810,
+    3035
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 521"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:519",
+   "sheet": 102,
+   "point": [
+    3140,
+    3040
+   ],
+   "kind": "room",
+   "label": "519",
+   "center": [
+    3140,
+    3040
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 519"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:517",
+   "sheet": 102,
+   "point": [
+    3270,
+    3040
+   ],
+   "kind": "room",
+   "label": "517",
+   "center": [
+    3270,
+    3040
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 517"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:508",
+   "sheet": 102,
+   "point": [
+    3150,
+    2665
+   ],
+   "kind": "room",
+   "label": "508",
+   "center": [
+    3150,
+    2665
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 508"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:515а",
+   "sheet": 102,
+   "point": [
+    3290,
+    2665
+   ],
+   "kind": "room",
+   "label": "515а",
+   "center": [
+    3290,
+    2665
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 515а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:515.5",
+   "sheet": 102,
+   "point": [
+    3560,
+    2885
+   ],
+   "kind": "room",
+   "label": "515.5",
+   "center": [
+    3560,
+    2885
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 515.5"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:515.4",
+   "sheet": 102,
+   "point": [
+    3750,
+    2720
+   ],
+   "kind": "room",
+   "label": "515.4",
+   "center": [
+    3750,
+    2720
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 515.4"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:515.3",
+   "sheet": 102,
+   "point": [
+    3820,
+    2840
+   ],
+   "kind": "room",
+   "label": "515.3",
+   "center": [
+    3820,
+    2840
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 515.3"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:515.2",
+   "sheet": 102,
+   "point": [
+    3760,
+    3040
+   ],
+   "kind": "room",
+   "label": "515.2",
+   "center": [
+    3760,
+    3040
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 515.2"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:515.1",
+   "sheet": 102,
+   "point": [
+    3560,
+    3125
+   ],
+   "kind": "room",
+   "label": "515.1",
+   "center": [
+    3560,
+    3125
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 515.1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:500",
+   "sheet": 102,
+   "point": [
+    3612,
+    285
+   ],
+   "kind": "room",
+   "label": "500",
+   "center": [
+    3612,
+    285
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 500"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:500-1",
+   "sheet": 102,
+   "point": [
+    3800,
+    285
+   ],
+   "kind": "room",
+   "label": "500-1",
+   "center": [
+    3800,
+    285
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 500-1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:501а",
+   "sheet": 102,
+   "point": [
+    3745,
+    450
+   ],
+   "kind": "room",
+   "label": "501а",
+   "center": [
+    3745,
+    450
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 501а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:501а-1",
+   "sheet": 102,
+   "point": [
+    3830,
+    455
+   ],
+   "kind": "room",
+   "label": "501а-1",
+   "center": [
+    3830,
+    455
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 501а-1"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:502",
+   "sheet": 102,
+   "point": [
+    3400,
+    610
+   ],
+   "kind": "room",
+   "label": "502",
+   "center": [
+    3400,
+    610
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 502"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:501",
+   "sheet": 102,
+   "point": [
+    3770,
+    690
+   ],
+   "kind": "room",
+   "label": "501",
+   "center": [
+    3770,
+    690
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 501"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:504",
+   "sheet": 102,
+   "point": [
+    3400,
+    960
+   ],
+   "kind": "room",
+   "label": "504",
+   "center": [
+    3400,
+    960
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 504"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:503",
+   "sheet": 102,
+   "point": [
+    3780,
+    960
+   ],
+   "kind": "room",
+   "label": "503",
+   "center": [
+    3780,
+    960
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 503"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:504а",
+   "sheet": 102,
+   "point": [
+    3390,
+    1195
+   ],
+   "kind": "room",
+   "label": "504а",
+   "center": [
+    3390,
+    1195
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 504а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:506а",
+   "sheet": 102,
+   "point": [
+    3400,
+    1460
+   ],
+   "kind": "room",
+   "label": "506а",
+   "center": [
+    3400,
+    1460
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 506а"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:505",
+   "sheet": 102,
+   "point": [
+    3780,
+    1460
+   ],
+   "kind": "room",
+   "label": "505",
+   "center": [
+    3780,
+    1460
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 505"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:506",
+   "sheet": 102,
+   "point": [
+    3400,
+    1870
+   ],
+   "kind": "room",
+   "label": "506",
+   "center": [
+    3400,
+    1870
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 506"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:507",
+   "sheet": 102,
+   "point": [
+    3780,
+    1950
+   ],
+   "kind": "room",
+   "label": "507",
+   "center": [
+    3780,
+    1950
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 507"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:509",
+   "sheet": 102,
+   "point": [
+    3780,
+    2255
+   ],
+   "kind": "room",
+   "label": "509",
+   "center": [
+    3780,
+    2255
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 509"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:511",
+   "sheet": 102,
+   "point": [
+    3790,
+    2430
+   ],
+   "kind": "room",
+   "label": "511",
+   "center": [
+    3790,
+    2430
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 511"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "p:102:513",
+   "sheet": 102,
+   "point": [
+    3800,
+    2625
+   ],
+   "kind": "room",
+   "label": "513",
+   "center": [
+    3800,
+    2625
+   ],
+   "building": 21,
+   "aliases": [
+    "ауд. 513"
+   ],
+   "access": "plan"
+  },
+  {
+   "id": "j:102:cor16a",
+   "sheet": 102,
+   "point": [
+    3615,
+    520
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:102:cor16b",
+   "sheet": 102,
+   "point": [
+    3615,
+    900
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:102:cor16c",
+   "sheet": 102,
+   "point": [
+    3615,
+    1600
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:102:cor16d",
+   "sheet": 102,
+   "point": [
+    3615,
+    2100
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:102:lowA",
+   "sheet": 102,
+   "point": [
+    1700,
+    2872
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:102:lowB",
+   "sheet": 102,
+   "point": [
+    2100,
+    2872
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:102:lowC",
+   "sheet": 102,
+   "point": [
+    2500,
+    2872
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:102:lowD",
+   "sheet": 102,
+   "point": [
+    2900,
+    2872
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "s:102:A",
+   "sheet": 102,
+   "point": [
+    3410,
+    250
+   ],
+   "kind": "stairs",
+   "label": "Лестница А (торец северного крыла)"
+  },
+  {
+   "id": "s:102:B",
+   "sheet": 102,
+   "point": [
+    3250,
+    2420
+   ],
+   "kind": "stairs",
+   "label": "Лестница Б (у лифта, 515а/508)"
+  },
+  {
+   "id": "s:102:V",
+   "sheet": 102,
+   "point": [
+    1680,
+    2690
+   ],
+   "kind": "stairs",
+   "label": "Лестница В (у 516/518)"
+  },
+  {
+   "id": "s:102:G",
+   "sheet": 102,
+   "point": [
+    655,
+    1350
+   ],
+   "kind": "stairs",
+   "label": "Лестница Г (у 526)"
+  },
+  {
+   "id": "j:104:cg0",
+   "sheet": 104,
+   "point": [
+    420,
+    1992
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:cg1",
+   "sheet": 104,
+   "point": [
+    860,
+    2010
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:cg2",
+   "sheet": 104,
+   "point": [
+    980,
+    2051
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:cg3",
+   "sheet": 104,
+   "point": [
+    1125,
+    2135
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:cg4",
+   "sheet": 104,
+   "point": [
+    1238,
+    2232
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:cg5",
+   "sheet": 104,
+   "point": [
+    1342,
+    2368
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:cg6",
+   "sheet": 104,
+   "point": [
+    1450,
+    2600
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:cg7",
+   "sheet": 104,
+   "point": [
+    1506,
+    3270
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg0",
+   "sheet": 104,
+   "point": [
+    1640,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg1",
+   "sheet": 104,
+   "point": [
+    1702,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg2",
+   "sheet": 104,
+   "point": [
+    2010,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg3",
+   "sheet": 104,
+   "point": [
+    2154,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg4",
+   "sheet": 104,
+   "point": [
+    2309,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg5",
+   "sheet": 104,
+   "point": [
+    2613,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg6",
+   "sheet": 104,
+   "point": [
+    2750,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg7",
+   "sheet": 104,
+   "point": [
+    2772,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg8",
+   "sheet": 104,
+   "point": [
+    2922,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg9",
+   "sheet": 104,
+   "point": [
+    3074,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg10",
+   "sheet": 104,
+   "point": [
+    3079,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg11",
+   "sheet": 104,
+   "point": [
+    3514,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:104:sg12",
+   "sheet": 104,
+   "point": [
+    3600,
+    3265
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:cg0",
+   "sheet": 106,
+   "point": [
+    420,
+    1992
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:cg1",
+   "sheet": 106,
+   "point": [
+    1230,
+    2224
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:cg2",
+   "sheet": 106,
+   "point": [
+    1334,
+    2355
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:cg3",
+   "sheet": 106,
+   "point": [
+    1468,
+    2667
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:cg4",
+   "sheet": 106,
+   "point": [
+    1498,
+    2857
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:106:cg5",
+   "sheet": 106,
+   "point": [
+    1504,
+    2950
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:102:cg0",
+   "sheet": 102,
+   "point": [
+    820,
+    1590
+   ],
+   "kind": "junction"
+  },
+  {
+   "id": "j:102:cg1",
+   "sheet": 102,
+   "point": [
+    1464,
+    2540
+   ],
+   "kind": "junction"
+  }
+ ],
+ "edges": [
+  {
+   "a": "j:109:118w",
+   "b": "j:109:118a",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:109:118a",
+   "b": "j:109:118b",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:109:118b",
+   "b": "j:109:118c",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:109:118c",
+   "b": "j:109:118d",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:109:118d",
+   "b": "j:109:118e",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:109:185a",
+   "b": "j:109:185b",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:109:182a",
+   "b": "j:109:182b",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:109:182b",
+   "b": "j:109:182c",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:109:189a",
+   "b": "j:109:189b",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:109:189b",
+   "b": "j:109:189c",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:106:275a",
+   "b": "j:106:275b",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:106:275b",
+   "b": "j:106:275c",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:106:lowA",
+   "b": "j:106:lowB",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:106:lowB",
+   "b": "j:106:lowC",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:106:lowC",
+   "b": "j:106:lowD",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:106:lowD",
+   "b": "j:106:lowE",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:cor26a",
+   "b": "j:104:cor26b",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:cor26b",
+   "b": "j:104:cor26c",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:102:cor16a",
+   "b": "j:102:cor16b",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:102:cor16b",
+   "b": "j:102:cor16c",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:102:cor16c",
+   "b": "j:102:cor16d",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:102:lowA",
+   "b": "j:102:lowB",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:102:lowB",
+   "b": "j:102:lowC",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:102:lowC",
+   "b": "j:102:lowD",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:cg0",
+   "b": "j:104:cg1",
+   "kind": "walk",
+   "via": [
+    [
+     560,
+     1992
+    ],
+    [
+     680,
+     1992
+    ],
+    [
+     780,
+     2000
+    ]
+   ]
+  },
+  {
+   "a": "j:104:cg1",
+   "b": "j:104:cg2",
+   "kind": "walk",
+   "via": [
+    [
+     930,
+     2028
+    ]
+   ]
+  },
+  {
+   "a": "j:104:cg2",
+   "b": "j:104:cg3",
+   "kind": "walk",
+   "via": [
+    [
+     1000,
+     2060
+    ],
+    [
+     1072,
+     2100
+    ]
+   ]
+  },
+  {
+   "a": "j:104:cg3",
+   "b": "j:104:cg4",
+   "kind": "walk",
+   "via": [
+    [
+     1148,
+     2150
+    ],
+    [
+     1208,
+     2200
+    ]
+   ]
+  },
+  {
+   "a": "j:104:cg4",
+   "b": "j:104:cg5",
+   "kind": "walk",
+   "via": [
+    [
+     1254,
+     2250
+    ],
+    [
+     1298,
+     2300
+    ],
+    [
+     1331,
+     2350
+    ]
+   ]
+  },
+  {
+   "a": "j:104:cg5",
+   "b": "j:104:cg6",
+   "kind": "walk",
+   "via": [
+    [
+     1361,
+     2400
+    ],
+    [
+     1388,
+     2450
+    ],
+    [
+     1410,
+     2500
+    ],
+    [
+     1433,
+     2550
+    ]
+   ]
+  },
+  {
+   "a": "j:104:cg6",
+   "b": "j:104:cg7",
+   "kind": "walk",
+   "via": [
+    [
+     1464,
+     2650
+    ],
+    [
+     1476,
+     2700
+    ],
+    [
+     1486,
+     2750
+    ],
+    [
+     1493,
+     2800
+    ],
+    [
+     1498,
+     2850
+    ],
+    [
+     1501,
+     2900
+    ],
+    [
+     1506,
+     3000
+    ],
+    [
+     1506,
+     3100
+    ]
+   ]
+  },
+  {
+   "a": "p:104:394",
+   "b": "j:104:cg1",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:392",
+   "b": "j:104:cg2",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:390",
+   "b": "j:104:cg3",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:388",
+   "b": "j:104:cg4",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:386",
+   "b": "j:104:cg5",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:384",
+   "b": "j:104:cg6",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg0",
+   "b": "j:104:sg1",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg1",
+   "b": "j:104:sg2",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg2",
+   "b": "j:104:sg3",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg3",
+   "b": "j:104:sg4",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg4",
+   "b": "j:104:sg5",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg5",
+   "b": "j:104:sg6",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg6",
+   "b": "j:104:sg7",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg7",
+   "b": "j:104:sg8",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg8",
+   "b": "j:104:sg9",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg9",
+   "b": "j:104:sg10",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg10",
+   "b": "j:104:sg11",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:104:sg11",
+   "b": "j:104:sg12",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:376",
+   "b": "j:104:sg3",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:372а",
+   "b": "j:104:sg4",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:372",
+   "b": "j:104:sg5",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:370",
+   "b": "j:104:sg6",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:368",
+   "b": "j:104:sg8",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:366",
+   "b": "j:104:sg9",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:364",
+   "b": "j:104:sg11",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:389",
+   "b": "j:104:sg1",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:389а",
+   "b": "j:104:sg2",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:387",
+   "b": "j:104:sg3",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:383",
+   "b": "j:104:sg5",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:381а",
+   "b": "j:104:sg7",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:379",
+   "b": "j:104:sg10",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:104:375",
+   "b": "j:104:sg11",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:106:cg0",
+   "b": "j:106:cg1",
+   "kind": "walk",
+   "via": [
+    [
+     560,
+     1992
+    ],
+    [
+     680,
+     1992
+    ],
+    [
+     780,
+     2000
+    ],
+    [
+     860,
+     2010
+    ],
+    [
+     930,
+     2028
+    ],
+    [
+     1000,
+     2060
+    ],
+    [
+     1072,
+     2100
+    ],
+    [
+     1148,
+     2150
+    ],
+    [
+     1208,
+     2200
+    ]
+   ]
+  },
+  {
+   "a": "j:106:cg1",
+   "b": "j:106:cg2",
+   "kind": "walk",
+   "via": [
+    [
+     1254,
+     2250
+    ],
+    [
+     1298,
+     2300
+    ],
+    [
+     1331,
+     2350
+    ]
+   ]
+  },
+  {
+   "a": "j:106:cg2",
+   "b": "j:106:cg3",
+   "kind": "walk",
+   "via": [
+    [
+     1361,
+     2400
+    ],
+    [
+     1388,
+     2450
+    ],
+    [
+     1410,
+     2500
+    ],
+    [
+     1433,
+     2550
+    ],
+    [
+     1450,
+     2600
+    ],
+    [
+     1464,
+     2650
+    ]
+   ]
+  },
+  {
+   "a": "j:106:cg3",
+   "b": "j:106:cg4",
+   "kind": "walk",
+   "via": [
+    [
+     1476,
+     2700
+    ],
+    [
+     1486,
+     2750
+    ],
+    [
+     1493,
+     2800
+    ],
+    [
+     1498,
+     2850
+    ]
+   ]
+  },
+  {
+   "a": "j:106:cg4",
+   "b": "j:106:cg5",
+   "kind": "walk",
+   "via": [
+    [
+     1501,
+     2900
+    ]
+   ]
+  },
+  {
+   "a": "p:106:290",
+   "b": "j:106:cg1",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:106:288",
+   "b": "j:106:cg2",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:106:286",
+   "b": "j:106:cg3",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "p:106:284",
+   "b": "j:106:cg4",
+   "kind": "walk",
+   "via": []
+  },
+  {
+   "a": "j:102:cg0",
+   "b": "j:102:cg1",
+   "kind": "walk",
+   "via": [
+    [
+     900,
+     1630
+    ],
+    [
+     950,
+     1668
+    ],
+    [
+     986,
+     1700
+    ],
+    [
+     1035,
+     1725
+    ],
+    [
+     1079,
+     1750
+    ],
+    [
+     1110,
+     1775
+    ],
+    [
+     1145,
+     1800
+    ],
+    [
+     1172,
+     1825
+    ],
+    [
+     1199,
+     1850
+    ],
+    [
+     1222,
+     1875
+    ],
+    [
+     1244,
+     1900
+    ],
+    [
+     1263,
+     1925
+    ],
+    [
+     1281,
+     1950
+    ],
+    [
+     1298,
+     1975
+    ],
+    [
+     1314,
+     2000
+    ],
+    [
+     1328,
+     2025
+    ],
+    [
+     1342,
+     2050
+    ],
+    [
+     1355,
+     2075
+    ],
+    [
+     1367,
+     2100
+    ],
+    [
+     1374,
+     2125
+    ],
+    [
+     1380,
+     2150
+    ],
+    [
+     1393,
+     2175
+    ],
+    [
+     1406,
+     2200
+    ],
+    [
+     1422,
+     2250
+    ],
+    [
+     1435,
+     2300
+    ],
+    [
+     1445,
+     2350
+    ],
+    [
+     1453,
+     2400
+    ],
+    [
+     1460,
+     2450
+    ],
+    [
+     1463,
+     2500
+    ]
+   ]
+  },
+  {
+   "a": "s:109:A",
+   "b": "s:106:A",
+   "kind": "stairs",
+   "text": "Поднимитесь по лестнице A с 1 на 2 этаж (лист 106).",
+   "back": "Спуститесь по лестнице A с 2 на 1 этаж (лист 109)."
+  },
+  {
+   "a": "s:106:A",
+   "b": "s:104:A",
+   "kind": "stairs",
+   "text": "Поднимитесь по лестнице A с 2 на 3 этаж (лист 104).",
+   "back": "Спуститесь по лестнице A с 3 на 2 этаж (лист 106)."
+  },
+  {
+   "a": "s:106:B",
+   "b": "s:104:B",
+   "kind": "stairs",
+   "text": "Поднимитесь по лестнице B с 2 на 3 этаж (лист 104).",
+   "back": "Спуститесь по лестнице B с 3 на 2 этаж (лист 106)."
+  },
+  {
+   "a": "s:109:V",
+   "b": "s:106:V",
+   "kind": "stairs",
+   "text": "Поднимитесь по лестнице V с 1 на 2 этаж (лист 106).",
+   "back": "Спуститесь по лестнице V с 2 на 1 этаж (лист 109)."
+  },
+  {
+   "a": "s:106:V",
+   "b": "s:104:V",
+   "kind": "stairs",
+   "text": "Поднимитесь по лестнице V с 2 на 3 этаж (лист 104).",
+   "back": "Спуститесь по лестнице V с 3 на 2 этаж (лист 106)."
+  },
+  {
+   "a": "s:109:G",
+   "b": "s:106:G",
+   "kind": "stairs",
+   "text": "Поднимитесь по лестнице G с 1 на 2 этаж (лист 106).",
+   "back": "Спуститесь по лестнице G с 2 на 1 этаж (лист 109)."
+  },
+  {
+   "a": "s:106:G",
+   "b": "s:104:G",
+   "kind": "stairs",
+   "text": "Поднимитесь по лестнице G с 2 на 3 этаж (лист 104).",
+   "back": "Спуститесь по лестнице G с 3 на 2 этаж (лист 106)."
+  }
+ ]
+}

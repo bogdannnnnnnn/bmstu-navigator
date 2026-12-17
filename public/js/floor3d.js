@@ -1,0 +1,2617 @@
+/**
+ * floor3d.js — просмотр одного этажа «Навигатора по Бауманке» (контракт /atlas).
+ *
+ * Экспорт:
+ *   isFloorWebGLSupported(): boolean
+ *   createFloorViewer(container, opts = {}): FloorViewer
+ *
+ * WebGL-рендер на локальном three.js r180 (динамический импорт внутри try/catch),
+ * при отсутствии WebGL/модуля — Canvas2D-fallback с тем же API (только 2D сверху).
+ * Данные этажа: { id, label, w, h, walls, slabs, imageUrl } (см. docs/ATLAS_INTEGRATION.md).
+ */
+
+const THREE_URL = '../assets/vendor/three/three.module.min.js';
+
+const DEG = Math.PI / 180;
+const FOV = 34; // вертикальный угол перспективной камеры, градусы
+const DEFAULTS = { az: -20, tilt: 52, zoom: 1 };
+const TILT_MIN = 22;
+const TILT_MAX = 80;
+const ZOOM_MIN = 0.55;
+const ZOOM_MAX = 6;
+const ZOOM_MAX_INTERIOR = 24; // ручной разбор: zoom до 20+
+const MANUAL_VIEW = { az: -11, tilt: 61 }; // свободный вид разреза 58–64°, az -11
+const ANIM_MS = 320;
+const FIT_MARGIN = 0.085; // поле с каждой стороны (доля половины кадра)
+const SLAB_DEPTH = 1.4; // мировые единицы (длинная сторона плана = 100)
+const WALL_HEIGHT = 4.0;
+const OVERLAY_LIFT = 0.045;
+const PAD = 72; // половина ортокамеры тени
+// ручной премиум-макет (метры; unit из /interiors/ID.json)
+const M_SLAB = 0.35;   // тонкое основание, торец индиго-серый
+const M_WALL = 1.3;    // невысокие стены 1.15–1.45 м
+const M_SILL = 0.16;   // подоконник
+const M_WINDOW = 0.82; // окно ниже стен
+const M_DOOR = 0.3;    // толщина порога
+const M_STAIR = 1.05;  // высота лестничного марша
+const TABLET_SLAB = 0.9; // тонкий планшет авто-листа (нормированные единицы)
+
+const CSS_BG = 'radial-gradient(120% 100% at 50% 38%, #F3F7FB 0%, #E9EFF6 52%, #DCE5F0 100%)';
+
+/* ───────────────────────────── утилиты ───────────────────────────── */
+
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+/** строгий разбор числа: null/undefined/пустая строка/мусор → NaN (игнорируются) */
+const toNum = (v) => {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+  if (typeof v === 'string' && v.trim() !== '') {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : NaN;
+  }
+  return NaN;
+};
+const normDeg = (d) => {
+  let x = d % 360;
+  if (x > 180) x -= 360;
+  if (x <= -180) x += 360;
+  return x;
+};
+const shortestDelta = (from, to) => normDeg(normDeg(to) - normDeg(from));
+const cross = (a, b) => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+
+/** cubic-bezier(.2,.8,.2,1) */
+function easeCubic(x) {
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const bx = (t) => 3 * (1 - t) * (1 - t) * t * 0.2 + 3 * (1 - t) * t * t * 0.2 + t * t * t;
+  const by = (t) => 3 * (1 - t) * (1 - t) * t * 0.8 + 3 * (1 - t) * t * t * 1.0 + t * t * t;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 22; i++) {
+    const mid = (lo + hi) / 2;
+    if (bx(mid) < x) lo = mid;
+    else hi = mid;
+  }
+  return by((lo + hi) / 2);
+}
+
+/* ─────────────────────── проверка WebGL ─────────────────────── */
+
+export function isFloorWebGLSupported() {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false;
+  const hasCtor =
+    typeof window.WebGLRenderingContext !== 'undefined' ||
+    typeof window.WebGL2RenderingContext !== 'undefined';
+  if (!hasCtor) return false;
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl');
+    if (!gl) return false;
+    try {
+      const ext = gl.getExtension('WEBGL_lose_context');
+      if (ext) ext.loseContext();
+    } catch (e) {
+      /* ignore */
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/* ─────────────────────── геометрия и камера (чистая математика) ─────────────────────── */
+
+function cleanPolys(list, w, h) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const poly of list) {
+    if (!Array.isArray(poly) || poly.length < 3) continue;
+    const pts = [];
+    for (const p of poly) {
+      if (!Array.isArray(p) || p.length < 2) continue;
+      const x = Number(p[0]);
+      const y = Number(p[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      pts.push([clamp(x, 0, w), clamp(y, 0, h)]);
+    }
+    if (pts.length > 2 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) pts.pop();
+    const dedup = [];
+    for (const p of pts) {
+      const q = dedup[dedup.length - 1];
+      if (!q || q[0] !== p[0] || q[1] !== p[1]) dedup.push(p);
+    }
+    if (dedup.length < 3) continue;
+    // единая ориентация (по часовой в координатах плана), чтобы nonzero-объединение
+    // перекрывающихся полигонов работало и в Canvas2D, и в 3D
+    let area = 0;
+    for (let i = 0; i < dedup.length; i++) {
+      const a = dedup[i];
+      const b = dedup[(i + 1) % dedup.length];
+      area += a[0] * b[1] - b[0] * a[1];
+    }
+    if (area < 0) dedup.reverse();
+    out.push(dedup);
+  }
+  return out;
+}
+
+function computeBBox(norm) {
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let z0 = Infinity;
+  let z1 = -Infinity;
+  if (norm.meters) {
+    const U = norm.U || 1;
+    for (const part of norm.parts) {
+      const polys = part.interior ? part.interior.slabs : part.slabs;
+      for (const poly of polys) {
+        for (const [px, py] of poly) {
+          const X = ((part.ox + px * part.s) - norm.W / 2) / U;
+          const Z = ((part.oy + py * part.s) - norm.H / 2) / U;
+          if (X < x0) x0 = X;
+          if (X > x1) x1 = X;
+          if (Z < z0) z0 = Z;
+          if (Z > z1) z1 = Z;
+        }
+      }
+    }
+    if (!Number.isFinite(x0)) return { x0: -50, x1: 50, z0: -50, z1: 50, y1: M_WALL };
+    return { x0, x1, z0, z1, y1: M_WALL };
+  }
+  // Одиночный лист (скан не обрезан): границы камеры и основания — по целому прямоугольнику листа
+  if (norm.parts.length === 1 && !norm.parts[0].interior) {
+    const p = norm.parts[0];
+    const x0 = (p.ox - norm.W / 2) * norm.SW;
+    const x1 = ((p.ox + p.w * p.s) - norm.W / 2) * norm.SW;
+    const z0 = (p.oy - norm.H / 2) * norm.SW;
+    const z1 = ((p.oy + p.h * p.s) - norm.H / 2) * norm.SW;
+    return { x0, x1, z0, z1, y1: TABLET_SLAB };
+  }
+  let hasWalls = false;
+  for (const part of norm.parts) {
+    if (part.walls.length) hasWalls = true;
+    const grow = (polys) => {
+      for (const poly of polys) {
+        for (const [px, py] of poly) {
+          const lx = part.ox + px * part.s;
+          const ly = part.oy + py * part.s;
+          const X = (lx - norm.W / 2) * norm.SW;
+          const Z = (ly - norm.H / 2) * norm.SW;
+          if (X < x0) x0 = X;
+          if (X > x1) x1 = X;
+          if (Z < z0) z0 = Z;
+          if (Z > z1) z1 = Z;
+        }
+      }
+    };
+    grow(part.slabs);
+    grow(part.walls);
+  }
+  if (!Number.isFinite(x0)) return { x0: -50, x1: 50, z0: -50, z1: 50, y1: SLAB_DEPTH };
+  return { x0, x1, z0, z1, y1: TABLET_SLAB };
+}
+
+/** Разбор опционального clip части: {x0?,x1?,y0?,y1?} в общих координатах уровня. */
+function parseClip(v) {
+  if (v == null) return null;
+  if (typeof v !== 'object' || Array.isArray(v)) return { error: true };
+  const out = { x0: -Infinity, y0: -Infinity, x1: Infinity, y1: Infinity };
+  let any = false;
+  for (const k of ['x0', 'x1', 'y0', 'y1']) {
+    if (v[k] == null) continue;
+    const n = toNum(v[k]);
+    if (!Number.isFinite(n)) return { error: true };
+    out[k] = n;
+    any = true;
+  }
+  if (!any) return null;
+  if (out.x0 > out.x1 || out.y0 > out.y1) return { error: true };
+  return out;
+}
+
+/** Отсечение простого полигона прямоугольником (Сазерленд–Ходжман); null — если пусто. */
+function clipPolyRect(poly, c) {
+  let pts = poly;
+  const cut = (inPts, inside, inter) => {
+    const out = [];
+    const n = inPts.length;
+    for (let i = 0; i < n; i++) {
+      const a = inPts[i];
+      const b = inPts[(i + 1) % n];
+      const ia = inside(a);
+      const ib = inside(b);
+      if (ia) out.push(a);
+      if (ia !== ib) out.push(inter(a, b));
+    }
+    return out;
+  };
+  if (Number.isFinite(c.x0)) {
+    pts = cut(pts, (p) => p[0] >= c.x0, (a, b) => {
+      const t = (c.x0 - a[0]) / (b[0] - a[0]);
+      return [c.x0, a[1] + (b[1] - a[1]) * t];
+    });
+    if (pts.length < 3) return null;
+  }
+  if (Number.isFinite(c.x1)) {
+    pts = cut(pts, (p) => p[0] <= c.x1, (a, b) => {
+      const t = (c.x1 - a[0]) / (b[0] - a[0]);
+      return [c.x1, a[1] + (b[1] - a[1]) * t];
+    });
+    if (pts.length < 3) return null;
+  }
+  if (Number.isFinite(c.y0)) {
+    pts = cut(pts, (p) => p[1] >= c.y0, (a, b) => {
+      const t = (c.y0 - a[1]) / (b[1] - a[1]);
+      return [a[0] + (b[0] - a[0]) * t, c.y0];
+    });
+    if (pts.length < 3) return null;
+  }
+  if (Number.isFinite(c.y1)) {
+    pts = cut(pts, (p) => p[1] <= c.y1, (a, b) => {
+      const t = (c.y1 - a[1]) / (b[1] - a[1]);
+      return [a[0] + (b[0] - a[0]) * t, c.y1];
+    });
+    if (pts.length < 3) return null;
+  }
+  const ded = [];
+  const same = (p, q) => Math.abs(p[0] - q[0]) <= 1e-9 && Math.abs(p[1] - q[1]) <= 1e-9;
+  for (const p of pts) {
+    const q = ded[ded.length - 1];
+    if (!q || !same(q, p)) ded.push(p);
+  }
+  while (ded.length > 1 && same(ded[0], ded[ded.length - 1])) ded.pop();
+  if (ded.length < 3) return null;
+  let area = 0;
+  for (let i = 0; i < ded.length; i++) {
+    const a = ded[i];
+    const b = ded[(i + 1) % ded.length];
+    area += a[0] * b[1] - b[0] * a[1];
+  }
+  if (Math.abs(area) < 1e-6) return null;
+  if (area < 0) ded.reverse();
+  return ded;
+}
+
+/** Обрезка slabs/walls части по clip в общих координатах (с возвратом в локальные px части). */
+function applyPartClip(part, clip) {
+  const toLocal = (p) => [(p[0] - part.ox) / part.s, (p[1] - part.oy) / part.s];
+  const clipPolys = (polys) => {
+    const res = [];
+    for (const poly of polys) {
+      const common = poly.map((p) => [part.ox + p[0] * part.s, part.oy + p[1] * part.s]);
+      const clipped = clipPolyRect(common, clip);
+      if (clipped) res.push(clipped.map(toLocal));
+    }
+    return res;
+  };
+  part.slabs = clipPolys(part.slabs);
+  part.walls = clipPolys(part.walls);
+  if (part.interior) {
+    const inter = part.interior;
+    const lc = {
+      x0: Number.isFinite(clip.x0) ? (clip.x0 - part.ox) / part.s : -Infinity,
+      x1: Number.isFinite(clip.x1) ? (clip.x1 - part.ox) / part.s : Infinity,
+      y0: Number.isFinite(clip.y0) ? (clip.y0 - part.oy) / part.s : -Infinity,
+      y1: Number.isFinite(clip.y1) ? (clip.y1 - part.oy) / part.s : Infinity,
+    };
+    const clipP = (polys) => { const out = []; for (const poly of polys) { const c = clipPolyRect(poly, lc); if (c) out.push(c); } return out; };
+    inter.slabs = clipP(inter.slabs);
+    inter.walls = clipP(inter.walls);
+    const rooms = [];
+    for (const r of inter.rooms) {
+      const c = clipPolyRect(r.polygon, lc);
+      if (!c) continue;
+      let cx = r.center[0], cy = r.center[1];
+      if (!(cx >= lc.x0 && cx <= lc.x1 && cy >= lc.y0 && cy <= lc.y1)) {
+        let sx = 0, sy = 0; c.forEach((q) => { sx += q[0]; sy += q[1]; }); cx = sx / c.length; cy = sy / c.length;
+      }
+      rooms.push({ name: r.name, center: [cx, cy], polygon: c });
+    }
+    inter.rooms = rooms;
+    inter.stairs = inter.stairs.map((st) => {
+      const c = clipPolyRect(st.polygon, lc);
+      return c && c.length === 4 ? { ...st, polygon: c } : null;
+    }).filter(Boolean);
+    const clipSeg = (sg) => {
+      const [x1, y1, x2, y2] = sg;
+      let t0 = 0, t1 = 1;
+      const dx = x2 - x1, dy = y2 - y1;
+      const p = [-dx, dx, -dy, dy], q = [x1 - lc.x0, lc.x1 - x1, y1 - lc.y0, lc.y1 - y1];
+      for (let k = 0; k < 4; k++) {
+        if (p[k] === 0) { if (q[k] < 0) return null; continue; }
+        const r = q[k] / p[k];
+        if (p[k] < 0) { if (r > t1) return null; if (r > t0) t0 = r; }
+        else { if (r < t0) return null; if (r < t1) t1 = r; }
+      }
+      return [x1 + dx * t0, y1 + dy * t0, x1 + dx * t1, y1 + dy * t1];
+    };
+    inter.doors = inter.doors.map(clipSeg).filter(Boolean);
+    inter.windows = inter.windows.map(clipSeg).filter(Boolean);
+  }
+  if (Array.isArray(part.netRooms) && part.netRooms.length) {
+    const lc = {
+      x0: Number.isFinite(clip.x0) ? (clip.x0 - part.ox) / part.s : -Infinity,
+      x1: Number.isFinite(clip.x1) ? (clip.x1 - part.ox) / part.s : Infinity,
+      y0: Number.isFinite(clip.y0) ? (clip.y0 - part.oy) / part.s : -Infinity,
+      y1: Number.isFinite(clip.y1) ? (clip.y1 - part.oy) / part.s : Infinity,
+    };
+    part.netRooms = part.netRooms.filter((r) => r.center[0] >= lc.x0 && r.center[0] <= lc.x1 && r.center[1] >= lc.y0 && r.center[1] <= lc.y1);
+  }
+}
+
+/** Проверка/нормализация ручного разбора листа (см. docs/CONTRACT.md, /interiors/ID.json). */
+export function sheetMaskPolicy(partsCount, hasInterior) {
+  // одиночные листы — скан целиком без маски slab; составные — маска только для перекрытий; ручные 3D — без скана
+  return { maskScan: partsCount > 1, fullRect: partsCount === 1, manual3d: hasInterior };
+}
+
+export function validateInteriorData(raw) {
+  const err = (message) => ({ error: { code: 'BAD_INTERIOR', message } });
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return err('Данные ручного разбора не объект');
+  const w = Number(raw.w), h = Number(raw.h), unit = Number(raw.unit);
+  if (!(w > 0) || !(h > 0) || !(unit > 0) || !Number.isFinite(w) || !Number.isFinite(h) || !Number.isFinite(unit)) {
+    return err('Неверные размеры или unit ручного разбора');
+  }
+  const okPoly = (p) => Array.isArray(p) && p.length >= 3 && p.every((q) => Array.isArray(q) && q.length >= 2 && Number.isFinite(Number(q[0])) && Number.isFinite(Number(q[1])));
+  const clampPoly = (p) => p.map((q) => [clamp(Number(q[0]), 0, w), clamp(Number(q[1]), 0, h)]);
+  const slabs = (Array.isArray(raw.slabs) ? raw.slabs : []).filter(okPoly).map(clampPoly);
+  if (!slabs.length) return err('В ручном разборе нет плит');
+  const walls = (Array.isArray(raw.walls) ? raw.walls : []).filter(okPoly).map(clampPoly);
+  const rooms = [];
+  (Array.isArray(raw.rooms) ? raw.rooms : []).forEach((r) => {
+    if (!r || !okPoly(r.polygon)) return;
+    const polygon = clampPoly(r.polygon);
+    let cx = r.center && Number(r.center[0]), cy = r.center && Number(r.center[1]);
+    if (!Number.isFinite(cx) || !Number.isFinite(cy)) {
+      let sx = 0, sy = 0; polygon.forEach((q) => { sx += q[0]; sy += q[1]; }); cx = sx / polygon.length; cy = sy / polygon.length;
+    }
+    rooms.push({ name: String(r.name == null ? '' : r.name).trim(), center: [clamp(cx, 0, w), clamp(cy, 0, h)], polygon });
+  });
+  const okSeg = (sg) => Array.isArray(sg) && sg.length >= 4 && [0, 1, 2, 3].every((k) => Number.isFinite(Number(sg[k])));
+  const doors = (Array.isArray(raw.doors) ? raw.doors : []).filter(okSeg).map((sg) => [Number(sg[0]), Number(sg[1]), Number(sg[2]), Number(sg[3])]);
+  const windows = (Array.isArray(raw.windows) ? raw.windows : []).filter(okSeg).map((sg) => [Number(sg[0]), Number(sg[1]), Number(sg[2]), Number(sg[3])]);
+  const stairs = [];
+  (Array.isArray(raw.stairs) ? raw.stairs : []).forEach((st) => {
+    if (!st || !okPoly(st.polygon) || st.polygon.length !== 4) return;
+    const steps = Math.round(Number(st.steps));
+    if (!(steps >= 1)) return;
+    stairs.push({ polygon: clampPoly(st.polygon), steps: Math.min(80, steps) });
+  });
+  const id = raw.id != null && Number.isFinite(Number(raw.id)) ? Number(raw.id) : null;
+  return { interior: { id, w, h, unit, slabs, walls, rooms, doors, windows, stairs } };
+}
+
+/**
+ * Приводит вход уровня к единому виду: { W, H, SW, parts:[{w,h,ox,oy,s,slabs,walls}] }.
+ * Поддерживает одиночный лист {w,h,walls,slabs,imageUrl} и мульти-формат {w,h,parts:[...]}.
+ * У части мульти-формата опционально: offset, scale и clip {x0?,x1?,y0?,y1?} в общих координатах.
+ */
+function normalizeLevel(level) {
+  if (!level || typeof level !== 'object') {
+    return { error: { code: 'INVALID_LEVEL', message: 'Некорректные данные этажа' } };
+  }
+  const isMulti = Array.isArray(level.parts);
+  const rawParts = isMulti ? level.parts : [level];
+  if (!rawParts.length) return { error: { code: 'EMPTY_LEVEL', message: 'В уровне нет плит и стен' } };
+  const parts = [];
+  const urls = [];
+  let totalSlabs = 0;
+  let totalWalls = 0;
+  let emptySlabParts = 0;
+  let derivedW = 0;
+  let derivedH = 0;
+  for (const rp of rawParts) {
+    if (!rp || typeof rp !== 'object') {
+      return { error: { code: 'INVALID_LEVEL', message: isMulti ? 'Некорректные данные части этажа' : 'Некорректные данные этажа' } };
+    }
+    const pw = Number(rp.w);
+    const ph = Number(rp.h);
+    if (!(pw > 0) || !(ph > 0) || !Number.isFinite(pw) || !Number.isFinite(ph)) {
+      return {
+        error: {
+          code: 'INVALID_LEVEL',
+          message: isMulti ? 'Некорректные размеры части этажа' : 'Некорректные размеры этажа',
+        },
+      };
+    }
+    let ox = 0;
+    let oy = 0;
+    let sc = 1;
+    if (isMulti) {
+      if (rp.offset != null) {
+        if (!Array.isArray(rp.offset) || rp.offset.length < 2) {
+          return { error: { code: 'INVALID_LEVEL', message: 'Некорректное смещение части этажа' } };
+        }
+        ox = Number(rp.offset[0]);
+        oy = Number(rp.offset[1]);
+        if (!Number.isFinite(ox) || !Number.isFinite(oy)) {
+          return { error: { code: 'INVALID_LEVEL', message: 'Некорректное смещение части этажа' } };
+        }
+      }
+      if (rp.scale != null) {
+        sc = Number(rp.scale);
+        if (!(sc > 0) || !Number.isFinite(sc)) {
+          return { error: { code: 'INVALID_LEVEL', message: 'Некорректный масштаб части этажа' } };
+        }
+      }
+    }
+    let slabs = cleanPolys(rp.slabs, pw, ph);
+    let walls = cleanPolys(rp.walls, pw, ph);
+    if (!isMulti && !slabs.length) return { error: { code: 'EMPTY_LEVEL', message: 'В уровне нет плит и стен' } };
+    if (!rp.imageUrl || typeof rp.imageUrl !== 'string') {
+      return { error: { code: 'IMAGE_LOAD_FAILED', message: 'Не удалось загрузить подслой этажа' } };
+    }
+    const part = { w: pw, h: ph, ox, oy, s: sc, slabs, walls, netRooms: [] };
+    if (Array.isArray(rp.netRooms)) {
+      part.netRooms = rp.netRooms.filter((r) => r && typeof r.name === 'string' && r.name.trim() && Array.isArray(r.center || r.point) && Number.isFinite(Number((r.center || r.point)[0])) && Number.isFinite(Number((r.center || r.point)[1])))
+        .map((r) => { const c = r.center || r.point; return { id: r.id != null ? String(r.id) : null, name: r.name.trim(), center: [clamp(Number(c[0]), 0, pw), clamp(Number(c[1]), 0, ph)] }; });
+    }
+    if (rp.interior != null) {
+      const vi = validateInteriorData(rp.interior);
+      if (vi.interior && vi.interior.w === pw && vi.interior.h === ph) part.interior = vi.interior;
+    }
+    if (isMulti && rp.clip != null) {
+      const clip = parseClip(rp.clip);
+      if (clip && clip.error) {
+        return { error: { code: 'INVALID_LEVEL', message: 'Некорректная обрезка части этажа' } };
+      }
+      if (clip) {
+        applyPartClip(part, clip);
+        if (!part.slabs.length) {
+          return { error: { code: 'INVALID_LEVEL', message: 'Обрезка части этажа не оставила плит' } };
+        }
+      }
+    }
+    slabs = part.slabs;
+    walls = part.walls;
+    if (!slabs.length) emptySlabParts++;
+    totalSlabs += slabs.length;
+    totalWalls += walls.length;
+    urls.push(rp.imageUrl);
+    parts.push(part);
+    if (ox + pw * sc > derivedW) derivedW = ox + pw * sc;
+    if (oy + ph * sc > derivedH) derivedH = oy + ph * sc;
+  }
+  if (totalSlabs === 0) return { error: { code: 'EMPTY_LEVEL', message: 'В уровне нет плит и стен' } };
+  if (emptySlabParts > 0) return { error: { code: 'INVALID_LEVEL', message: 'Некорректные данные части этажа' } };
+  let W = Number(level.w);
+  let H = Number(level.h);
+  if (!isMulti) {
+    if (!(W > 0) || !(H > 0) || !Number.isFinite(W) || !Number.isFinite(H)) {
+      return { error: { code: 'INVALID_LEVEL', message: 'Некорректные размеры этажа' } };
+    }
+  } else {
+    if (!(W > 0) || !Number.isFinite(W)) W = derivedW;
+    if (!(H > 0) || !Number.isFinite(H)) H = derivedH;
+    if (!(W > 0) || !(H > 0)) {
+      return { error: { code: 'INVALID_LEVEL', message: 'Некорректные размеры этажа' } };
+    }
+  }
+  const manualPart = parts.find((p) => p.interior);
+  const manual = !!manualPart;
+  let U = 1;
+  if (manual) {
+    U = manualPart.s * manualPart.interior.unit;
+    if (!(U > 0) || !Number.isFinite(U)) U = manualPart.interior.unit;
+  }
+  return {
+    norm: { W, H, SW: 100 / Math.max(W, H), parts, meters: manual, U },
+    urls,
+    counts: { walls: totalWalls, slabs: totalSlabs, parts: parts.length, manualParts: parts.filter((p) => p.interior).length },
+    manual,
+  };
+}
+
+function camDir(azDeg, tiltDeg) {
+  const az = azDeg * DEG;
+  const tilt = tiltDeg * DEG;
+  const ct = Math.cos(tilt);
+  return [Math.sin(az) * ct, Math.sin(tilt), Math.cos(az) * ct];
+}
+
+function camBasis(azDeg, tiltDeg) {
+  const az = azDeg * DEG;
+  const tilt = tiltDeg * DEG;
+  const r = [Math.cos(az), 0, -Math.sin(az)];
+  const f = [-Math.sin(az) * Math.cos(tilt), -Math.sin(tilt), -Math.cos(az) * Math.cos(tilt)];
+  const u = cross(r, f);
+  return { r, f, u };
+}
+
+/**
+ * Вписывание в перспективу (fov FOV). ins — {ox, oy, limitX, limitY}:
+ * центр и полуразмеры свободной области в NDC (с учётом insets).
+ * Возвращает {tx, tz, D0} — цель камеры и дистанцию при zoom=1.
+ */
+function computeFit3(bbox, az, tilt, aspect, ins) {
+  const I = ins || { ox: 0, oy: 0, limitX: 1 - 2 * FIT_MARGIN, limitY: 1 - 2 * FIT_MARGIN };
+  const tanHalf = Math.tan((FOV * DEG) / 2);
+  const a = Math.max(aspect, 1e-4);
+  const st = Math.max(Math.sin(tilt * DEG), 0.05);
+  let tx = (bbox.x0 + bbox.x1) / 2;
+  let tz = (bbox.z0 + bbox.z1) / 2;
+  const corners = [];
+  for (const x of [bbox.x0, bbox.x1]) {
+    for (const y of [0, bbox.y1]) {
+      for (const z of [bbox.z0, bbox.z1]) corners.push([x, y, z]);
+    }
+  }
+  const dir = camDir(az, tilt);
+  let D = 200;
+  let last = null;
+  for (let outer = 0; outer < 3; outer++) {
+    for (let i = 0; i < 14; i++) {
+      const b = camBasis(az, tilt);
+      const P = [tx + dir[0] * D, dir[1] * D, tz + dir[2] * D];
+      let maxAbs = 0;
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let behind = false;
+      for (const c of corners) {
+        const dx = c[0] - P[0];
+        const dy = c[1] - P[1];
+        const dz = c[2] - P[2];
+        const xc = dx * b.r[0] + dy * b.r[1] + dz * b.r[2];
+        const yc = dx * b.u[0] + dy * b.u[1] + dz * b.u[2];
+        const zc = dx * b.f[0] + dy * b.f[1] + dz * b.f[2];
+        if (zc < 0.25) {
+          behind = true;
+          break;
+        }
+        const nx = xc / (zc * tanHalf * a);
+        const ny = yc / (zc * tanHalf);
+        if (nx < minX) minX = nx;
+        if (nx > maxX) maxX = nx;
+        if (ny < minY) minY = ny;
+        if (ny > maxY) maxY = ny;
+        const m = Math.max(Math.abs(nx), Math.abs(ny));
+        if (m > maxAbs) maxAbs = m;
+      }
+      if (behind) {
+        last = null;
+        D = clamp(D * 1.8, 1, 1e6);
+        continue;
+      }
+      last = { minX, maxX, minY, maxY };
+      void maxAbs;
+      const fx = Math.abs(minX - I.ox) > Math.abs(maxX - I.ox) ? Math.abs(minX - I.ox) : Math.abs(maxX - I.ox);
+      const fy = Math.abs(minY - I.oy) > Math.abs(maxY - I.oy) ? Math.abs(minY - I.oy) : Math.abs(maxY - I.oy);
+      const f = Math.max(fx / I.limitX, fy / I.limitY);
+      if (!Number.isFinite(f)) break;
+      if (Math.abs(f - 1) < 0.0015) break;
+      D = clamp(D * clamp(f, 0.2, 5), 1, 1e6);
+    }
+    if (!last) break;
+    const midX = (last.minX + last.maxX) / 2;
+    const midY = (last.minY + last.maxY) / 2;
+    if (!Number.isFinite(midX) || !Number.isFinite(midY)) break;
+    const dxN = midX - I.ox;
+    const dyN = midY - I.oy;
+    if (Math.abs(midX) < 0.001 && Math.abs(midY) < 0.001) break;
+    const halfH = D * tanHalf;
+    const halfW = halfH * a;
+    const b = camBasis(az, tilt);
+    const fl = Math.hypot(b.f[0], b.f[2]) || 1;
+    const fhx = b.f[0] / fl;
+    const fhz = b.f[2] / fl;
+    tx += b.r[0] * dxN * halfW + fhx * ((dyN * halfH) / st);
+    tz += b.r[2] * dxN * halfW + fhz * ((dyN * halfH) / st);
+  }
+  return { tx, tz, D0: D };
+}
+
+/**
+ * Вписывание в ортографический вид сверху: H0 — высота кадра в мировых единицах при zoom=1.
+ * ins — {ox, oy, limitX, limitY} свободной области в NDC (с учётом insets).
+ */
+function computeFit2(bbox, aspect, ins) {
+  const I = ins || { ox: 0, oy: 0, limitX: 1 - 2 * FIT_MARGIN, limitY: 1 - 2 * FIT_MARGIN };
+  const a = Math.max(aspect, 1e-4);
+  const bw = Math.max(bbox.x1 - bbox.x0, 1e-3);
+  const bh = Math.max(bbox.z1 - bbox.z0, 1e-3);
+  const H0 = Math.max(bh / I.limitY, bw / (a * I.limitX));
+  const bcx = (bbox.x0 + bbox.x1) / 2;
+  const bcz = (bbox.z0 + bbox.z1) / 2;
+  return {
+    tx: bcx - (I.ox * H0 * a) / 2,
+    tz: bcz + (I.oy * H0) / 2,
+    H0,
+  };
+}
+
+/** insets контейнера (px) → область в NDC: центр (ox, oy) и полуразмеры (limitX, limitY). */
+function insetsToNDC(ins, w, h) {
+  const W = Math.max(w, 1);
+  const H = Math.max(h, 1);
+  const freeW = Math.max(1, W - ins.left - ins.right);
+  const freeH = Math.max(1, H - ins.top - ins.bottom);
+  return {
+    ox: (ins.left - ins.right) / W,
+    oy: (ins.bottom - ins.top) / H,
+    limitX: Math.max(0.05, (freeW / W) * (1 - 2 * FIT_MARGIN)),
+    limitY: Math.max(0.05, (freeH / H) * (1 - 2 * FIT_MARGIN)),
+  };
+}
+
+function sanitizeInsets(v) {
+  const num = (x) => {
+    const n = Number(x);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  if (!v || typeof v !== 'object') return { top: 0, right: 0, bottom: 0, left: 0 };
+  return { top: num(v.top), right: num(v.right), bottom: num(v.bottom), left: num(v.left) };
+}
+
+/** Точка пола (y=0) под пикселем (sx, sy) в CSS-пикселях канваса. */
+function screenToGround3D(sx, sy, size, view3, bbox, ins) {
+  const aspect = size.aspect;
+  const fit = computeFit3(bbox, view3.az, view3.tilt, aspect, ins);
+  const D = fit.D0 / view3.zoom;
+  const tanHalf = Math.tan((FOV * DEG) / 2);
+  const dir = camDir(view3.az, view3.tilt);
+  const b = camBasis(view3.az, view3.tilt);
+  const P = [view3.tx + dir[0] * D, dir[1] * D, view3.tz + dir[2] * D];
+  const nx = (sx / size.w) * 2 - 1;
+  const ny = -((sy / size.h) * 2 - 1);
+  const rx = b.f[0] + b.r[0] * nx * tanHalf * aspect + b.u[0] * ny * tanHalf;
+  const ry = b.f[1] + b.r[1] * nx * tanHalf * aspect + b.u[1] * ny * tanHalf;
+  const rz = b.f[2] + b.r[2] * nx * tanHalf * aspect + b.u[2] * ny * tanHalf;
+  if (Math.abs(ry) < 1e-6) return null;
+  const t = -P[1] / ry;
+  if (t <= 0) return null;
+  return { x: P[0] + rx * t, z: P[2] + rz * t };
+}
+
+function screenToGround2D(sx, sy, size, view2, H0) {
+  const wpp = H0 / view2.zoom / Math.max(size.h, 1);
+  return {
+    x: view2.tx + (sx - size.w / 2) * wpp,
+    z: view2.tz + (sy - size.h / 2) * wpp,
+  };
+}
+
+/* ─────────────────────── загрузка картинки подслоя ─────────────────────── */
+
+function loadImage(url, signal) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const img = new Image();
+    img.decoding = 'async';
+    const cleanup = () => {
+      img.onload = null;
+      img.onerror = null;
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+    const finish = (ok, val) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (ok) resolve(val);
+      else reject(val);
+    };
+    const onAbort = () => {
+      try {
+        img.src = '';
+      } catch (e) {
+        /* ignore */
+      }
+      finish(false, { aborted: true });
+    };
+    if (signal) {
+      if (signal.aborted) {
+        finish(false, { aborted: true });
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+    img.onload = async () => {
+      try {
+        if (typeof img.decode === 'function') await img.decode();
+      } catch (e) {
+        /* decode может не поддерживаться — достаточно onload */
+      }
+      if (!img.naturalWidth || !img.naturalHeight) {
+        finish(false, { failed: true });
+        return;
+      }
+      finish(true, img);
+    };
+    img.onerror = () => finish(false, { failed: true });
+    img.src = url;
+  });
+}
+
+/* ─────────────────────── Canvas2D-fallback ─────────────────────── */
+
+function styleCanvas(canvas) {
+  const s = canvas.style;
+  s.position = 'absolute';
+  s.left = '0';
+  s.top = '0';
+  s.width = '100%';
+  s.height = '100%';
+  s.display = 'block';
+  s.touchAction = 'none';
+  s.userSelect = 'none';
+  s.webkitUserSelect = 'none';
+  s.cursor = 'grab';
+  s.background = CSS_BG;
+  s.outline = 'none';
+  canvas.setAttribute('aria-hidden', 'true');
+}
+
+function createCanvasBackend(container) {
+  const canvas = document.createElement('canvas');
+  canvas.className = 'floor3d-canvas floor3d-fallback';
+  styleCanvas(canvas);
+  container.appendChild(canvas);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    canvas.remove();
+    throw new Error('Canvas2D unavailable');
+  }
+  let cw = 1;
+  let ch = 1;
+  let dpr = 1;
+  let level = null;
+
+  function resize(w, h, d) {
+    cw = Math.max(1, w);
+    ch = Math.max(1, h);
+    dpr = Math.max(1, d);
+    canvas.width = Math.round(cw * dpr);
+    canvas.height = Math.round(ch * dpr);
+  }
+
+  function buildLevel(norm, imgs) {
+    return { norm, imgs };
+  }
+
+  function commitLevel(res) {
+    level = res;
+  }
+
+  function disposeLevel() {
+    /* нет GPU-ресурсов */
+  }
+
+  function clearLevel() {
+    level = null;
+  }
+
+  function buildPath(norm, pick, k, tx, tz) {
+    const p = new Path2D();
+    for (const part of norm.parts) {
+      const polys = pick(part);
+      for (const poly of polys) {
+        for (let i = 0; i < poly.length; i++) {
+          const wx = ((part.ox + poly[i][0] * part.s) - norm.W / 2) * norm.SW;
+          const wz = ((part.oy + poly[i][1] * part.s) - norm.H / 2) * norm.SW;
+          const sx = cw / 2 + (wx - tx) * k;
+          const sy = ch / 2 + (wz - tz) * k;
+          if (i === 0) p.moveTo(sx, sy);
+          else p.lineTo(sx, sy);
+        }
+        p.closePath();
+      }
+    }
+    return p;
+  }
+
+  function render(fr) {
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cw, ch);
+    const g = ctx.createRadialGradient(
+      cw * 0.5,
+      ch * 0.36,
+      Math.min(cw, ch) * 0.08,
+      cw * 0.5,
+      ch * 0.5,
+      Math.max(cw, ch) * 0.78
+    );
+    g.addColorStop(0, '#F3F7FB');
+    g.addColorStop(0.52, '#E9EFF6');
+    g.addColorStop(1, '#DCE5F0');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, cw, ch);
+    if (!level) return;
+    const { norm, imgs } = level;
+    const k = ch / ((fr.H0 || 100) / (fr.zoom || 1)); // CSS-пикселей на мировую единицу
+    const tx = fr.tx;
+    const tz = fr.tz;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (norm.parts.length === 1) {
+      /* Одиночный лист: скан целиком на тонком основании/окантовке — маску slab НЕ применяем */
+      const part = norm.parts[0];
+      const img = imgs[0];
+      const px0 = (part.ox - norm.W / 2) * norm.SW;
+      const pz0 = (part.oy - norm.H / 2) * norm.SW;
+      const ix0 = cw / 2 + (px0 - tx) * k;
+      const iy0 = ch / 2 + (pz0 - tz) * k;
+      const iw = part.w * part.s * norm.SW * k;
+      const ih = part.h * part.s * norm.SW * k;
+      ctx.save();
+      ctx.shadowColor = 'rgba(21,32,55,0.24)';
+      ctx.shadowBlur = 22 * dpr;
+      ctx.shadowOffsetX = 3 * dpr;
+      ctx.shadowOffsetY = 9 * dpr;
+      ctx.fillStyle = '#FFFFFF';
+      ctx.fillRect(ix0, iy0, iw, ih);
+      ctx.restore();
+      if (img) { try { ctx.drawImage(img, ix0, iy0, iw, ih); } catch (e) { /* ignore */ } }
+      ctx.save();
+      ctx.strokeStyle = 'rgba(70,85,112,0.38)';
+      ctx.lineWidth = Math.max(1, Math.min(2, 0.14 * k));
+      ctx.strokeRect(ix0, iy0, iw, ih);
+      ctx.restore();
+      return;
+    }
+    /* Составной уровень (склейка): маски slab — только для перекрытий на швах */
+    const slabPath = buildPath(norm, (p) => p.slabs, k, tx, tz);
+    ctx.save();
+    ctx.shadowColor = 'rgba(21,32,55,0.24)';
+    ctx.shadowBlur = 22 * dpr;
+    ctx.shadowOffsetX = 3 * dpr;
+    ctx.shadowOffsetY = 9 * dpr;
+    ctx.fillStyle = '#F1F4F8';
+    ctx.fill(slabPath, 'nonzero');
+    ctx.restore();
+    for (let i = 0; i < norm.parts.length; i++) {
+      const part = norm.parts[i];
+      const img = imgs[i];
+      if (!img) continue;
+      const pth = new Path2D();
+      for (const poly of part.slabs) {
+        for (let j = 0; j < poly.length; j++) {
+          const wx = ((part.ox + poly[j][0] * part.s) - norm.W / 2) * norm.SW;
+          const wz = ((part.oy + poly[j][1] * part.s) - norm.H / 2) * norm.SW;
+          const sx = cw / 2 + (wx - tx) * k;
+          const sy = ch / 2 + (wz - tz) * k;
+          if (j === 0) pth.moveTo(sx, sy);
+          else pth.lineTo(sx, sy);
+        }
+        pth.closePath();
+      }
+      ctx.save();
+      ctx.clip(pth, 'nonzero');
+      const px0 = (part.ox - norm.W / 2) * norm.SW;
+      const pz0 = (part.oy - norm.H / 2) * norm.SW;
+      const ix0 = cw / 2 + (px0 - tx) * k;
+      const iy0 = ch / 2 + (pz0 - tz) * k;
+      const iw = part.w * part.s * norm.SW * k;
+      const ih = part.h * part.s * norm.SW * k;
+      try { ctx.drawImage(img, ix0, iy0, iw, ih); } catch (e) { /* ignore */ }
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.strokeStyle = 'rgba(70,85,112,0.34)';
+    ctx.lineWidth = Math.max(1, Math.min(2, 0.14 * k));
+    ctx.lineJoin = 'round';
+    ctx.stroke(slabPath, 'nonzero');
+    ctx.restore();
+  }
+
+  function dispose() {
+    level = null;
+    try {
+      canvas.remove();
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  return {
+    kind: 'canvas',
+    canvas,
+    stats() {
+      return { triangles: 0, calls: 0, meshes: 0, geometries: 0, textures: 0 };
+    },
+    resize,
+    buildLevel,
+    commitLevel,
+    disposeLevel,
+    clearLevel,
+    render,
+    dispose,
+  };
+}
+
+/* ─────────────────────── WebGL (three.js) backend ─────────────────────── */
+
+function createWebGLBackend(THREE, container) {
+  const canvas = document.createElement('canvas');
+  canvas.className = 'floor3d-canvas floor3d-webgl';
+  styleCanvas(canvas);
+  container.appendChild(canvas);
+
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      canvas,
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: false,
+      powerPreference: 'high-performance',
+    });
+  } catch (e) {
+    try {
+      canvas.remove();
+    } catch (e2) {
+      /* ignore */
+    }
+    throw e;
+  }
+
+  renderer.setClearColor(0x000000, 0);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.NoToneMapping;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 4000);
+  const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 2500);
+
+  /* свет */
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xd2dceb, 1.42);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xfff5e8, 2.05);
+  sun.position.set(-70, 140, 90);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -PAD;
+  sun.shadow.camera.right = PAD;
+  sun.shadow.camera.top = PAD;
+  sun.shadow.camera.bottom = -PAD;
+  sun.shadow.camera.near = 20;
+  sun.shadow.camera.far = 420;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.55;
+  sun.shadow.radius = 4;
+  scene.add(sun);
+  scene.add(sun.target);
+  sun.target.position.set(0, 0, 0);
+
+  /* материалы (общие на просмотрщик) */
+  const slabMat = new THREE.MeshStandardMaterial({ color: 0xf3efe7, roughness: 0.95, metalness: 0 });
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0xfbf8f2, roughness: 0.9, metalness: 0 });
+  const groundMat = new THREE.ShadowMaterial({ color: 0x14213a, opacity: 0.26, transparent: true });
+  const groundGeo = new THREE.PlaneGeometry(520, 520);
+  const ground = new THREE.Mesh(groundGeo, groundMat);
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.12;
+  ground.receiveShadow = true;
+  scene.add(ground);
+
+  /* «лист бумаги» под плитой: мягкое пятно контактной тени (простым градиентом на канвасе не выйдет — используем canvas-текстуру) */
+  let paperShadowTex = null;
+  let paperShadow = null;
+  try {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const cx = c.getContext('2d');
+    const grd = cx.createRadialGradient(128, 128, 8, 128, 128, 126);
+    grd.addColorStop(0, 'rgba(21,32,55,0.22)');
+    grd.addColorStop(0.5, 'rgba(21,32,55,0.10)');
+    grd.addColorStop(0.78, 'rgba(21,32,55,0.025)');
+    grd.addColorStop(1, 'rgba(21,32,55,0)');
+    cx.fillStyle = grd;
+    cx.fillRect(0, 0, 256, 256);
+    paperShadowTex = new THREE.CanvasTexture(c);
+    paperShadowTex.colorSpace = THREE.SRGBColorSpace;
+    const pm = new THREE.MeshBasicMaterial({
+      map: paperShadowTex,
+      transparent: true,
+      depthWrite: false,
+      toneMapped: false,
+      opacity: 0.72,
+    });
+    paperShadow = new THREE.Mesh(new THREE.PlaneGeometry(138, 138), pm);
+    paperShadow.rotation.x = -Math.PI / 2;
+    paperShadow.position.y = -0.2;
+    paperShadow.renderOrder = -1;
+    scene.add(paperShadow);
+  } catch (e) {
+    paperShadow = null;
+  }
+
+  let current = null;
+  let lastInfo = { triangles: 0, calls: 0 };
+  let lastOrtho = false;
+  const _pv = new THREE.Vector3();
+
+  function makeBoxWorld(ax, az, bx, bz, thick, h, y0) {
+    const dx = bx - ax, dz = bz - az;
+    const L = Math.hypot(dx, dz);
+    if (L < 1e-5) return null;
+    const g = new THREE.BoxGeometry(L, h, thick);
+    g.rotateY(Math.atan2(-dz, dx));
+    g.translate((ax + bx) / 2, y0 + h / 2, (az + bz) / 2);
+    return g;
+  }
+
+  /** Склеивает список геометрий (position/normal/uv) в одну неиндексированную. */
+  function mergeFactory(factories) {
+    const parts = [];
+    let total = 0;
+    try {
+      for (const make of factories) {
+        const g = make();
+        if (!g) continue;
+        const ng = g.index ? g.toNonIndexed() : g;
+        if (ng !== g) g.dispose();
+        const cnt = ng.attributes.position.count;
+        parts.push(ng);
+        total += cnt;
+      }
+      const pos = new Float32Array(total * 3);
+      const nor = new Float32Array(total * 3);
+      const uv = new Float32Array(total * 2);
+      let o = 0;
+      for (const g of parts) {
+        const p = g.attributes.position;
+        const n = g.attributes.normal;
+        const u = g.attributes.uv;
+        const pc = p.count;
+        pos.set(p.array.subarray(0, pc * 3), o * 3);
+        if (n) nor.set(n.array.subarray(0, pc * 3), o * 3);
+        if (u) uv.set(u.array.subarray(0, pc * 2), o * 2);
+        o += pc;
+      }
+      const out = new THREE.BufferGeometry();
+      out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+      out.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+      out.computeBoundingSphere();
+      out.computeBoundingBox();
+      return out;
+    } finally {
+      for (const g of parts) {
+        try { g.dispose(); } catch (e) { /* ignore */ }
+      }
+    }
+  }
+
+  function disposeLevelRes(res) {
+    if (!res) return;
+    if (res.group && res.group.parent) res.group.parent.remove(res.group);
+    if (res.geoms) for (const g of res.geoms) { try { g.dispose(); } catch (e) {} }
+    if (res.textures) for (const t of res.textures) { try { t.dispose(); } catch (e) {} }
+    if (res.mats) for (const m of res.mats) { try { m.dispose(); } catch (e) {} }
+  }
+
+  function buildLevel(norm, imgs) {
+    const res = { geoms: [], textures: [], mats: [], group: null, labels: [], scanMeshes: [] };
+    try {
+      const maxAniso = renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1;
+      const meters = !!norm.meters;
+      const singleSheet = norm.parts.length === 1;
+      const fullRect = (part) => [[0, 0], [part.w, 0], [part.w, part.h], [0, part.h]];
+      const U = norm.U || 1;
+      const world = meters
+        ? (part, px, py) => [((part.ox + px * part.s) - norm.W / 2) / U, ((part.oy + py * part.s) - norm.H / 2) / U]
+        : (part, px, py) => [((part.ox + px * part.s) - norm.W / 2) * norm.SW, ((part.oy + py * part.s) - norm.H / 2) * norm.SW];
+
+      const mkStd = (opts) => { const m = new THREE.MeshStandardMaterial(opts); res.mats.push(m); return m; };
+      const slabTopMat = mkStd({ color: 0xBDE2F8, roughness: 0.92, metalness: 0 });        // коридор — небесно-голубой
+      const slabSideMat = mkStd({ color: 0x4A5B7E, roughness: 0.82, metalness: 0.05 });   // торец индиго-серый
+      const roomMats = ['#FBF9F4', '#F5F3EE', '#F0EEE9', '#F8F6F1'].map((c) => mkStd({ color: c, roughness: 0.95, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+      const wallMatM = mkStd({ color: 0xF7F9FC, roughness: 0.92, metalness: 0 });         // гладкие стены, матово-белый срез
+      const winMat = mkStd({ color: 0x86C3F0, roughness: 0.32, metalness: 0.05, emissive: 0x2B6FA6, emissiveIntensity: 0.28 });
+      const sillMat = mkStd({ color: 0xFFFFFF, roughness: 0.82, metalness: 0 });
+      const ochreMat = mkStd({ color: 0xD9A055, roughness: 0.8, metalness: 0 });
+      const ochreDarkMat = mkStd({ color: 0xC48842, roughness: 0.8, metalness: 0 });
+      const stairMat = mkStd({ color: 0xF3EFE6, roughness: 0.92, metalness: 0 });
+      const tabletMat = mkStd({ color: 0x43506B, roughness: 0.78, metalness: 0.05 });     // тёмная кайма планшета
+      const baseGroup = new THREE.Group();
+      const reliefGroup = new THREE.Group();
+      const scanGroup = new THREE.Group();
+
+      const addTo = (grp, geo, mat) => {
+        const mesh = new THREE.Mesh(geo, mat);
+        grp.add(mesh);
+        res.geoms.push(geo);
+        return mesh;
+      };
+      const extrudeW = (poly, part, depth) => {
+        const shape = new THREE.Shape();
+        poly.forEach(([px, py], i) => { const [X, Z] = world(part, px, py); if (i) shape.lineTo(X, -Z); else shape.moveTo(X, -Z); });
+        shape.closePath();
+        const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, steps: 1, curveSegments: 1 });
+        g.rotateX(-Math.PI / 2);
+        return g;
+      };
+      const flatW = (poly, part, y) => {
+        const shape = new THREE.Shape();
+        poly.forEach(([px, py], i) => { const [X, Z] = world(part, px, py); if (i) shape.lineTo(X, -Z); else shape.moveTo(X, -Z); });
+        shape.closePath();
+        const g = new THREE.ShapeGeometry(shape, 1);
+        g.rotateX(-Math.PI / 2);
+        g.translate(0, y, 0);
+        return g;
+      };
+
+      for (let pi = 0; pi < norm.parts.length; pi++) {
+        const part = norm.parts[pi];
+        const img = imgs[pi];
+        const inter = part.interior;
+        const topY = meters ? 0 : TABLET_SLAB;
+
+        if (inter) {
+          /* ── ручной премиум-макет: без скана ── */
+          for (const poly of inter.slabs) {
+            const g = extrudeW(poly, part, M_SLAB);
+            g.translate(0, -M_SLAB, 0);
+            const mesh = new THREE.Mesh(g, [slabTopMat, slabSideMat]);
+            mesh.castShadow = true; mesh.receiveShadow = true;
+            baseGroup.add(mesh); res.geoms.push(g);
+          }
+          const roomBuckets = [[], [], [], []];
+          inter.rooms.forEach((r, idx) => { roomBuckets[idx % 4].push(r.polygon); });
+          roomBuckets.forEach((polys, bi) => {
+            if (!polys.length) return;
+            const geo = mergeFactory(polys.map((poly) => () => flatW(poly, part, 0.006)));
+            const mesh = addTo(reliefGroup, geo, roomMats[bi]);
+            mesh.receiveShadow = true;
+          });
+          if (inter.walls.length) {
+            const wgeo = mergeFactory(inter.walls.map((poly) => () => extrudeW(poly, part, M_WALL)));
+            const wm = addTo(reliefGroup, wgeo, wallMatM);
+            wm.castShadow = true; wm.receiveShadow = true;
+          }
+          const winF = [], sillF = [];
+          for (const sg of inter.windows) {
+            const [X1, Z1] = world(part, sg[0], sg[1]);
+            const [X2, Z2] = world(part, sg[2], sg[3]);
+            winF.push(() => makeBoxWorld(X1, Z1, X2, Z2, 0.2, M_WINDOW, M_SILL + 0.015));
+            sillF.push(() => makeBoxWorld(X1, Z1, X2, Z2, 0.34, M_SILL, 0));
+          }
+          if (winF.length) { const wm = addTo(reliefGroup, mergeFactory(winF), winMat); wm.receiveShadow = true; }
+          if (sillF.length) { const sm = addTo(reliefGroup, mergeFactory(sillF), sillMat); sm.receiveShadow = true; }
+          const thF = [], jambF = [];
+          const capLen = 0.15;
+          for (const sg of inter.doors) {
+            const [X1, Z1] = world(part, sg[0], sg[1]);
+            const [X2, Z2] = world(part, sg[2], sg[3]);
+            const L = Math.hypot(X2 - X1, Z2 - Z1);
+            if (L < 1e-4) continue;
+            const ux = (X2 - X1) / L, uz = (Z2 - Z1) / L;
+            thF.push(() => makeBoxWorld(X1, Z1, X2, Z2, M_DOOR, 0.035, 0.002));
+            jambF.push(() => makeBoxWorld(X1, Z1, X1 + ux * capLen, Z1 + uz * capLen, M_DOOR, M_WALL, 0));
+            jambF.push(() => makeBoxWorld(X2 - ux * capLen, Z2 - uz * capLen, X2, Z2, M_DOOR, M_WALL, 0));
+          }
+          if (thF.length) addTo(reliefGroup, mergeFactory(thF), ochreMat);
+          if (jambF.length) { const jm = addTo(reliefGroup, mergeFactory(jambF), ochreDarkMat); jm.castShadow = true; jm.receiveShadow = true; }
+          const stF = [];
+          for (const st of inter.stairs) {
+            const [p0, p1, p2, p3] = st.polygon.map(([px, py]) => world(part, px, py));
+            const n = st.steps;
+            const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            for (let i = 0; i < n; i++) {
+              const t0 = i / n, t1 = (i + 1) / n;
+              const A0 = mix(p0, p3, t0), B0 = mix(p1, p2, t0), B1 = mix(p1, p2, t1), A1 = mix(p0, p3, t1);
+              const h = M_STAIR * (i + 1) / n;
+              stF.push(() => {
+                const shape = new THREE.Shape();
+                [A0, B0, B1, A1].forEach((q, k) => { if (k) shape.lineTo(q[0], -q[1]); else shape.moveTo(q[0], -q[1]); });
+                shape.closePath();
+                const g = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, steps: 1, curveSegments: 1 });
+                g.rotateX(-Math.PI / 2);
+                return g;
+              });
+            }
+          }
+          if (stF.length) { const sm = addTo(reliefGroup, mergeFactory(stF), stairMat); sm.castShadow = true; sm.receiveShadow = true; }
+        } else {
+          /* ── авто-лист без ручной проверки: тонкое прямоугольное основание/окантовка под целый лист ── */
+          const d = meters ? M_SLAB : TABLET_SLAB;
+          const basePolys = singleSheet ? [fullRect(part)] : part.slabs;
+          for (const poly of basePolys) {
+            const g = extrudeW(poly, part, d);
+            if (meters) g.translate(0, -d, 0);
+            const mesh = addTo(baseGroup, g, tabletMat);
+            mesh.castShadow = true; mesh.receiveShadow = true;
+          }
+        }
+
+        /* подслой-скан: в 2D — всегда полный скан; в 3D — только у авто-планшетов */
+        if (img) {
+          const tex = new THREE.Texture(img);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.flipY = true;
+          tex.anisotropy = maxAniso;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.generateMipmaps = true;
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.needsUpdate = true;
+          res.textures.push(tex);
+          // Одиночный лист: скан целиком (без маски slab). Составной: маски slab — только для перекрытий на швах.
+          const overlayPolys = singleSheet ? [fullRect(part)] : part.slabs;
+          const overGeo = mergeFactory(overlayPolys.map((pts) => () => {
+            const shape = new THREE.Shape();
+            pts.forEach(([px, py], i) => {
+              const [X, Z] = world(part, px, py);
+              if (i) shape.lineTo(X, -Z); else shape.moveTo(X, -Z);
+            });
+            shape.closePath();
+            const g = new THREE.ShapeGeometry(shape, 1);
+            g.rotateX(-Math.PI / 2);
+            const pos = g.attributes.position;
+            const uv = new Float32Array(pos.count * 2);
+            if (meters) {
+              const Wm = norm.W / U, Hm = norm.H / U;
+              for (let i = 0; i < pos.count; i++) {
+                const cx = pos.getX(i) + Wm / 2, cz = pos.getZ(i) + Hm / 2;
+                const px = ((cx * U) - part.ox) / part.s;
+                const py = ((cz * U) - part.oy) / part.s;
+                uv[i * 2] = px / part.w;
+                uv[i * 2 + 1] = 1 - py / part.h;
+              }
+            } else {
+              for (let i = 0; i < pos.count; i++) {
+                const px = (pos.getX(i) / norm.SW + norm.W / 2 - part.ox) / part.s;
+                const py = (pos.getZ(i) / norm.SW + norm.H / 2 - part.oy) / part.s;
+                uv[i * 2] = px / part.w;
+                uv[i * 2 + 1] = 1 - py / part.h;
+              }
+            }
+            g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+            return g;
+          }));
+          res.geoms.push(overGeo);
+          const mat = new THREE.MeshBasicMaterial({
+            map: tex,
+            color: inter ? 0xFFFFFF : 0xF3F6FB,
+            toneMapped: false,
+            polygonOffset: true,
+            polygonOffsetFactor: -3,
+            polygonOffsetUnits: -3,
+          });
+          res.mats.push(mat);
+          const oy = meters ? 0.008 + pi * 0.003 : topY + 0.03 + pi * 0.012;
+          const overlayMesh = new THREE.Mesh(overGeo, mat);
+          overlayMesh.position.y = oy;
+          overlayMesh.renderOrder = 1 + pi;
+          overlayMesh.userData.only2d = !!inter;
+          scanGroup.add(overlayMesh);
+          res.scanMeshes.push(overlayMesh);
+        }
+      }
+
+      // Номера на листе: ТОЛЬКО узлы сети данного листа (netRooms) с полной идентичностью id + sheet.
+      // Геометрия ручных комнат без узла сети остаётся без подписи; суффиксы (ю/л) сохраняются как есть.
+      for (let pi = 0; pi < norm.parts.length; pi++) {
+        const part = norm.parts[pi];
+        if (!Array.isArray(part.netRooms) || !part.netRooms.length) continue;
+        const interRooms = part.interior ? part.interior.rooms : [];
+        const usedRooms = new Set();
+        for (const r of part.netRooms) {
+          if (!r || !r.name) continue;
+          const nameL = r.name.toLowerCase();
+          // сопоставить с архитектурной комнатой ровно по имени (с суффиксом), использовать её один раз
+          let arch = null;
+          for (let ri = 0; ri < interRooms.length; ri++) {
+            if (usedRooms.has(ri)) continue;
+            if ((interRooms[ri].name || '').trim().toLowerCase() === nameL) { arch = interRooms[ri]; usedRooms.add(ri); break; }
+          }
+          let wx, wz, size;
+          if (arch) {
+            [wx, wz] = world(part, arch.center[0], arch.center[1]);
+            let rx0 = Infinity, rx1 = -Infinity, rz0 = Infinity, rz1 = -Infinity;
+            for (const [px, py] of arch.polygon) { const [X, Z] = world(part, px, py); if (X < rx0) rx0 = X; if (X > rx1) rx1 = X; if (Z < rz0) rz0 = Z; if (Z > rz1) rz1 = Z; }
+            size = Math.max(1.2, Math.min(rx1 - rx0, rz1 - rz0));
+          } else {
+            [wx, wz] = world(part, r.center[0], r.center[1]);
+            size = meters ? 2.8 : 3.4;
+          }
+          const y = part.interior ? M_SLAB + 0.02 : (meters ? 0.02 : TABLET_SLAB + 0.03);
+          res.labels.push({ key: r.id ? `n:${r.id}` : `n:${pi}:${r.name}`, id: r.id || null, name: r.name, x: wx, z: wz, y, size });
+        }
+      }
+      const group = new THREE.Group();
+      group.add(baseGroup, reliefGroup, scanGroup);
+      res.baseGroup = baseGroup;
+      res.reliefGroup = reliefGroup;
+      res.scanGroup = scanGroup;
+      res.group = group;
+      res.manual = meters;
+      return res;
+    } catch (e) {
+      disposeLevelRes(res);
+      throw e;
+    }
+  }
+
+  function commitLevel(res) {
+    clearLevel();
+    current = res;
+    scene.add(res.group);
+    const b = res.bbox || { x0: -50, x1: 50, z0: -50, z1: 50 };
+    const w = Math.max(1, b.x1 - b.x0), dd = Math.max(1, b.z1 - b.z0);
+    const ext = Math.max(w, dd);
+    const cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+    const gy = res.manual ? -M_SLAB - 0.02 : -0.12;
+    res.groundY = gy;
+    if (ground) ground.position.set(cx, gy, cz);
+    if (paperShadow) {
+      const sc = (ext * 1.32) / 138;
+      paperShadow.position.set(cx, gy - 0.02, cz);
+      paperShadow.scale.set(sc, sc, 1);
+    }
+    const sd = Math.max(PAD, ext * 0.72);
+    sun.shadow.camera.left = -sd; sun.shadow.camera.right = sd;
+    sun.shadow.camera.top = sd; sun.shadow.camera.bottom = -sd;
+    sun.shadow.camera.far = Math.max(420, sd * 6);
+    sun.shadow.camera.updateProjectionMatrix();
+    const k = sd / PAD;
+    sun.position.set(cx - 70 * k, 140 * k, cz + 90 * k);
+    sun.target.position.set(cx, 0, cz);
+    sun.target.updateMatrixWorld();
+  }
+
+  function clearLevel() {
+    if (!current) return;
+    disposeLevelRes(current);
+    current = null;
+  }
+
+  function resize(w, h, d) {
+    renderer.setPixelRatio(clamp(d, 1, 2));
+    renderer.setSize(Math.max(1, w), Math.max(1, h), false);
+  }
+
+  function applyModeVisibility(is2d) {
+    if (!current) return;
+    if (current.reliefGroup) current.reliefGroup.visible = !is2d;
+    for (const m of current.scanMeshes || []) m.visible = is2d ? true : !m.userData.only2d;
+  }
+
+  function render(fr) {
+    const is2d = fr.mode === '2d';
+    lastOrtho = is2d;
+    applyModeVisibility(is2d);
+    if (is2d) {
+      sun.castShadow = false;
+      ground.visible = false;
+      if (paperShadow) paperShadow.visible = true;
+      const aspect = fr.aspect;
+      const H0 = fr.H0;
+      orthoCam.left = (-H0 * aspect) / 2;
+      orthoCam.right = (H0 * aspect) / 2;
+      orthoCam.top = H0 / 2;
+      orthoCam.bottom = -H0 / 2;
+      orthoCam.near = 0.1;
+      orthoCam.far = 2500;
+      orthoCam.zoom = fr.zoom;
+      orthoCam.position.set(fr.tx, 800, fr.tz);
+      orthoCam.up.set(0, 0, -1);
+      orthoCam.lookAt(fr.tx, 0, fr.tz);
+      orthoCam.updateProjectionMatrix();
+      orthoCam.updateMatrixWorld(true);
+      renderer.render(scene, orthoCam);
+      lastInfo = { triangles: renderer.info.render.triangles, calls: renderer.info.render.calls };
+      return;
+    }
+    sun.castShadow = true;
+    ground.visible = true;
+    if (paperShadow) paperShadow.visible = true;
+    const { view3, bbox, aspect } = fr;
+    const fit = computeFit3(bbox, view3.az, view3.tilt, aspect, fr.ins);
+    const D = fit.D0 / view3.zoom;
+    const dir = camDir(view3.az, view3.tilt);
+    camera.fov = FOV;
+    camera.aspect = aspect;
+    camera.near = Math.max(0.05, D * 0.02);
+    camera.far = D * 12 + 1200;
+    camera.position.set(view3.tx + dir[0] * D, dir[1] * D, view3.tz + dir[2] * D);
+    camera.up.set(0, 1, 0);
+    camera.lookAt(view3.tx, 0, view3.tz);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+    renderer.render(scene, camera);
+    lastInfo = { triangles: renderer.info.render.triangles, calls: renderer.info.render.calls };
+  }
+
+  function projectPoint(x, y, z, w, h) {
+    _pv.set(x, y, z).project(lastOrtho ? orthoCam : camera);
+    return { x: (_pv.x * 0.5 + 0.5) * w, y: (1 - (_pv.y * 0.5 + 0.5)) * h, z: _pv.z };
+  }
+
+  function dispose() {
+    clearLevel();
+    try {
+      groundGeo.dispose();
+      groundMat.dispose();
+      slabMat.dispose();
+      wallMat.dispose();
+      if (paperShadow) {
+        if (paperShadow.geometry) paperShadow.geometry.dispose();
+        if (paperShadow.material) paperShadow.material.dispose();
+      }
+      if (paperShadowTex) paperShadowTex.dispose();
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      scene.clear();
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      renderer.dispose();
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      if (renderer.forceContextLoss) renderer.forceContextLoss();
+    } catch (e) {
+      /* ignore */
+    }
+    try {
+      canvas.remove();
+    } catch (e) {
+      /* ignore */
+    }
+  }
+
+  return {
+    kind: 'webgl',
+    canvas,
+    stats() {
+      let meshes = 0;
+      scene.traverse((o) => {
+        if (o.isMesh && o.visible) meshes++;
+      });
+      return {
+        triangles: lastInfo.triangles,
+        calls: lastInfo.calls,
+        meshes,
+        geometries: renderer.info.memory.geometries,
+        textures: renderer.info.memory.textures,
+      };
+    },
+    resize,
+    buildLevel,
+    commitLevel,
+    disposeLevel: disposeLevelRes,
+    clearLevel,
+    render,
+    projectPoint,
+    dispose,
+  };
+}
+
+/* ─────────────────────── контроллер просмотрщика ─────────────────────── */
+
+export function createFloorViewer(container, opts = {}) {
+  if (!container || typeof container.appendChild !== 'function') {
+    throw new TypeError('createFloorViewer: нужен DOM-элемент container');
+  }
+  const forceFallback = !!opts.forceFallback;
+  const onError = typeof opts.onError === 'function' ? opts.onError : null;
+  const onReady = typeof opts.onReady === 'function' ? opts.onReady : null;
+  const reducedMotion = () => {
+    try {
+      return typeof opts.reducedMotion === 'function' ? !!opts.reducedMotion() : false;
+    } catch (e) {
+      return false;
+    }
+  };
+
+  try {
+    const cs = window.getComputedStyle(container);
+    if (cs.position === 'static') container.style.position = 'relative';
+  } catch (e) {
+    /* ignore */
+  }
+
+  let disposed = false;
+  let requestedMode = '3d';
+  let backend = null;
+  let backendIsFallback = forceFallback;
+  let backendPromise = null;
+  let resizeObs = null;
+
+  const size = { w: 1, h: 1, dpr: 1, aspect: 1 };
+  const view3 = { az: DEFAULTS.az, tilt: DEFAULTS.tilt, zoom: DEFAULTS.zoom, tx: 0, tz: 0 };
+  const view2 = { zoom: 1, tx: 0, tz: 0 };
+  let insets = { top: 0, right: 0, bottom: 0, left: 0 };
+  let view3Panned = false;
+  let view2Panned = false;
+  let bbox = null;
+
+  let token = 0;
+  let activeAbort = null;
+  let currentLevel = null;
+  let currentParts = 0;
+  let currentManual = false;
+  let labelRooms = [];
+  let selectedRoom = null;
+  const labelEls = new Map();
+  const labelsEl = document.createElement('div');
+  labelsEl.className = 'floor-labels';
+  labelsEl.style.display = 'none';
+  container.appendChild(labelsEl);
+  const roomPop = document.createElement('div');
+  roomPop.className = 'floor-room-pop';
+  roomPop.hidden = true;
+  roomPop.innerHTML = '<span class="frp-name"></span><button type="button" class="frp-btn frp-from" data-room-act="from">Отсюда</button><button type="button" class="frp-btn frp-to" data-room-act="to">Сюда</button><button type="button" class="frp-close" data-room-act="close" aria-label="Закрыть">×</button>';
+  labelsEl.appendChild(roomPop);
+  roomPop.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+  roomPop.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const b = ev.target.closest('[data-room-act]');
+    if (!b || !selectedRoom) return;
+    const act = b.dataset.roomAct;
+    if (act === 'close') { selectRoom(null); return; }
+    if (typeof opts.onRoomAction === 'function') {
+      try { opts.onRoomAction(selectedRoom, act); } catch (e) { /* ignore */ }
+    }
+  });
+
+  /** Полная очистка экранных меток: удаляем ВСЕ кнопки (roomPop всегда первый, старые кнопки идут после него). */
+  function clearLabelEls() {
+    for (const el of labelEls.values()) { try { el.remove(); } catch (e) { /* ignore */ } }
+    labelEls.clear();
+    for (const ch of Array.from(labelsEl.children)) {
+      if (ch !== roomPop) { try { labelsEl.removeChild(ch); } catch (e) { /* ignore */ } }
+    }
+    roomPop.hidden = true;
+  }
+
+  let renderRaf = 0;
+  let animRaf = 0;
+  let anim = null;
+  let drag = null;
+  const pointers = new Map();
+
+  /* ── режим ── */
+  function effectiveMode() {
+    return backendIsFallback ? '2d' : requestedMode;
+  }
+
+  /* ── fit ── */
+  function insNDC() {
+    const nd = insetsToNDC(insets, size.w, size.h);
+    // ручной разбор в 3D: вписываем плотнее, чтобы ширина проекции была ≥80% свободной
+    if (currentManual && effectiveMode() === '3d') { nd.limitX *= 1.09; nd.limitY *= 1.09; }
+    return nd;
+  }
+  function fit2Params() {
+    if (!bbox) return { tx: 0, tz: 0, H0: 100 };
+    return computeFit2(bbox, size.aspect, insNDC());
+  }
+  function fit3Params(az, tilt) {
+    if (!bbox) return { tx: 0, tz: 0, D0: 150 };
+    return computeFit3(bbox, az, tilt, size.aspect, insNDC());
+  }
+  function fitModeInstant(m) {
+    if (m === '2d') {
+      const f = fit2Params();
+      view2.tx = f.tx;
+      view2.tz = f.tz;
+      view2.zoom = 1;
+      view2Panned = false;
+    } else {
+      const f = fit3Params(view3.az, view3.tilt);
+      view3.tx = f.tx;
+      view3.tz = f.tz;
+      view3.zoom = 1;
+      view3Panned = false;
+    }
+  }
+  /** центр свободной области (без insets) в CSS-пикселях контейнера */
+  function freeCenter() {
+    return {
+      x: (insets.left + (size.w - insets.right)) / 2,
+      y: (insets.top + (size.h - insets.bottom)) / 2,
+    };
+  }
+  /**
+   * Масштабирование вида с якорем в центре свободной области (insets):
+   * возвращает {zoom, tx, tz} — при insets=0 это обычный zoom вокруг центра кадра.
+   */
+  function zoomViewAt(view, kind, nz) {
+    const c = freeCenter();
+    if (kind === '2d') {
+      const H0 = fit2Params().H0;
+      const half = Math.max(size.h, 1);
+      const wppOld = H0 / view.zoom / half;
+      const wppNew = H0 / nz / half;
+      return {
+        zoom: nz,
+        tx: view.tx + (wppOld - wppNew) * (c.x - size.w / 2),
+        tz: view.tz + (wppOld - wppNew) * (c.y - size.h / 2),
+      };
+    }
+    const ins = insNDC();
+    const v = { az: view.az, tilt: view.tilt, zoom: view.zoom, tx: view.tx, tz: view.tz };
+    const before = screenToGround3D(c.x, c.y, size, v, bbox, ins);
+    v.zoom = nz;
+    const after = screenToGround3D(c.x, c.y, size, v, bbox, ins);
+    if (before && after) {
+      return { zoom: nz, tx: view.tx + before.x - after.x, tz: view.tz + before.z - after.z };
+    }
+    return { zoom: nz, tx: view.tx, tz: view.tz };
+  }
+  /** Вписанный вид (с учётом insets) для заданного ракурса и зума; zoom масштабирует от центра свободной области. */
+  function fitViewFor(kind, az, tilt, zoom) {
+    if (kind === '2d') {
+      const f = fit2Params();
+      const base = { zoom: 1, tx: f.tx, tz: f.tz };
+      return zoom === 1 ? base : zoomViewAt(base, '2d', zoom);
+    }
+    const f = fit3Params(az, tilt);
+    const base = { az, tilt, zoom: 1, tx: f.tx, tz: f.tz };
+    return zoom === 1 ? base : zoomViewAt(base, '3d', zoom);
+  }
+
+  /* ── рендер по требованию ── */
+  function buildFrame() {
+    if (effectiveMode() === '2d') {
+      const f = fit2Params();
+      return {
+        mode: '2d',
+        tx: view2.tx,
+        tz: view2.tz,
+        zoom: view2.zoom,
+        H0: f.H0,
+        aspect: size.aspect,
+      };
+    }
+    return {
+      mode: '3d',
+      view3: { az: view3.az, tilt: view3.tilt, zoom: view3.zoom, tx: view3.tx, tz: view3.tz },
+      bbox,
+      aspect: size.aspect,
+      ins: insNDC(),
+    };
+  }
+  function renderNow() {
+    if (disposed || !backend) return;
+    if (renderRaf) {
+      cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+    }
+    if (size.w < 1 || size.h < 1) return;
+    try {
+      backend.render(buildFrame());
+    } catch (e) {
+      /* не роняем страницу из-за кадра */
+    }
+    updateLabels();
+  }
+  function requestRender() {
+    if (disposed || !backend) return;
+    if (anim) return; // анимация сама рендерит каждый кадр
+    if (renderRaf) return;
+    renderRaf = requestAnimationFrame(() => {
+      renderRaf = 0;
+      renderNow();
+    });
+  }
+
+  /* ── анимация вида ── */
+  function cancelAnim() {
+    anim = null;
+    if (animRaf) {
+      cancelAnimationFrame(animRaf);
+      animRaf = 0;
+    }
+  }
+  function animTick(now) {
+    animRaf = 0;
+    if (!anim || disposed) return;
+    const t = clamp((now - anim.t0) / anim.dur, 0, 1);
+    const e = easeCubic(t);
+    const { from, to, kind } = anim;
+    if (kind === '3d') {
+      view3.az = from.az + (to.az - from.az) * e;
+      view3.tilt = from.tilt + (to.tilt - from.tilt) * e;
+      view3.zoom = from.zoom + (to.zoom - from.zoom) * e;
+      view3.tx = from.tx + (to.tx - from.tx) * e;
+      view3.tz = from.tz + (to.tz - from.tz) * e;
+      if (t >= 1) view3.az = normDeg(view3.az);
+    } else {
+      view2.zoom = from.zoom + (to.zoom - from.zoom) * e;
+      view2.tx = from.tx + (to.tx - from.tx) * e;
+      view2.tz = from.tz + (to.tz - from.tz) * e;
+    }
+    if (t >= 1) anim = null;
+    renderNow();
+    if (anim) animRaf = requestAnimationFrame(animTick);
+  }
+  function animateView(kind, to, instant = false) {
+    cancelAnim();
+    if (renderRaf) {
+      cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+    }
+    const from = kind === '3d'
+      ? { az: view3.az, tilt: view3.tilt, zoom: view3.zoom, tx: view3.tx, tz: view3.tz }
+      : { zoom: view2.zoom, tx: view2.tx, tz: view2.tz };
+    const target = { ...from, ...to };
+    if (instant || reducedMotion() || !backend) {
+      if (kind === '3d') {
+        view3.az = normDeg(target.az);
+        view3.tilt = target.tilt;
+        view3.zoom = target.zoom;
+        view3.tx = target.tx;
+        view3.tz = target.tz;
+      } else {
+        view2.zoom = target.zoom;
+        view2.tx = target.tx;
+        view2.tz = target.tz;
+      }
+      renderNow();
+      return;
+    }
+    anim = { kind, from, to: target, t0: performance.now(), dur: ANIM_MS };
+    animRaf = requestAnimationFrame(animTick);
+  }
+
+  /* ── жесты: zoom/pan/orbit ── */
+  function zoomMax() {
+    return currentManual ? ZOOM_MAX_INTERIOR : ZOOM_MAX;
+  }
+  function zoomAt(factor, sx, sy) {
+    if (!bbox) return;
+    const f = clamp(factor, 0.2, 5);
+    if (effectiveMode() === '2d') {
+      const nz = clamp(view2.zoom * f, ZOOM_MIN, ZOOM_MAX);
+      if (nz === view2.zoom) return;
+      const H0 = fit2Params().H0;
+      const wppOld = H0 / view2.zoom / Math.max(size.h, 1);
+      const wppNew = H0 / nz / Math.max(size.h, 1);
+      view2.zoom = nz;
+      view2.tx += (wppOld - wppNew) * (sx - size.w / 2);
+      view2.tz += (wppOld - wppNew) * (sy - size.h / 2);
+    } else {
+      const nz = clamp(view3.zoom * f, ZOOM_MIN, zoomMax());
+      if (nz === view3.zoom) return;
+      const ins = insNDC();
+      const before = screenToGround3D(sx, sy, size, view3, bbox, ins);
+      const old = view3.zoom;
+      view3.zoom = nz;
+      const after = screenToGround3D(sx, sy, size, view3, bbox, ins);
+      view3.zoom = old;
+      view3.zoom = nz;
+      if (before && after) {
+        view3.tx += before.x - after.x;
+        view3.tz += before.z - after.z;
+        if (before.x !== after.x || before.z !== after.z) view3Panned = true;
+      }
+    }
+    if (effectiveMode() === '2d') view2Panned = true;
+    requestRender();
+  }
+
+  function panByPixels(dx, dy) {
+    if (!bbox) return;
+    if (effectiveMode() === '2d') {
+      const H0 = fit2Params().H0;
+      const wpp = H0 / view2.zoom / Math.max(size.h, 1);
+      view2.tx -= dx * wpp;
+      view2.tz -= dy * wpp;
+      view2Panned = true;
+    } else {
+      const fit = fit3Params(view3.az, view3.tilt);
+      const D = fit.D0 / view3.zoom;
+      const wpp = (2 * D * Math.tan((FOV * DEG) / 2)) / Math.max(size.h, 1);
+      const az = view3.az * DEG;
+      const rx = Math.cos(az);
+      const rz = -Math.sin(az);
+      const fx = -Math.sin(az);
+      const fz = -Math.cos(az);
+      view3.tx -= dx * wpp * rx;
+      view3.tz -= dx * wpp * rz;
+      const k = wpp / Math.max(Math.sin(view3.tilt * DEG), 0.2);
+      view3.tx += dy * k * fx;
+      view3.tz += dy * k * fz;
+      view3Panned = true;
+    }
+    requestRender();
+  }
+
+  function orbitByPixels(dx, dy) {
+    view3.az = normDeg(view3.az - dx * 0.32);
+    view3.tilt = clamp(view3.tilt - dy * 0.26, TILT_MIN, TILT_MAX);
+    requestRender();
+  }
+
+  /* ── события указателя / колеса ── */
+  function setCursor(grab) {
+    if (backend && backend.canvas) backend.canvas.style.cursor = grab ? 'grabbing' : 'grab';
+  }
+  function eventPos(e) {
+    const r = container.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  function onPointerDown(e) {
+    if (disposed) return;
+    if (selectedRoom && backend && e.target === backend.canvas) selectRoom(null);
+    if (e.pointerType === 'mouse' && e.button !== 0 && e.button !== 2) return;
+    try {
+      container.setPointerCapture(e.pointerId);
+    } catch (err) {
+      /* ignore */
+    }
+    pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    cancelAnim();
+    if (pointers.size === 1) {
+      const isPan = e.button === 2 || e.shiftKey || effectiveMode() === '2d';
+      drag = { mode: isPan ? 'pan' : 'orbit' };
+      setCursor(true);
+    } else {
+      drag = null;
+    }
+    e.preventDefault();
+  }
+  function onPointerMove(e) {
+    if (disposed) return;
+    const p = pointers.get(e.pointerId);
+    if (!p) return;
+    const px = p.x;
+    const py = p.y;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    if (pointers.size === 1) {
+      const dx = p.x - px;
+      const dy = p.y - py;
+      if (!dx && !dy) return;
+      if (drag && drag.mode === 'orbit' && effectiveMode() === '3d') orbitByPixels(dx, dy);
+      else panByPixels(dx, dy);
+    } else if (pointers.size >= 2) {
+      const arr = [...pointers.values()];
+      const other = arr[0] === p ? arr[1] : arr[0];
+      if (!other) return;
+      const prevMidX = (px + other.x) / 2;
+      const prevMidY = (py + other.y) / 2;
+      const midX = (p.x + other.x) / 2;
+      const midY = (p.y + other.y) / 2;
+      const prevD = Math.hypot(px - other.x, py - other.y);
+      const newD = Math.hypot(p.x - other.x, p.y - other.y);
+      const r = container.getBoundingClientRect();
+      if (midX !== prevMidX || midY !== prevMidY) panByPixels(midX - prevMidX, midY - prevMidY);
+      if (prevD > 12 && newD > 12) zoomAt(newD / prevD, midX - r.left, midY - r.top);
+    }
+    e.preventDefault();
+  }
+  function endPointer(e) {
+    if (!pointers.has(e.pointerId)) return;
+    pointers.delete(e.pointerId);
+    try {
+      container.releasePointerCapture(e.pointerId);
+    } catch (err) {
+      /* ignore */
+    }
+    if (pointers.size === 0) {
+      drag = null;
+      setCursor(false);
+    } else if (pointers.size === 1) {
+      drag = { mode: 'pan' };
+    }
+  }
+  function onWheel(e) {
+    if (disposed) return;
+    e.preventDefault();
+    cancelAnim();
+    let dy = e.deltaY;
+    if (e.deltaMode === 1) dy *= 16;
+    else if (e.deltaMode === 2) dy *= 400;
+    dy = clamp(dy, -260, 260);
+    const factor = Math.exp(-dy * (e.ctrlKey ? 0.008 : 0.0016));
+    const pos = eventPos(e);
+    zoomAt(factor, pos.x, pos.y);
+  }
+  function onContextMenu(e) {
+    e.preventDefault();
+  }
+
+  container.addEventListener('pointerdown', onPointerDown);
+  container.addEventListener('pointermove', onPointerMove);
+  container.addEventListener('pointerup', endPointer);
+  container.addEventListener('pointercancel', endPointer);
+  container.addEventListener('lostpointercapture', endPointer);
+  container.addEventListener('wheel', onWheel, { passive: false });
+  container.addEventListener('contextmenu', onContextMenu);
+
+  /* ── размеры ── */
+  function measure() {
+    if (disposed) return;
+    let w = 1;
+    let h = 1;
+    try {
+      const r = container.getBoundingClientRect();
+      w = Math.max(1, Math.round(r.width));
+      h = Math.max(1, Math.round(r.height));
+    } catch (e) {
+      /* ignore */
+    }
+    const dpr = clamp((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 1, 2);
+    if (w === size.w && h === size.h && dpr === size.dpr) return;
+    size.w = w;
+    size.h = h;
+    size.dpr = dpr;
+    size.aspect = w / h;
+    // свободная область изменилась из-за аспекта — пересчитать вписанный центр, если не панорамировали
+    if (bbox) {
+      if (!view3Panned && Math.abs(view3.zoom - 1) < 1e-6) {
+        const f = fit3Params(view3.az, view3.tilt);
+        view3.tx = f.tx;
+        view3.tz = f.tz;
+      }
+      if (!view2Panned && Math.abs(view2.zoom - 1) < 1e-6) {
+        const f2 = fit2Params();
+        view2.tx = f2.tx;
+        view2.tz = f2.tz;
+      }
+    }
+    if (backend) {
+      try {
+        backend.resize(w, h, dpr);
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    requestRender();
+  }
+  function onWindowResize() {
+    measure();
+  }
+  try {
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObs = new ResizeObserver(() => measure());
+      resizeObs.observe(container);
+    }
+  } catch (e) {
+    resizeObs = null;
+  }
+  window.addEventListener('resize', onWindowResize, { passive: true });
+  measure();
+
+  /* ── backend ── */
+  function applyBackendSize() {
+    if (!backend) return;
+    try {
+      backend.resize(size.w, size.h, size.dpr);
+    } catch (e) {
+      /* ignore */
+    }
+  }
+  function useFallback() {
+    if (disposed) return;
+    if (backend && backend.kind === 'canvas') {
+      backendIsFallback = true;
+      return;
+    }
+    if (backend && backend.kind === 'webgl') {
+      try {
+        backend.dispose();
+      } catch (e) {
+        /* ignore */
+      }
+      backend = null;
+    }
+    try {
+      backend = createCanvasBackend(container);
+    } catch (e) {
+      backend = null;
+      return;
+    }
+    backendIsFallback = true;
+    applyBackendSize();
+    measure();
+    if (currentLevel) requestRender();
+  }
+  function ensureBackend() {
+    if (backendPromise) return backendPromise;
+    if (forceFallback || !isFloorWebGLSupported()) {
+      backendIsFallback = true;
+      try {
+        backend = createCanvasBackend(container);
+      } catch (e) {
+        backend = null;
+      }
+      applyBackendSize();
+      backendPromise = Promise.resolve();
+      return backendPromise;
+    }
+    backendPromise = (async () => {
+      try {
+        const mod = await import(THREE_URL);
+        if (disposed) return;
+        if (!mod || typeof mod.WebGLRenderer !== 'function') throw new Error('three.js module unavailable');
+        if (!isFloorWebGLSupported()) throw new Error('WebGL unavailable');
+        const b = createWebGLBackend(mod, container);
+        backend = b;
+        backendIsFallback = false;
+        applyBackendSize();
+        measure();
+        requestRender();
+      } catch (e) {
+        if (disposed) return;
+        useFallback();
+      }
+    })();
+    return backendPromise;
+  }
+  if (forceFallback || !isFloorWebGLSupported()) {
+    backendIsFallback = true;
+    try {
+      backend = createCanvasBackend(container);
+    } catch (e) {
+      backend = null;
+    }
+    applyBackendSize();
+    backendPromise = Promise.resolve();
+  } else {
+    backendPromise = null;
+    ensureBackend();
+  }
+
+  /* ── загрузка этажа ── */
+  function reportError(code, message) {
+    const err = { code, message };
+    if (onError) {
+      try {
+        onError(err);
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    return { ok: false, error: err };
+  }
+
+  async function loadLevel(level, loadOpts = {}) {
+    if (disposed) return { ok: false, superseded: true };
+    const myToken = ++token;
+    cancelAnim();
+
+    /* отменяем предыдущую загрузку (картинку и signal) */
+    const ctrl = new AbortController();
+    if (activeAbort) {
+      try {
+        activeAbort.abort();
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    activeAbort = ctrl;
+    const extSignal = loadOpts && loadOpts.signal;
+    const onExtAbort = () => {
+      try {
+        ctrl.abort();
+      } catch (e) {
+        /* ignore */
+      }
+    };
+    if (extSignal) {
+      if (extSignal.aborted) onExtAbort();
+      else extSignal.addEventListener('abort', onExtAbort, { once: true });
+    }
+    const cleanup = () => {
+      if (extSignal) extSignal.removeEventListener('abort', onExtAbort);
+      if (activeAbort === ctrl) activeAbort = null;
+    };
+    const stale = () => disposed || myToken !== token;
+    const superseded = () => ({ ok: false, superseded: true });
+    const fail = (code, message) => {
+      if (stale()) return superseded();
+      return reportError(code, message);
+    };
+
+    try {
+      const normalized = normalizeLevel(level);
+      if (normalized.error) return fail(normalized.error.code, normalized.error.message);
+      const norm = normalized.norm;
+      const urls = normalized.urls;
+      if (stale() || ctrl.signal.aborted) return superseded();
+
+      await ensureBackend();
+      if (stale() || ctrl.signal.aborted) return superseded();
+      if (!backend) return fail('RENDER_FAILED', 'Не удалось инициализировать просмотр этажа');
+
+      let imgs;
+      try {
+        imgs = await Promise.all(urls.map((u) => loadImage(u, ctrl.signal)));
+      } catch (e) {
+        if (stale() || ctrl.signal.aborted || (e && e.aborted)) return superseded();
+        return fail('IMAGE_LOAD_FAILED', 'Не удалось загрузить подслой этажа');
+      }
+      if (stale() || ctrl.signal.aborted) return superseded();
+
+      norm.bbox = computeBBox(norm);
+
+      let built;
+      try {
+        built = backend.buildLevel(norm, imgs, level);
+      } catch (e) {
+        try { console.warn('floor3d buildLevel:', e); } catch (e2) { /* ignore */ }
+        return fail('INVALID_LEVEL', 'Не удалось построить геометрию этажа');
+      }
+      if (stale() || ctrl.signal.aborted) {
+        try {
+          backend.disposeLevel(built);
+        } catch (e) {
+          /* ignore */
+        }
+        return superseded();
+      }
+
+      if (built && typeof built === 'object') built.bbox = norm.bbox;
+      backend.commitLevel(built);
+      bbox = norm.bbox;
+      const manual = !!normalized.manual;
+      const wasManual = currentManual;
+      currentManual = manual;
+      labelRooms = (built && Array.isArray(built.labels)) ? built.labels : [];
+      selectedRoom = null;
+      clearLabelEls();
+      if (manual) {
+        view3.az = MANUAL_VIEW.az;
+        view3.tilt = MANUAL_VIEW.tilt;
+      } else if (wasManual) {
+        view3.az = DEFAULTS.az;
+        view3.tilt = DEFAULTS.tilt;
+      }
+      currentLevel = {
+        id: level.id,
+        width: norm.W,
+        height: norm.H,
+        walls: normalized.counts.walls,
+        slabs: normalized.counts.slabs,
+        manual,
+        rooms: labelRooms.length,
+        manualParts: normalized.counts.manualParts || 0,
+      };
+      currentParts = normalized.counts.parts;
+      // оба вида — на вписанный этаж (с учётом текущих insets), чтобы переключение 3D↔2D стартовало с fit
+      view3.zoom = 1;
+      view2.zoom = 1;
+      const f3 = fit3Params(view3.az, view3.tilt);
+      view3.tx = f3.tx;
+      view3.tz = f3.tz;
+      const f2 = fit2Params();
+      view2.tx = f2.tx;
+      view2.tz = f2.tz;
+      view3Panned = false;
+      view2Panned = false;
+      renderNow();
+      if (onReady) {
+        try {
+          onReady({ ...currentLevel });
+        } catch (e) {
+          /* ignore */
+        }
+      }
+      return { ok: true };
+    } finally {
+      cleanup();
+    }
+  }
+
+  function getStats() {
+    const st = backend && backend.stats ? backend.stats() : { triangles: 0, calls: 0, meshes: 0, geometries: 0, textures: 0 };
+    return {
+      ...st,
+      fallback: !!backendIsFallback,
+      mode: effectiveMode(),
+      insets: { ...insets },
+      manual: !!currentManual,
+      roomLabels: labelRooms.length,
+      level: currentLevel ? { ...currentLevel, parts: currentParts } : null,
+    };
+  }
+
+  function clear() {
+    if (disposed) return;
+    token++;
+    cancelAnim();
+    currentParts = 0;
+    if (activeAbort) {
+      try {
+        activeAbort.abort();
+      } catch (e) {
+        /* ignore */
+      }
+      activeAbort = null;
+    }
+    currentLevel = null;
+    bbox = null;
+    labelRooms = [];
+    selectedRoom = null;
+    clearLabelEls();
+    updateLabels();
+    if (backend) {
+      try {
+        backend.clearLevel();
+      } catch (e) {
+        /* ignore */
+      }
+    }
+    renderNow();
+  }
+
+  /* ── экранные номера комнат ручного разбора (прямые, без наклона, с прореживанием) ── */
+  function updateLabels() {
+    if (!labelsEl) return;
+    const ok = !backendIsFallback && labelRooms.length && backend && typeof backend.projectPoint === 'function' && bbox;
+    if (!ok) { labelsEl.style.display = 'none'; return; }
+    labelsEl.style.display = 'block';
+    const w = size.w, h = size.h;
+    const cx = (bbox.x0 + bbox.x1) / 2, cz = (bbox.z0 + bbox.z1) / 2;
+    const c0 = backend.projectPoint(cx, 0, cz, w, h);
+    const c1 = backend.projectPoint(cx + 1, 0, cz, w, h);
+    const k = c0 && c1 ? Math.hypot(c1.x - c0.x, c1.y - c0.y) : 0; // CSS-пикселей на метр
+    const items = [];
+    const spare = [];
+    const selRef = selectedRoom;
+    const isRoomRef = (r) => !!selRef && (r.id ? String(r.id) === String(selRef) : r.name === selRef);
+    for (const r of labelRooms) {
+      const isActive = isRoomRef(r);
+      const pr = backend.projectPoint(r.x, r.y != null ? r.y : 0.05, r.z, w, h);
+      if (!pr || pr.z < -1 || pr.z > 1) continue;
+      if (!isActive) {
+        if (pr.x < insets.left - 24 || pr.x > w - insets.right + 24 || pr.y < insets.top - 24 || pr.y > h - insets.bottom + 24) continue;
+        // прореживание при малом масштабе: мелкие на экране комнаты не подписываем,
+        // но если подписей совсем мало (мобильный/мелкий экран) — оставляем несколько самых крупных
+        if (k > 0 && r.size * k < 13) { spare.push({ r, x: pr.x, y: pr.y, w: r.name.length * 7.2 + 12, h: 17, active: false }); continue; }
+      }
+      items.push({ r, x: pr.x, y: pr.y, w: r.name.length * 7.2 + 12, h: 17, active: isActive });
+    }
+    if (items.length < 4 && spare.length) {
+      spare.sort((a, b) => b.r.size - a.r.size || a.r.name.localeCompare(b.r.name, 'ru'));
+      for (const it of spare) { if (items.length >= 4) break; items.push(it); }
+    }
+    items.sort((a, b) => (a.active === b.active ? (b.r.size - a.r.size || a.r.name.localeCompare(b.r.name, 'ru')) : (a.active ? -1 : 1)));
+    const placed = [];
+    const live = new Set();
+    let activeItem = null;
+    for (const it of items) {
+      const rc = { x0: it.x - it.w / 2 - 2, y0: it.y - it.h / 2 - 2, x1: it.x + it.w / 2 + 2, y1: it.y + it.h / 2 + 2 };
+      if (!it.active && placed.some((p) => !(rc.x1 < p.x0 || rc.x0 > p.x1 || rc.y1 < p.y0 || rc.y0 > p.y1))) continue;
+      placed.push(rc);
+      let el = labelEls.get(it.r.key);
+      if (!el) {
+        el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'floor-room-lbl';
+        el.textContent = it.r.name;
+        el.setAttribute('aria-label', `Номер ${it.r.name}: показать на плане`);
+        el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          const ref = it.r.id || it.r.name;
+          showRoom(ref);
+          if (typeof opts.onRoomSelect === 'function') {
+            try { opts.onRoomSelect(ref); } catch (e) { /* ignore */ }
+          }
+        });
+        labelsEl.appendChild(el);
+        labelEls.set(it.r.key, el);
+      }
+      el.classList.toggle('is-active', !!it.active);
+      el.style.display = 'block';
+      el.style.left = `${Math.round(it.x - it.w / 2)}px`;
+      el.style.top = `${Math.round(it.y - it.h / 2)}px`;
+      live.add(el);
+      if (it.active) activeItem = { it, px: Math.round(it.x - it.w / 2), py: Math.round(it.y - it.h / 2) };
+    }
+    for (const [, el] of labelEls) if (!live.has(el)) el.style.display = 'none';
+    // приоритетная плашка выбранной аудитории с действиями «Отсюда» / «Сюда»
+    if (activeItem && selectedRoom) {
+      const nm = roomPop.querySelector('.frp-name');
+      if (nm) nm.textContent = activeItem.it.r.name;
+      roomPop.hidden = false;
+      const pw = roomPop.offsetWidth || 200, ph = roomPop.offsetHeight || 30;
+      const ax = activeItem.px + activeItem.it.w / 2;
+      const minX = insets.left + 6, maxX = w - insets.right - pw - 6;
+      const minY = insets.top + 6, maxY = h - insets.bottom - ph - 6;
+      let left = clamp(ax - pw / 2, Math.min(minX, maxX), Math.max(minX, maxX));
+      let top = activeItem.py - ph - 8;
+      if (top < minY) top = activeItem.py + activeItem.it.h + 8;
+      top = clamp(top, Math.min(minY, maxY), Math.max(minY, maxY));
+      roomPop.style.left = `${Math.round(left)}px`;
+      roomPop.style.top = `${Math.round(top)}px`;
+    } else {
+      roomPop.hidden = true;
+    }
+  }
+
+  /** Выбор аудитории (без смены камеры): подсветка номера и приоритетная плашка с «Отсюда» / «Сюда». */
+  function matchRoom(ref) {
+    if (ref == null) return null;
+    const key = String(ref).trim();
+    if (!key) return null;
+    const byId = labelRooms.find((r) => r.id && String(r.id) === key);
+    if (byId) return byId;
+    const low = key.toLowerCase();
+    const byName = labelRooms.filter((r) => r.name.toLowerCase() === low);
+    // имя без id — только если однозначно (не подменять 420↔420ю и не искать по глобальному списку)
+    return byName.length === 1 ? byName[0] : null;
+  }
+  /** Выбор номера на плане по точной ссылке (id узла сети; суффиксы ю/л сохраняются). */
+  function selectRoom(ref) {
+    if (disposed || !labelRooms.length) return { ok: false };
+    if (ref == null) { selectedRoom = null; updateLabels(); return { ok: true, name: null }; }
+    const hit = matchRoom(ref);
+    if (!hit) { selectedRoom = null; updateLabels(); return { ok: false }; }
+    selectedRoom = hit.id || hit.name;
+    updateLabels();
+    return { ok: true, name: hit.name, id: hit.id || null };
+  }
+  /** Обобщённый «показать»: крупный вид на аудиторию по точному id/имени из netRooms (без глобального поиска). */
+  function showRoom(ref) {
+    if (disposed || !bbox) return { ok: false };
+    const hit = matchRoom(ref);
+    if (!hit) return { ok: false };
+    selectedRoom = hit.id || hit.name;
+    const bw = Math.max(1, bbox.x1 - bbox.x0);
+    const targetVisible = Math.max(17, hit.size * 6.2);
+    const z = clamp((bw * 0.9) / targetVisible, 2.2, 14);
+    if (effectiveMode() === '2d') {
+      view2.tx = hit.x; view2.tz = hit.z; view2.zoom = clamp(z, 1.5, ZOOM_MAX); view2Panned = true;
+      animateView('2d', { tx: hit.x, tz: hit.z, zoom: view2.zoom });
+      updateLabels();
+    } else {
+      view3Panned = true;
+      animateView('3d', { tx: hit.x, tz: hit.z, zoom: z });
+    }
+    return { ok: true, name: hit.name, id: hit.id || null, zoom: Math.round(z * 100) / 100 };
+  }
+  function getRooms() {
+    return labelRooms.map((r) => ({ id: r.id || r.name, name: r.name, sheet: r.sheet || null }));
+  }
+  function getSelectedRoom() {
+    return selectedRoom;
+  }
+
+  /* ── публичные методы вида ── */
+  function setMode(m) {
+    if (disposed || (m !== '3d' && m !== '2d')) return;
+    const before = effectiveMode();
+    requestedMode = m;
+    const after = effectiveMode();
+    if (before === after) return;
+    cancelAnim();
+    fitModeInstant(after);
+    renderNow();
+  }
+  function getMode() {
+    return effectiveMode();
+  }
+  function setAzimuth(deg) {
+    if (disposed) return;
+    const v = toNum(deg);
+    if (!Number.isFinite(v) || effectiveMode() !== '3d') return;
+    animateView('3d', { az: view3.az + shortestDelta(view3.az, v) });
+  }
+  function setTilt(deg) {
+    if (disposed) return;
+    const v = toNum(deg);
+    if (!Number.isFinite(v) || effectiveMode() !== '3d') return;
+    animateView('3d', { tilt: clamp(v, TILT_MIN, TILT_MAX) });
+  }
+  function orbitBy(dAz, dTilt) {
+    if (disposed || effectiveMode() !== '3d') return;
+    const a = toNum(dAz);
+    const t = toNum(dTilt);
+    const to = {};
+    if (Number.isFinite(a)) to.az = view3.az + a;
+    if (Number.isFinite(t)) to.tilt = clamp(view3.tilt + t, TILT_MIN, TILT_MAX);
+    if (!Object.keys(to).length) return;
+    animateView('3d', to);
+  }
+  function zoomBy(f) {
+    if (disposed) return;
+    const v = toNum(f);
+    if (!(v > 0) || !Number.isFinite(v)) return;
+    if (effectiveMode() === '2d') {
+      const nz = clamp(view2.zoom * v, ZOOM_MIN, ZOOM_MAX);
+      if (nz === view2.zoom) return;
+      const zv = zoomViewAt({ zoom: view2.zoom, tx: view2.tx, tz: view2.tz }, '2d', nz);
+      animateView('2d', zv);
+    } else {
+      const nz = clamp(view3.zoom * v, ZOOM_MIN, zoomMax());
+      if (nz === view3.zoom) return;
+      const zv = zoomViewAt(
+        { az: view3.az, tilt: view3.tilt, zoom: view3.zoom, tx: view3.tx, tz: view3.tz },
+        '3d',
+        nz
+      );
+      animateView('3d', { zoom: zv.zoom, tx: zv.tx, tz: zv.tz });
+    }
+  }
+  function fit() {
+    if (disposed) return;
+    if (effectiveMode() === '2d') {
+      const f = fitViewFor('2d', 0, 90, 1);
+      view2Panned = false;
+      animateView('2d', { tx: f.tx, tz: f.tz, zoom: 1 });
+    } else {
+      const f = fitViewFor('3d', view3.az, view3.tilt, 1);
+      view3Panned = false;
+      animateView('3d', { tx: f.tx, tz: f.tz, zoom: 1 });
+    }
+  }
+  function resetView() {
+    if (disposed) return;
+    if (effectiveMode() === '2d') {
+      const f = fitViewFor('2d', 0, 90, 1);
+      view2Panned = false;
+      animateView('2d', { tx: f.tx, tz: f.tz, zoom: 1 });
+    } else {
+      const base = currentManual ? MANUAL_VIEW : DEFAULTS;
+      const f = fitViewFor('3d', base.az, base.tilt, 1);
+      view3Panned = false;
+      animateView('3d', {
+        az: view3.az + shortestDelta(view3.az, base.az),
+        tilt: base.tilt,
+        zoom: 1,
+        tx: f.tx,
+        tz: f.tz,
+      });
+    }
+  }
+  /**
+   * Безопасные поля контейнера (px): {top,right,bottom,left}. fit() и стартовый вид вписывают
+   * плиту в свободный прямоугольник; pan/zoom/pinch работают по всему контейнеру.
+   */
+  function setInsets(v) {
+    if (disposed) return;
+    const next = sanitizeInsets(v);
+    insets = next;
+    if (bbox) {
+      if (!view3Panned && Math.abs(view3.zoom - 1) < 1e-6) {
+        const f = fit3Params(view3.az, view3.tilt);
+        view3.tx = f.tx;
+        view3.tz = f.tz;
+      }
+      if (!view2Panned && Math.abs(view2.zoom - 1) < 1e-6) {
+        const f2 = fit2Params();
+        view2.tx = f2.tx;
+        view2.tz = f2.tz;
+      }
+    }
+    cancelAnim();
+    renderNow();
+  }
+  function getView() {
+    if (effectiveMode() === '2d') return { az: 0, tilt: 90, zoom: view2.zoom };
+    return { az: normDeg(view3.az), tilt: view3.tilt, zoom: view3.zoom };
+  }
+  function setView(v) {
+    if (disposed || !v || typeof v !== 'object') return;
+    const zoom = toNum(v.zoom);
+    const hasZoom = Number.isFinite(zoom) && zoom > 0;
+    if (effectiveMode() === '2d') {
+      if (!hasZoom) return;
+      const nz = clamp(zoom, ZOOM_MIN, ZOOM_MAX);
+      const to = { zoom: nz };
+      if (!view2Panned && nz !== 1) {
+        const f = fitViewFor('2d', 0, 90, nz);
+        to.tx = f.tx;
+        to.tz = f.tz;
+      }
+      animateView('2d', to);
+      return;
+    }
+    const to = {};
+    const az = toNum(v.az);
+    if (Number.isFinite(az)) to.az = view3.az + shortestDelta(view3.az, az);
+    const tilt = toNum(v.tilt);
+    if (Number.isFinite(tilt)) to.tilt = clamp(tilt, TILT_MIN, TILT_MAX);
+    if (hasZoom) to.zoom = clamp(zoom, ZOOM_MIN, zoomMax());
+    if (!Object.keys(to).length) return;
+    // если пользователь не панорамировал — доводим цель до вписанного центра под новый ракурс/зум
+    if (!view3Panned) {
+      const nAz = to.az !== undefined ? normDeg(to.az) : view3.az;
+      const nTilt = to.tilt !== undefined ? to.tilt : view3.tilt;
+      const nZoom = to.zoom !== undefined ? to.zoom : view3.zoom;
+      if (to.az !== undefined || to.tilt !== undefined || nZoom === 1) {
+        const f = fitViewFor('3d', nAz, nTilt, nZoom);
+        to.tx = f.tx;
+        to.tz = f.tz;
+      }
+    }
+    animateView('3d', to);
+  }
+  function resize() {
+    if (disposed) return;
+    measure();
+    requestRender();
+  }
+  function isFallback() {
+    return !!backendIsFallback;
+  }
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    token++;
+    cancelAnim();
+    if (renderRaf) {
+      cancelAnimationFrame(renderRaf);
+      renderRaf = 0;
+    }
+    if (activeAbort) {
+      try {
+        activeAbort.abort();
+      } catch (e) {
+        /* ignore */
+      }
+      activeAbort = null;
+    }
+    pointers.clear();
+    drag = null;
+    try {
+      container.removeEventListener('pointerdown', onPointerDown);
+      container.removeEventListener('pointermove', onPointerMove);
+      container.removeEventListener('pointerup', endPointer);
+      container.removeEventListener('pointercancel', endPointer);
+      container.removeEventListener('lostpointercapture', endPointer);
+      container.removeEventListener('wheel', onWheel);
+      container.removeEventListener('contextmenu', onContextMenu);
+      window.removeEventListener('resize', onWindowResize);
+    } catch (e) {
+      /* ignore */
+    }
+    if (resizeObs) {
+      try {
+        resizeObs.disconnect();
+      } catch (e) {
+        /* ignore */
+      }
+      resizeObs = null;
+    }
+    if (backend) {
+      try {
+        backend.dispose();
+      } catch (e) {
+        /* ignore */
+      }
+      backend = null;
+    }
+    currentLevel = null;
+    bbox = null;
+    labelRooms = [];
+    clearLabelEls();
+    try { labelsEl.remove(); } catch (e) { /* ignore */ }
+  }
+
+  return {
+    loadLevel,
+    clear,
+    setMode,
+    getMode,
+    setAzimuth,
+    setTilt,
+    orbitBy,
+    zoomBy,
+    fit,
+    resetView,
+    getView,
+    setView,
+    resize,
+    isFallback,
+    setInsets,
+    getStats,
+    showRoom,
+    selectRoom,
+    getRooms,
+    getSelectedRoom,
+    dispose,
+  };
+}

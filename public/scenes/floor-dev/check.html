@@ -1,0 +1,498 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>floor3d · self-check</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; background: #E9EFF6; font: 12px/1.45 ui-monospace, Menlo, monospace; color: #152037; overflow: hidden; }
+  #stage { position: fixed; left: 0; top: 0; width: 960px; height: 600px; }
+  #out { position: fixed; left: 0; top: 0; width: 100%; height: 100%; overflow: auto; background: #fff; padding: 10px; box-sizing: border-box; white-space: pre-wrap; display: none; }
+  body.show-out #out { display: block; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<pre id="out"></pre>
+<script type="module">
+import { createFloorViewer, isFloorWebGLSupported } from '../../js/floor3d.js';
+
+const out = [];
+const outEl = document.getElementById('out');
+const flush = () => { outEl.textContent = out.join('\n'); };
+window.addEventListener('error', (e) => { out.push('JS ERROR: ' + (e.message || e.error)); flush(); });
+window.addEventListener('unhandledrejection', (e) => { const r = e.reason; out.push('UNHANDLED: ' + (r && (r.stack || r.message) || r)); flush(); });
+let pass = 0, fail = 0;
+function ok(name, cond, extra = '') {
+  if (cond) { pass++; out.push('PASS ' + name + (extra ? ' — ' + extra : '')); }
+  else { fail++; out.push('FAIL ' + name + (extra ? ' — ' + extra : '')); }
+  flush();
+}
+function eq(name, a, b, eps = 1e-6) {
+  const good = typeof a === 'number' && typeof b === 'number' ? Math.abs(a - b) <= eps : a === b;
+  ok(name, good, good ? String(a) : `получено ${JSON.stringify(a)}, ожидалось ${JSON.stringify(b)}`);
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const params = new URLSearchParams(location.search);
+if (params.get('show')) document.body.classList.add('show-out');
+
+const stage = document.getElementById('stage');
+const levels = await (await fetch('levels.json')).json();
+const lvlA = () => ({ ...levels.a });
+const lvlB = () => ({ ...levels.b });
+
+function mkViewer(container, forcedFallback) {
+  const ev = { errors: [], ready: [], motion: false };
+  const v = createFloorViewer(container, {
+    forceFallback: !!forcedFallback,
+    reducedMotion: () => ev.motion,
+    onError: (e) => ev.errors.push(e),
+    onReady: (i) => ev.ready.push(i),
+  });
+  return { v, ev };
+}
+
+/* ═════════ WebGL (если доступен), иначе всё равно проверим fallback ═════════ */
+const webglSupported = isFloorWebGLSupported();
+ok('isFloorWebGLSupported() → boolean', typeof webglSupported === 'boolean', String(webglSupported));
+
+{
+  const { v, ev } = mkViewer(stage, false);
+  ev.motion = true;
+
+  /* 1. загрузка A */
+  let r = await v.loadLevel(lvlA());
+  ok('load A ok', r.ok === true);
+  eq('fallback flag после load A', v.isFallback(), !webglSupported);
+  if (!webglSupported) ok('WEBGL НЕДОСТУПЕН в этом окружении — WebGL-тесты пропущены (fallback ниже)', true);
+  eq('onReady вызван 1 раз', ev.ready.length, 1);
+  eq('onReady info', JSON.stringify(ev.ready[0]), JSON.stringify({ id: 9001, width: 1600, height: 1000, walls: 23, slabs: 3 }));
+
+  let view = v.getView();
+  eq('getView az по умолчанию', view.az, -20);
+  eq('getView tilt по умолчанию', view.tilt, 52);
+  eq('getView zoom по умолчанию', view.zoom, 1);
+
+  /* 2. setView / clamp (reducedMotion → мгновенно) */
+  v.setView({ az: 70, tilt: 30, zoom: 2 });
+  view = v.getView();
+  eq('setView az', view.az, 70);
+  eq('setView tilt', view.tilt, 30);
+  eq('setView zoom', view.zoom, 2);
+
+  v.setTilt(5); eq('clamp tilt min', v.getView().tilt, 22);
+  v.setTilt(120); eq('clamp tilt max', v.getView().tilt, 80);
+  v.setAzimuth(200); eq('norm az 200→-160', v.getView().az, -160);
+  v.setView({ zoom: 99 }); eq('clamp zoom max', v.getView().zoom, 6);
+  v.zoomBy(0.001); eq('zoomBy clamp min', v.getView().zoom, 0.55);
+  v.fit(); eq('fit → zoom 1', v.getView().zoom, 1);
+  eq('fit сохраняет az', v.getView().az, -160);
+  v.resetView();
+  view = v.getView();
+  eq('resetView az', view.az, -20);
+  eq('resetView tilt', view.tilt, 52);
+  eq('resetView zoom', view.zoom, 1);
+
+  /* 3. переключение 3D↔2D без пересоздания сцены */
+  v.setView({ az: 40, tilt: 60, zoom: 1.5 });
+  v.setMode('2d');
+  eq('setMode 2d → getMode', v.getMode(), '2d');
+  view = v.getView();
+  eq('2D getView az', view.az, 0);
+  eq('2D getView tilt', view.tilt, 90);
+  eq('2D getView zoom (сброс на fit)', view.zoom, 1);
+  v.setAzimuth(10); v.setTilt(30); v.orbitBy(50, -10);
+  eq('2D игнорирует az/tilt', v.getView().tilt, 90);
+  v.zoomBy(2);
+  eq('2D zoomBy', v.getView().zoom, 2);
+  v.fit(); eq('2D fit zoom', v.getView().zoom, 1);
+  v.setMode('3d');
+  eq('назад в 3D → getMode', v.getMode(), '3d');
+  view = v.getView();
+  eq('3D восстановил az', view.az, 40);
+  eq('3D восстановил tilt', view.tilt, 60);
+
+  /* 4. жесты: орбита, shift-pan, wheel, 2D-drag */
+  stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 11, pointerType: 'mouse', button: 0, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
+  stage.dispatchEvent(new PointerEvent('pointermove', { pointerId: 11, pointerType: 'mouse', button: 0, clientX: 460, clientY: 330, bubbles: true, cancelable: true }));
+  stage.dispatchEvent(new PointerEvent('pointerup', { pointerId: 11, pointerType: 'mouse', button: 0, clientX: 460, clientY: 330, bubbles: true, cancelable: true }));
+  view = v.getView();
+  eq('drag: az -= dx*0.32', view.az, 40 - 60 * 0.32, 0.01);
+  eq('drag: tilt -= dy*0.26', view.tilt, 60 - 30 * 0.26, 0.01);
+
+  stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 12, pointerType: 'mouse', button: 2, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
+  stage.dispatchEvent(new PointerEvent('pointermove', { pointerId: 12, pointerType: 'mouse', button: 2, clientX: 500, clientY: 360, bubbles: true, cancelable: true }));
+  stage.dispatchEvent(new PointerEvent('pointerup', { pointerId: 12, pointerType: 'mouse', button: 2, clientX: 500, clientY: 360, bubbles: true, cancelable: true }));
+  view = v.getView();
+  eq('right-drag pan не меняет az', view.az, 40 - 60 * 0.32, 0.01);
+  eq('right-drag pan не меняет tilt', view.tilt, 60 - 30 * 0.26, 0.01);
+
+  const zBefore = v.getView().zoom;
+  const we = new WheelEvent('wheel', { deltaY: -120, clientX: 480, clientY: 300, bubbles: true, cancelable: true });
+  stage.dispatchEvent(we);
+  ok('wheel preventDefault (страница не скроллится)', we.defaultPrevented === true);
+  ok('wheel zoom in', v.getView().zoom > zBefore, `${zBefore} → ${v.getView().zoom}`);
+
+  /* 2D drag-панорама меняет кадр, но не az/tilt; wheel zoom работает */
+  v.setMode('2d');
+  const z2 = v.getView().zoom;
+  stage.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, clientX: 480, clientY: 300, bubbles: true, cancelable: true }));
+  ok('2D wheel zoom out', v.getView().zoom < z2, `${z2} → ${v.getView().zoom}`);
+  stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 13, pointerType: 'touch', button: 0, clientX: 300, clientY: 300, bubbles: true, cancelable: true }));
+  stage.dispatchEvent(new PointerEvent('pointermove', { pointerId: 13, pointerType: 'touch', button: 0, clientX: 360, clientY: 320, bubbles: true, cancelable: true }));
+  stage.dispatchEvent(new PointerEvent('pointerup', { pointerId: 13, pointerType: 'touch', button: 0, clientX: 360, clientY: 320, bubbles: true, cancelable: true }));
+  ok('2D drag отработан без ошибок', v.getView().tilt === 90);
+
+  /* pinch: два пальца */
+  stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 21, pointerType: 'touch', clientX: 300, clientY: 300, bubbles: true, cancelable: true }));
+  stage.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 22, pointerType: 'touch', clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
+  const zPinch = v.getView().zoom;
+  stage.dispatchEvent(new PointerEvent('pointermove', { pointerId: 22, pointerType: 'touch', clientX: 500, clientY: 300, bubbles: true, cancelable: true }));
+  ok('pinch zoom in (2 пальца)', v.getView().zoom > zPinch, `${zPinch.toFixed(3)} → ${v.getView().zoom.toFixed(3)}`);
+  stage.dispatchEvent(new PointerEvent('pointerup', { pointerId: 21, pointerType: 'touch', clientX: 300, clientY: 300, bubbles: true, cancelable: true }));
+  stage.dispatchEvent(new PointerEvent('pointerup', { pointerId: 22, pointerType: 'touch', clientX: 500, clientY: 300, bubbles: true, cancelable: true }));
+
+  v.setMode('3d');
+  v.resetView();
+
+  /* 5. resize сохраняет вид */
+  v.setView({ az: 40, tilt: 60, zoom: 1.5 });
+  stage.style.width = '800px';
+  stage.style.height = '500px';
+  v.resize();
+  view = v.getView();
+  eq('resize: az сохранён', view.az, 40);
+  eq('resize: tilt сохранён', view.tilt, 60);
+  eq('resize: zoom сохранён', view.zoom, 1.5);
+  stage.style.width = '960px';
+  stage.style.height = '600px';
+  v.resize();
+
+  /* 6. гонка loadLevel */
+  const readyBefore = ev.ready.length;
+  const pA = v.loadLevel(lvlA());
+  const pB = v.loadLevel(lvlB());
+  const [rA, rB] = await Promise.all([pA, pB]);
+  ok('race: первый loadLevel → superseded', rA.ok === false && rA.superseded === true, JSON.stringify(rA));
+  ok('race: второй loadLevel → ok', rB.ok === true, JSON.stringify(rB));
+  eq('race: onReady только для B', ev.ready.length, readyBefore + 1);
+  eq('race: последний onReady id = 9002 (B)', ev.ready[ev.ready.length - 1].id, 9002);
+  eq('race: ошибок нет', ev.errors.length, 0);
+
+  /* 7. ошибка картинки */
+  const readyPreErr = ev.ready.length;
+  r = await v.loadLevel({ ...lvlA(), id: 9999, imageUrl: 'no-such-floor.webp' });
+  ok('error: ok=false', r.ok === false && r.error && r.error.code === 'IMAGE_LOAD_FAILED', JSON.stringify(r));
+  eq('error: message', r.error && r.error.message, 'Не удалось загрузить подслой этажа');
+  eq('error: onError вызван', ev.errors.length, 1);
+  eq('error: onError code', ev.errors[0] && ev.errors[0].code, 'IMAGE_LOAD_FAILED');
+  eq('error: onReady не вызван', ev.ready.length, readyPreErr);
+
+  /* 8. пустой уровень */
+  r = await v.loadLevel({ ...lvlA(), slabs: [], walls: [] });
+  ok('empty: EMPTY_LEVEL', r.ok === false && r.error && r.error.code === 'EMPTY_LEVEL', JSON.stringify(r));
+  eq('empty: message', r.error && r.error.message, 'В уровне нет плит и стен');
+  eq('empty: onError вызван', ev.errors.length, 2);
+
+  /* 9. AbortSignal */
+  const ac = new AbortController();
+  const pAbort = v.loadLevel(lvlA(), { signal: ac.signal });
+  ac.abort();
+  r = await pAbort;
+  ok('abort: superseded', r.ok === false && r.superseded === true, JSON.stringify(r));
+
+  /* 10. clear + повторная загрузка */
+  v.clear();
+  r = await v.loadLevel(lvlA());
+  ok('clear + load A ok', r.ok === true);
+  eq('onReady id A', ev.ready[ev.ready.length - 1].id, 9001);
+
+  /* 11. dispose */
+  v.dispose();
+  eq('dispose: canvas удалён из container', stage.children.length, 0);
+  r = await v.loadLevel(lvlA());
+  ok('после dispose loadLevel → superseded', r.ok === false && r.superseded === true, JSON.stringify(r));
+  v.dispose(); // повторный dispose безопасен
+  ok('повторный dispose безопасен', true);
+}
+
+/* ═════════ API-контракт: getView/setView (частичные/undefined), setInsets, onReady ═════════ */
+{
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:0;top:0;width:960px;height:600px;';
+  document.body.appendChild(box);
+  const { v, ev } = mkViewer(box, false);
+  ev.motion = true;
+  ok('isFallback() → boolean', typeof v.isFallback() === 'boolean', String(v.isFallback()));
+  await v.loadLevel(lvlA());
+  eq('onReady: ровно ключи id,width,height,walls,slabs', Object.keys(ev.ready[0]).sort().join(','), 'height,id,slabs,walls,width');
+
+  const gv0 = v.getView();
+  ok('getView() в 3D → {az,tilt,zoom}', Object.keys(gv0).sort().join(',') === 'az,tilt,zoom' && typeof gv0.az === 'number' && typeof gv0.tilt === 'number' && typeof gv0.zoom === 'number', JSON.stringify(gv0));
+
+  v.setView({ az: 35 });
+  eq('setView({az}) partial: az', v.getView().az, 35);
+  eq('setView({az}) partial: tilt не тронут', v.getView().tilt, 52);
+  eq('setView({az}) partial: zoom не тронут', v.getView().zoom, 1);
+  v.setView({ tilt: 60 });
+  eq('setView({tilt}) partial: tilt', v.getView().tilt, 60);
+  eq('setView({tilt}) partial: az сохранён', v.getView().az, 35);
+  const beforeBad = JSON.stringify(v.getView());
+  v.setView({ az: undefined, tilt: null, zoom: 'abc' });
+  eq('setView(undefined/null/мусор) не ломает вид', JSON.stringify(v.getView()), beforeBad);
+  v.setView(); v.setView(null); v.setView({});
+  eq('setView()/null/{} безопасны', JSON.stringify(v.getView()), beforeBad);
+
+  /* setInsets */
+  v.fit();
+  v.setInsets({ top: 14, right: 150, bottom: 14, left: 420 });
+  eq('setInsets: сохранено в stats', JSON.stringify(v.getStats().insets), JSON.stringify({ top: 14, right: 150, bottom: 14, left: 420 }));
+  eq('setInsets не меняет getView', JSON.stringify(v.getView()), beforeBad);
+  v.zoomBy(1.5); v.setView({ zoom: 1 }); v.fit();
+  v.resize();
+  eq('setInsets сохраняется после resize', JSON.stringify(v.getStats().insets), JSON.stringify({ top: 14, right: 150, bottom: 14, left: 420 }));
+  let r = await v.loadLevel(lvlB());
+  ok('loadLevel после setInsets ok', r.ok === true);
+  eq('setInsets сохраняется после loadLevel', JSON.stringify(v.getStats().insets), JSON.stringify({ top: 14, right: 150, bottom: 14, left: 420 }));
+  eq('getView после loadLevel + insets', JSON.stringify(v.getView()), JSON.stringify({ az: 35, tilt: 60, zoom: 1 }));
+
+  /* 2D + insets: pan/zoom/pinch по всему контейнеру */
+  v.setMode('2d');
+  const gv2 = v.getView();
+  ok('2D getView() → {az:0, tilt:90, zoom}', gv2.az === 0 && gv2.tilt === 90 && gv2.zoom === 1, JSON.stringify(gv2));
+  v.zoomBy(2);
+  eq('2D zoomBy(2) с insets', v.getView().zoom, 2);
+  v.fit();
+  eq('2D fit() с insets → zoom 1', v.getView().zoom, 1);
+  const zp = v.getView().zoom;
+  box.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: 700, clientY: 300, bubbles: true, cancelable: true }));
+  ok('2D wheel zoom с insets', v.getView().zoom > zp);
+  box.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 71, pointerType: 'touch', clientX: 500, clientY: 300, bubbles: true, cancelable: true }));
+  box.dispatchEvent(new PointerEvent('pointermove', { pointerId: 71, pointerType: 'touch', clientX: 560, clientY: 330, bubbles: true, cancelable: true }));
+  box.dispatchEvent(new PointerEvent('pointerup', { pointerId: 71, pointerType: 'touch', clientX: 560, clientY: 330, bubbles: true, cancelable: true }));
+  ok('2D pan с insets работает', v.getView().tilt === 90);
+  v.fit();
+  v.setInsets();
+  eq('setInsets() сбрасывает поля в 0', JSON.stringify(v.getStats().insets), JSON.stringify({ top: 0, right: 0, bottom: 0, left: 0 }));
+  v.setInsets(null);
+  v.setMode('3d');
+  v.resetView();
+  v.dispose();
+  box.remove();
+}
+
+/* ═════════ Canvas2D fallback (принудительно, и он же единственный, если WebGL нет) ═════════ */
+{
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:0;top:0;width:960px;height:600px;';
+  document.body.appendChild(box);
+  const { v, ev } = mkViewer(box, true);
+  ev.motion = true;
+  ok('fallback: isFallback() сразу true', v.isFallback() === true);
+
+  let r = await v.loadLevel(lvlA());
+  ok('fallback: load A ok', r.ok === true);
+  eq('fallback: onReady info', JSON.stringify(ev.ready[0]), JSON.stringify({ id: 9001, width: 1600, height: 1000, walls: 23, slabs: 3 }));
+  eq('fallback: getMode = 2d', v.getMode(), '2d');
+
+  v.setMode('3d');
+  eq('fallback: setMode("3d") остаётся 2d', v.getMode(), '2d');
+  v.zoomBy(1.5);
+  eq('fallback: zoomBy', v.getView().zoom, 1.5);
+  v.fit();
+  eq('fallback: fit → zoom 1', v.getView().zoom, 1);
+  v.setView({ zoom: 99 });
+  eq('fallback: clamp zoom', v.getView().zoom, 6);
+  v.fit();
+
+  v.setInsets({ top: 14, right: 150, bottom: 14, left: 420 });
+  eq('fallback: setInsets сохранён', JSON.stringify(v.getStats().insets), JSON.stringify({ top: 14, right: 150, bottom: 14, left: 420 }));
+  v.fit();
+  eq('fallback: fit с insets → zoom 1', v.getView().zoom, 1);
+  v.setInsets();
+
+  const z0 = v.getView().zoom;
+  box.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, clientX: 400, clientY: 300, bubbles: true, cancelable: true }));
+  ok('fallback: wheel zoom in', v.getView().zoom > z0, `${z0} → ${v.getView().zoom}`);
+
+  /* pinch + pan в fallback */
+  box.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 31, pointerType: 'touch', clientX: 200, clientY: 200, bubbles: true, cancelable: true }));
+  box.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 32, pointerType: 'touch', clientX: 300, clientY: 200, bubbles: true, cancelable: true }));
+  const zp = v.getView().zoom;
+  box.dispatchEvent(new PointerEvent('pointermove', { pointerId: 32, pointerType: 'touch', clientX: 380, clientY: 200, bubbles: true, cancelable: true }));
+  ok('fallback: pinch zoom in', v.getView().zoom > zp, `${zp.toFixed(3)} → ${v.getView().zoom.toFixed(3)}`);
+  box.dispatchEvent(new PointerEvent('pointerup', { pointerId: 31, pointerType: 'touch', clientX: 200, clientY: 200, bubbles: true, cancelable: true }));
+  box.dispatchEvent(new PointerEvent('pointerup', { pointerId: 32, pointerType: 'touch', clientX: 380, clientY: 200, bubbles: true, cancelable: true }));
+  v.fit();
+
+  /* гонка */
+  const [rA, rB] = await Promise.all([v.loadLevel(lvlA()), v.loadLevel(lvlB())]);
+  ok('fallback race: A superseded', rA.superseded === true && !rA.ok, JSON.stringify(rA));
+  ok('fallback race: B ok', rB.ok === true, JSON.stringify(rB));
+  eq('fallback race: onReady B id', ev.ready[ev.ready.length - 1].id, 9002);
+
+  /* ошибка */
+  r = await v.loadLevel({ ...lvlA(), imageUrl: 'nope.webp' });
+  ok('fallback error: IMAGE_LOAD_FAILED', r.ok === false && r.error.code === 'IMAGE_LOAD_FAILED', JSON.stringify(r));
+  eq('fallback error: onError', ev.errors.length, 1);
+  r = await v.loadLevel({ ...lvlA(), slabs: [] });
+  ok('fallback empty: EMPTY_LEVEL', r.ok === false && r.error.code === 'EMPTY_LEVEL', JSON.stringify(r));
+
+  /* abort */
+  const ac = new AbortController();
+  const p = v.loadLevel(lvlA(), { signal: ac.signal });
+  ac.abort();
+  r = await p;
+  ok('fallback abort: superseded', r.superseded === true, JSON.stringify(r));
+
+  r = await v.loadLevel(lvlA());
+  ok('fallback reload A', r.ok === true);
+  v.dispose();
+  eq('fallback dispose: canvas удалён', box.children.length, 0);
+  box.remove();
+}
+
+/* ═════════ мульти-листовой уровень (parts в одной плоскости) ═════════ */
+{
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:0;top:0;width:960px;height:600px;';
+  document.body.appendChild(box);
+  const { v, ev } = mkViewer(box, false);
+  ev.motion = true;
+  const multi = () => JSON.parse(JSON.stringify(levels.multi));
+  const expectWalls = multi().parts.reduce((a, p) => a + p.walls.length, 0);
+  const expectSlabs = multi().parts.reduce((a, p) => a + p.slabs.length, 0);
+
+  let r = await v.loadLevel(multi());
+  ok('multi: load ok', r.ok === true, JSON.stringify(r));
+  eq('multi: onReady info', JSON.stringify(ev.ready[0]), JSON.stringify({ id: 9003, width: 1600, height: 1240, walls: expectWalls, slabs: expectSlabs }));
+  let st = v.getStats ? v.getStats() : null;
+  if (st) {
+    eq('multi: stats level parts', st.level && st.level.parts, 2);
+    ok('multi: меши (плита+стены+2 оверлея) ≤ 6', st.meshes <= 6, String(st.meshes));
+    ok('multi: треугольники > 0', st.triangles > 0, String(st.triangles));
+  }
+
+  /* 2D-режим мульти */
+  v.setMode('2d');
+  eq('multi: 2D режим', v.getMode(), '2d');
+  v.fit();
+  v.setMode('3d');
+  eq('multi: назад в 3D', v.getMode(), '3d');
+
+  /* частичные/некорректные мульти-данные */
+  const badImg = multi();
+  badImg.parts[1].imageUrl = 'missing-part.webp';
+  r = await v.loadLevel(badImg);
+  ok('multi: битая картинка части → IMAGE_LOAD_FAILED', r.ok === false && r.error && r.error.code === 'IMAGE_LOAD_FAILED', JSON.stringify(r));
+  eq('multi: onError при битой части', ev.errors.length, 1);
+
+  const badOff = multi();
+  badOff.parts[1].offset = [1];
+  r = await v.loadLevel(badOff);
+  ok('multi: битый offset → INVALID_LEVEL', r.ok === false && r.error && r.error.code === 'INVALID_LEVEL', JSON.stringify(r));
+
+  const badScale = multi();
+  badScale.parts[0].scale = -2;
+  r = await v.loadLevel(badScale);
+  ok('multi: битый scale → INVALID_LEVEL', r.ok === false && r.error && r.error.code === 'INVALID_LEVEL', JSON.stringify(r));
+
+  const badSlabs = multi();
+  badSlabs.parts[1].slabs = [];
+  r = await v.loadLevel(badSlabs);
+  ok('multi: часть без плит → INVALID_LEVEL', r.ok === false && r.error && r.error.code === 'INVALID_LEVEL', JSON.stringify(r));
+
+  const emptyMulti = multi();
+  emptyMulti.parts.forEach((p) => { p.slabs = []; });
+  r = await v.loadLevel(emptyMulti);
+  ok('multi: пустой мульти → EMPTY_LEVEL', r.ok === false && r.error && r.error.code === 'EMPTY_LEVEL', JSON.stringify(r));
+
+  const noParts = multi();
+  noParts.parts = [];
+  r = await v.loadLevel(noParts);
+  ok('multi: parts=[] → EMPTY_LEVEL', r.ok === false && r.error && r.error.code === 'EMPTY_LEVEL', JSON.stringify(r));
+
+  /* scale и авто-размер bbox (w/h верхнего уровня отсутствуют) */
+  const scaled = {
+    id: 9004,
+    parts: [
+      { w: 1600, h: 1000, slabs: levels.a.slabs, walls: levels.a.walls, imageUrl: 'floor-a.png', offset: [0, 0], scale: 0.5 },
+      { w: 560, h: 420, slabs: levels.multi.parts[1].slabs, walls: levels.multi.parts[1].walls, imageUrl: 'floor-c.png', offset: [800, 500], scale: 0.5 },
+    ],
+  };
+  const readyN = ev.ready.length;
+  r = await v.loadLevel(scaled);
+  ok('multi: scale 0.5 + авто bbox ok', r.ok === true, JSON.stringify(r));
+  eq('multi: авто bbox onReady', JSON.stringify(ev.ready[ev.ready.length - 1]), JSON.stringify({ id: 9004, width: 1080, height: 710, walls: expectWalls, slabs: expectSlabs }));
+
+  /* гонка multi vs single */
+  const pSlow = v.loadLevel(multi());
+  const pFast = v.loadLevel(lvlA());
+  const [rSlow, rFast] = await Promise.all([pSlow, pFast]);
+  ok('multi-гонка: multi → superseded', rSlow.ok === false && rSlow.superseded === true, JSON.stringify(rSlow));
+  ok('multi-гонка: single A → ok', rFast.ok === true, JSON.stringify(rFast));
+  eq('multi-гонка: onReady id A', ev.ready[ev.ready.length - 1].id, 9001);
+  const pSingle = v.loadLevel(lvlB());
+  const pMulti = v.loadLevel(multi());
+  const [rSingle, rMulti] = await Promise.all([pSingle, pMulti]);
+  ok('multi-гонка: single B → superseded', rSingle.ok === false && rSingle.superseded === true, JSON.stringify(rSingle));
+  ok('multi-гонка: multi → ok', rMulti.ok === true, JSON.stringify(rMulti));
+  eq('multi-гонка: onReady id multi', ev.ready[ev.ready.length - 1].id, 9003);
+
+  /* abort мульти-загрузки */
+  const ac = new AbortController();
+  const pAb = v.loadLevel(multi(), { signal: ac.signal });
+  ac.abort();
+  r = await pAb;
+  ok('multi: abort → superseded', r.ok === false && r.superseded === true, JSON.stringify(r));
+
+  v.dispose();
+  box.remove();
+}
+
+/* мульти в fallback Canvas2D */
+{
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:0;top:0;width:960px;height:600px;';
+  document.body.appendChild(box);
+  const { v, ev } = mkViewer(box, true);
+  ev.motion = true;
+  const multi = JSON.parse(JSON.stringify(levels.multi));
+  const r = await v.loadLevel(multi);
+  ok('multi fallback: load ok', r.ok === true, JSON.stringify(r));
+  eq('multi fallback: onReady', JSON.stringify(ev.ready[0]), JSON.stringify({ id: 9003, width: 1600, height: 1240, walls: 32, slabs: 4 }));
+  const p1 = v.loadLevel(multi);
+  const p2 = v.loadLevel(lvlA());
+  const [r1, r2] = await Promise.all([p1, p2]);
+  ok('multi fallback race: multi superseded', r1.superseded === true, JSON.stringify(r1));
+  ok('multi fallback race: A ok', r2.ok === true, JSON.stringify(r2));
+  v.dispose();
+  box.remove();
+}
+
+/* ═════════ промис-гонка «медленная картинка + быстрая» ═════════ */
+{
+  const box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:0;top:0;width:800px;height:600px;';
+  document.body.appendChild(box);
+  const { v, ev } = mkViewer(box, true);
+  ev.motion = true;
+  const slow = { ...lvlA(), id: 7001, imageUrl: 'floor-a.png?delay-sim' };
+  const pSlow = v.loadLevel(slow);
+  const pFast = v.loadLevel(lvlB());
+  const [rSlow, rFast] = await Promise.all([pSlow, pFast]);
+  ok('гонка (fallback): медленный A → superseded', rSlow.superseded === true && !rSlow.ok, JSON.stringify(rSlow));
+  ok('гонка (fallback): быстрый B → ok', rFast.ok === true, JSON.stringify(rFast));
+  eq('гонка: onReady один (B)', ev.ready.length, 1);
+  eq('гонка: onReady id B', ev.ready[0].id, 9002);
+  v.dispose();
+  box.remove();
+}
+
+out.unshift(`ИТОГО: PASS ${pass} · FAIL ${fail} · WebGL supported: ${webglSupported}`);
+flush();
+window.__checkDone = true;
+window.__checkSummary = { pass, fail, webglSupported };
+</script>
+</body>
+</html>

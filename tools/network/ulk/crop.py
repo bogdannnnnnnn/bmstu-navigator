@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Crop a ULK atlas sheet (native webp pixels) with a labelled coordinate grid.
+
+Usage: crop.py <sheet> <x0> <y0> <x1> <y1> <out.jpg> [zoom=1.5] [step=50] [minor=25] [grid=1]
+Coordinates are native pixels of navigator/public/atlas/{sheet}.webp (4096 px wide).
+Grid lines are drawn only inside the crop; grid can be turned off to inspect clean linework.
+"""
+import os
+import sys
+
+from PIL import Image, ImageDraw, ImageFont
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
+ATLAS = os.path.join(ROOT, 'navigator', 'public', 'atlas')
+
+
+def main():
+    sheet = int(sys.argv[1])
+    x0, y0, x1, y1 = [float(v) for v in sys.argv[2:6]]
+    out = sys.argv[6]
+    zoom = float(sys.argv[7]) if len(sys.argv) > 7 else 1.5
+    step = float(sys.argv[8]) if len(sys.argv) > 8 else 50.0
+    minor = float(sys.argv[9]) if len(sys.argv) > 9 else step / 2.0
+    grid = int(sys.argv[10]) if len(sys.argv) > 10 else 1
+    im = Image.open(os.path.join(ATLAS, f'{sheet}.webp')).convert('RGB')
+    box = (int(round(x0)), int(round(y0)), int(round(x1)), int(round(y1)))
+    crop = im.crop(box)
+    cw, ch = int(round((x1 - x0) * zoom)), int(round((y1 - y0) * zoom))
+    crop = crop.resize((cw, ch), Image.LANCZOS)
+    M = 46
+    canvas = Image.new('RGB', (cw + M, ch + M), (250, 249, 245))
+    canvas.paste(crop, (M, M))
+    dr = ImageDraw.Draw(canvas)
+    try:
+        f = ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial.ttf', 12)
+    except Exception:
+        f = ImageFont.load_default()
+    if grid:
+        if minor and minor > 0:
+            gx = int(x0 // minor) * minor
+            while gx <= x1 + 1e-6:
+                if gx >= x0 - 1e-6:
+                    px = M + (gx - x0) * zoom
+                    dr.line((px, M, px, M + ch), fill=(210, 225, 242), width=1)
+                gx += minor
+            gy = int(y0 // minor) * minor
+            while gy <= y1 + 1e-6:
+                if gy >= y0 - 1e-6:
+                    py = M + (gy - y0) * zoom
+                    dr.line((M, py, M + cw, py), fill=(210, 225, 242), width=1)
+                gy += minor
+        gx = int(x0 // step) * step
+        while gx <= x1 + 1e-6:
+            if gx >= x0 - 1e-6:
+                px = M + (gx - x0) * zoom
+                dr.line((px, M, px, M + ch), fill=(80, 145, 220), width=1)
+                dr.text((px - 12, 8), f'{gx:.0f}', fill=(10, 50, 140), font=f)
+                dr.text((px - 12, M + ch + 6), f'{gx:.0f}', fill=(10, 50, 140), font=f)
+            gx += step
+        gy = int(y0 // step) * step
+        while gy <= y1 + 1e-6:
+            if gy >= y0 - 1e-6:
+                py = M + (gy - y0) * zoom
+                dr.line((M, py, M + cw, py), fill=(80, 145, 220), width=1)
+                dr.text((2, py - 7), f'{gy:.0f}', fill=(10, 50, 140), font=f)
+                dr.text((M + cw + 4, py - 7), f'{gy:.0f}', fill=(10, 50, 140), font=f)
+            gy += step
+    canvas.save(out, quality=93)
+    print('saved', out, canvas.size)
+
+
+if __name__ == '__main__':
+    main()

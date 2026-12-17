@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#E9EFF6">
+  <title>Бауманка · Навигатор — маршруты по ГУК</title>
+  <meta name="description" content="Навигатор по кампусу МГТУ им. Н.Э. Баумана: 3D/2D-карта, планы этажей, единый поиск и маршруты по размеченным переходам.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%23255FF5'/%3E%3Cpath d='M9.5 29V13h7.7c5 0 7.9 2.5 7.9 6.5S22.2 26 17.2 26h-2.2v3z' fill='%23fff'/%3E%3Cpath d='M26.2 11.5 34 19.3l-7.8 7.8v-4.6h-4.6v-6.4h4.6z' fill='%23fff'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<div id="app" class="app" data-mode="route" data-scene="a" data-sheet="collapsed">
+  <header class="topbar">
+    <a class="brand" href="?" id="brand-link" aria-label="Бауманка · Навигатор — на главную">
+      <span id="logo-slot"></span>
+      <span class="brand-word">Бауманка</span>
+      <span class="brand-sep"></span>
+      <span class="brand-sub">Навигатор</span>
+    </a>
+    <nav class="tabs" role="tablist" aria-label="Разделы навигатора">
+      <button class="tab" id="tab-route" role="tab" aria-selected="true" aria-controls="stage" data-mode="route" type="button">Маршрут</button>
+      <button class="tab" id="tab-campus" role="tab" aria-selected="false" aria-controls="stage" data-mode="campus" type="button">Кампус</button>
+    </nav>
+    <div class="top-actions">
+      <button class="top-btn" id="btn-fav" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Избранные маршруты"><span>Избранное</span></button>
+      <button class="top-btn round" id="btn-help" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Пояснение, покрытие и источники"></button>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <div id="scene-root" class="scene-root" aria-label="Интерактивный атлас Главного учебного корпуса"></div>
+    <div id="journey-root" class="scene-root journey-root" aria-label="Карта маршрута по планам и кампусу" hidden></div>
+    <div id="campus3d-root" class="campus3d-root" aria-label="Объёмная карта кампуса МГТУ им. Н.Э. Баумана" hidden></div>
+    <div id="campus-root" class="campus-root" aria-label="Схема кампуса" hidden></div>
+    <div id="floor-root" class="floor-root" aria-label="План этажа" hidden></div>
+    <div id="floor-note" class="floor-note" hidden></div>
+    <div id="loading" class="loading">Загрузка атласа…</div>
+
+    <!-- Панель маршрута (desktop: слева; mobile: нижний лист) -->
+    <aside id="panel" class="panel" aria-label="Маршрут">
+      <div class="sheet-grip" aria-hidden="true"><span></span></div>
+      <button class="sheet-toggle" id="sheet-toggle" type="button" aria-expanded="false" aria-controls="panel-body">
+        <span class="st-route" id="sheet-route">420 → 427ю</span>
+        <span class="st-sub"><span id="sheet-sub">5 шагов</span><span class="chev" id="sheet-chev"></span></span>
+      </button>
+      <div class="panel-head">
+        <h1 class="panel-title" id="panel-title">Маршрут</h1>
+        <div class="panel-tools">
+          <button class="icon-btn" id="btn-save" type="button" aria-label="Сохранить маршрут в избранное" title="В избранное" aria-pressed="false"></button>
+          <button class="icon-btn" id="btn-share" type="button" aria-label="Поделиться ссылкой на маршрут" title="Поделиться"></button>
+        </div>
+      </div>
+      <div class="panel-body" id="panel-body">
+        <div class="od" id="od">
+          <div class="od-rail" aria-hidden="true">
+            <span class="rail-dot start"></span>
+            <span class="rail-dots"><i></i><i></i><i></i></span>
+            <span class="rail-dot end"></span>
+          </div>
+          <div class="od-fields">
+            <div class="field" data-side="from">
+              <label for="input-from">Откуда</label>
+              <input id="input-from" class="od-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="listbox" placeholder="Номер, корпус или место">
+              <button class="field-clear" type="button" data-side="from" aria-label="Очистить поле «Откуда»" tabindex="-1" hidden></button>
+            </div>
+            <div class="field" data-side="to">
+              <label for="input-to">Куда</label>
+              <input id="input-to" class="od-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="listbox" placeholder="Номер, корпус или место">
+              <button class="field-clear" type="button" data-side="to" aria-label="Очистить поле «Куда»" tabindex="-1" hidden></button>
+            </div>
+          </div>
+          <button class="swap-btn" id="btn-swap" type="button" aria-label="Поменять «Откуда» и «Куда» местами" title="Поменять местами"></button>
+          <div class="via-row" id="via-row" hidden>
+            <div class="via-chips" id="via-chips"></div>
+            <button class="via-add" id="btn-via-add" type="button">+ Через</button>
+            <div class="field via-field" id="via-field" hidden>
+              <label for="input-via">Через (остановка)</label>
+              <input id="input-via" class="od-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="listbox" placeholder="Промежуточная остановка">
+              <button class="field-clear" id="via-field-clear" type="button" aria-label="Скрыть поле «Через»" tabindex="-1">×</button>
+            </div>
+          </div>
+          <ul class="listbox" id="listbox" role="listbox" aria-label="Подсказки поиска" hidden></ul>
+        </div>
+        <div id="notice-slot"></div>
+        <div id="summary-slot" aria-live="polite"></div>
+        <div id="route-opts" class="route-opts" hidden></div>
+        <div id="steps-slot"></div>
+      </div>
+      <div class="panel-foot" id="panel-foot">
+        <div class="actions" id="actions-slot"></div>
+        <div class="source-line" id="source-line"></div>
+      </div>
+    </aside>
+
+    <!-- Правые контролы атласа -->
+    <div class="atlas-controls" id="atlas-controls">
+      <div class="building-pick">
+        <button class="ctrl-pill" id="btn-building" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="building-menu"></button>
+        <a class="source-chip" href="https://bmstu.ru/for-students/navigation" target="_blank" rel="noopener noreferrer" title="Официальная схема этажей ГУК на bmstu.ru">Схема · bmstu.ru</a>
+        <div class="building-menu popover" id="building-menu" role="listbox" aria-label="Выбор корпуса" hidden></div>
+      </div>
+      <div class="ctrl-group" role="group" aria-label="Проекция карты">
+        <button type="button" class="seg" data-view="2d" aria-pressed="false" title="Плоский план (2D)">2D</button>
+        <button type="button" class="seg is-active" data-view="3d" aria-pressed="true" title="Объёмная сцена (3D)">3D</button>
+      </div>
+      <div class="ctrl-group floors" id="floor-group" role="group" aria-label="Этаж"></div>
+      <div class="ctrl-group zoom" role="group" aria-label="Масштаб и вписывание">
+        <button type="button" id="btn-zoom-in" aria-label="Приблизить" title="Приблизить"></button>
+        <button type="button" id="btn-zoom-out" aria-label="Отдалить" title="Отдалить"></button>
+        <button type="button" id="btn-fit" aria-label="Вписать в экран" title="Вписать в экран"></button>
+      </div>
+    </div>
+
+    <!-- Кампус: одна компактная панель (поиск + карточка + каталог) -->
+    <aside id="campus-panel" class="panel panel-campus" aria-label="Кампус" hidden>
+      <div class="sheet-grip" aria-hidden="true"><span></span></div>
+      <div class="panel-head campus-head">
+        <div>
+          <h1 class="panel-title" id="campus-title">Кампус</h1>
+          <div class="campus-sub" id="campus-sub">МГТУ им. Н.Э. Баумана</div>
+        </div>
+        <div class="panel-tools">
+          <button class="icon-btn" id="btn-campus-route" type="button" aria-label="Открыть вкладку «Маршрут»" title="Маршрут по ГУК"></button>
+        </div>
+      </div>
+      <div class="campus-search" id="campus-search">
+        <span class="cs-ico" id="campus-search-ico" aria-hidden="true"></span>
+        <input id="campus-q" class="campus-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="campus-listbox" placeholder="Корпус, номер или адрес">
+        <button class="field-clear" id="campus-q-clear" type="button" aria-label="Очистить поиск" tabindex="-1" hidden></button>
+        <ul id="campus-listbox" class="listbox campus-listbox" role="listbox" aria-label="Поиск по кампусу" hidden></ul>
+      </div>
+      <div class="panel-body" id="campus-panel-body"></div>
+      <div class="panel-foot">
+        <div class="source-line" id="campus-source-line"></div>
+      </div>
+    </aside>
+    <div class="campus-controls" id="campus-controls" role="group" aria-label="Управление картой кампуса" hidden>
+      <div class="ctrl-group" role="group" aria-label="Проекция">
+        <button type="button" class="seg" data-cview="3d" aria-pressed="true" title="Объёмная карта (3D)">3D</button>
+        <button type="button" class="seg" data-cview="2d" aria-pressed="false" title="Ортогональная карта (2D)">2D</button>
+      </div>
+      <div class="ctrl-group zoom" id="campus-rotate-group" role="group" aria-label="Поворот">
+        <button type="button" id="c-rot-l" aria-label="Повернуть влево" title="Повернуть влево"></button>
+        <button type="button" id="c-rot-r" aria-label="Повернуть вправо" title="Повернуть вправо"></button>
+      </div>
+      <div class="ctrl-group zoom" role="group" aria-label="Масштаб и вписывание">
+        <button type="button" id="c-zoom-in" aria-label="Приблизить" title="Приблизить"></button>
+        <button type="button" id="c-zoom-out" aria-label="Отдалить" title="Отдалить"></button>
+        <button type="button" id="c-fit" aria-label="Вписать в экран" title="Вписать / вернуть обзор"></button>
+      </div>
+    </div>
+
+    <div id="popover-help" class="popover help-pop" role="dialog" aria-label="О навигаторе" hidden></div>
+    <div id="popover-fav" class="popover fav-pop" role="dialog" aria-label="Избранные маршруты" hidden></div>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  </main>
+</div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

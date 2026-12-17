@@ -1,0 +1,42 @@
+{
+ "78": {
+  "w_hi": 54,
+  "w_lo": 4.7
+ },
+ "103": {
+  "w_hi": 48
+ },
+ "120": {
+  "force_colored": false,
+  "ink_gray_max": 222,
+  "bw_bp": 110,
+  "bw_wp": 232
+ },
+ "151": {
+  "force_colored": true
+ },
+ "24": {
+  "slab_prune_lines": true
+ },
+ "25": {
+  "slab_prune_lines": true
+ },
+ "26": {
+  "slab_prune_lines": true
+ },
+ "27": {
+  "slab_prune_lines": true
+ },
+ "28": {
+  "slab_prune_lines": true
+ },
+ "29": {
+  "slab_prune_lines": true
+ },
+ "30": {
+  "slab_prune_lines": true
+ },
+ "31": {
+  "slab_prune_lines": true
+ }
+}

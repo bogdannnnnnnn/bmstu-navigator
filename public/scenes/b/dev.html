@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Сцена B · Навигатор по Бауманке · dev</title>
+<link rel="stylesheet" href="./scene.css">
+<style>
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-400.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-500.ttf') format('truetype'); font-weight: 500; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-600.ttf') format('truetype'); font-weight: 600; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-700.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #e9eff6; font-family: 'Onest', system-ui, -apple-system, 'Segoe UI', sans-serif; color: #152037; }
+  #scene { position: fixed; inset: 0; }
+  #devbar {
+    position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%);
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px;
+    max-width: calc(100vw - 16px); box-sizing: border-box; padding: 6px 8px; z-index: 10;
+    background: rgba(255, 255, 255, 0.93); border: 1px solid rgba(21, 32, 55, 0.12); border-radius: 14px;
+    box-shadow: 0 6px 24px rgba(21, 32, 55, 0.14); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    font-size: 13px;
+  }
+  #devbar select, #devbar button {
+    font: inherit; height: 32px; border-radius: 9px; border: 1px solid rgba(21, 32, 55, 0.14);
+    background: #fff; color: #152037; padding: 0 10px; cursor: pointer;
+  }
+  #devbar select { max-width: 170px; }
+  #devbar button:hover { background: #f3f6fc; }
+  #devbar button:active { background: #e6eeff; }
+  #devbar button.on { background: #255FF5; border-color: #255FF5; color: #fff; }
+  #devbar .sep { width: 1px; height: 22px; background: rgba(21, 32, 55, 0.12); margin: 0 2px; }
+  #toast {
+    position: fixed; right: 14px; bottom: 64px; z-index: 10; pointer-events: none;
+    background: #152037; color: #fff; padding: 8px 12px; border-radius: 10px; font-size: 12.5px;
+    box-shadow: 0 6px 20px rgba(21, 32, 55, 0.25); opacity: 0; transform: translateY(6px);
+    transition: opacity 160ms ease, transform 160ms ease;
+  }
+  #toast.show { opacity: 1; transform: none; }
+  #err {
+    display: none; position: fixed; top: 8px; left: 8px; right: 8px; z-index: 99;
+    background: #fff0ee; color: #8a1f0c; border: 1px solid #f2b3a6; border-radius: 8px;
+    padding: 8px 12px; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap;
+  }
+  body.noui #devbar, body.noui #toast, body.noui #safeZones { display: none; }
+  #safeZones { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  #safeZones .sz {
+    position: absolute; box-sizing: border-box;
+    background: repeating-linear-gradient(135deg, rgba(37, 95, 245, 0.10) 0 8px, rgba(37, 95, 245, 0.03) 8px 16px);
+    border: 1px dashed rgba(37, 95, 245, 0.45); border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font: 600 11px/1.2 'Onest', system-ui, sans-serif; color: #255FF5; text-align: center; padding: 2px 6px;
+  }
+  @media (max-width: 520px) {
+    #devbar { bottom: 8px; font-size: 12px; gap: 4px; padding: 5px 6px; }
+    #devbar select, #devbar button { height: 30px; padding: 0 8px; }
+    #devbar select { max-width: 128px; }
+  }
+</style>
+</head>
+<body>
+<div id="scene" class="nb-root"></div>
+<div id="safeZones" aria-hidden="true"></div>
+<div id="devbar" role="toolbar" aria-label="Пульт сцены B (только для разработки)">
+  <select id="sel" aria-label="Состояние"></select>
+  <button id="btnMode" type="button" title="Переключить 2D/3D">2D</button>
+  <span class="sep"></span>
+  <button id="btnIn" type="button" title="Приблизить">+</button>
+  <button id="btnOut" type="button" title="Отдалить">−</button>
+  <button id="btnFit" type="button" title="Вписать маршрут или этаж">Вписать</button>
+  <span class="sep"></span>
+  <button id="btnFocus" type="button" title="Кадр: авто / весь этаж">Кадр: авто</button>
+</div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="err" role="alert"></div>
+
+<script type="module">
+import { mount } from './scene.js';
+
+const q = new URLSearchParams(location.search);
+const errEl = document.getElementById('err');
+function showError(msg) {
+  errEl.style.display = 'block';
+  errEl.textContent += msg + '\n';
+  document.title = 'ERR · ' + msg;
+}
+window.addEventListener('error', (e) => showError('Error: ' + (e.message || e.error)));
+window.addEventListener('unhandledrejection', (e) => showError('Rejection: ' + ((e.reason && e.reason.message) || e.reason)));
+
+const fixture = await (await fetch('../fixture.json')).json();
+const plan = fixture.plan;
+const keys = Object.keys(fixture.states);
+
+let cur = null;
+let view2d = q.get('view') === '2d';
+let focusMode = q.get('focus') || 'auto'; // auto | floor | route
+const instant = q.get('instant') === '1';
+/* insets как в приложении: mobile → верхняя строка контролов; desktop/1 → панель слева и контролы справа */
+const insets = (() => {
+  const ip = q.get('insets');
+  if (!ip) return undefined;
+  if (ip === 'mobile') return { top: 54, right: 8, bottom: 8, left: 8 };
+  if (ip === 'desktop' || ip === '1') return { top: 14, right: 170, bottom: 14, left: 420 };
+  if (ip.includes(':')) {
+    const o = { top: 0, right: 0, bottom: 0, left: 0 };
+    for (const kv of ip.split(',')) {
+      const [k, v] = kv.split(':');
+      if (k in o && isFinite(+v)) o[k] = Math.max(0, +v);
+    }
+    return o;
+  }
+  return undefined;
+})();
+
+function drawSafeZones() {
+  const host = document.getElementById('safeZones');
+  if (!host || !insets) return;
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const zones = [
+    { top: 0, left: 0, width: vw, height: insets.top, text: 'верхние контролы приложения (симуляция, insets.top=' + insets.top + ')' },
+    { top: vh - insets.bottom, left: 0, width: vw, height: insets.bottom, text: insets.bottom >= 20 ? 'insets.bottom' : '' },
+    { top: 0, left: 0, width: insets.left, height: vh, text: insets.left >= 120 ? 'панель / insets.left=' + insets.left : '' },
+    { top: 0, left: vw - insets.right, width: insets.right, height: vh, text: insets.right >= 100 ? 'контролы' : '' },
+  ];
+  host.innerHTML = '';
+  for (const z of zones) {
+    if (z.width < 1 || z.height < 1) continue;
+    const d = document.createElement('div');
+    d.className = 'sz';
+    d.style.top = z.top + 'px'; d.style.left = z.left + 'px';
+    d.style.width = z.width + 'px'; d.style.height = z.height + 'px';
+    d.textContent = z.width > 40 && z.height > 16 ? z.text : '';
+    host.appendChild(d);
+  }
+}
+drawSafeZones();
+window.addEventListener('resize', drawSafeZones);
+
+if (q.get('ui') === '0') document.body.classList.add('noui');
+
+const toastEl = document.getElementById('toast');
+let toastTimer = null;
+function toast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('show'), 1800);
+}
+
+const scene = mount(document.getElementById('scene'), {
+  getState: () => cur,
+  getPlan: () => plan,
+  onRoomClick: (id) => {
+    const r = plan.rooms.find((x) => x.id === id);
+    toast('Клик: ' + (r ? (r.title || r.short || id) : id) + ' · ' + id);
+  },
+  reducedMotion: () => q.get('rm') === '1' || window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+});
+
+const sel = document.getElementById('sel');
+for (const k of keys) {
+  const o = document.createElement('option');
+  o.value = k;
+  o.textContent = k;
+  sel.appendChild(o);
+}
+
+function focusTargetFor(st) {
+  if (focusMode === 'floor') return { mode: 'floor', insets };
+  if (focusMode === 'route' && st.route && st.route.ok) return { mode: 'route', insets };
+  if (st.activeStep != null && st.activeStep >= 0) return { mode: 'step', step: st.activeStep, insets };
+  if (st.route && st.route.ok) return { mode: 'route', insets };
+  return { mode: 'floor', insets };
+}
+
+function applyState(key, opts = {}) {
+  const base = fixture.states[key];
+  if (!base) return;
+  sel.value = key;
+  cur = JSON.parse(JSON.stringify(base));
+  cur.scene = 'b';
+  cur.mapMode = view2d ? '2d' : '3d';
+  scene.setState(cur);
+  scene.focus({ ...focusTargetFor(cur), instant: opts.instant != null ? opts.instant : instant });
+}
+
+const btnMode = document.getElementById('btnMode');
+btnMode.classList.toggle('on', view2d);
+btnMode.textContent = view2d ? '3D' : '2D';
+btnMode.addEventListener('click', () => {
+  view2d = !view2d;
+  btnMode.classList.toggle('on', view2d);
+  btnMode.textContent = view2d ? '3D' : '2D';
+  if (cur) cur.mapMode = view2d ? '2d' : '3d';
+  scene.setMode(view2d ? '2d' : '3d');
+  if (cur) scene.setState(cur);
+});
+
+sel.addEventListener('change', () => applyState(sel.value));
+document.getElementById('btnIn').addEventListener('click', () => scene.zoomBy(1.3));
+document.getElementById('btnOut').addEventListener('click', () => scene.zoomBy(1 / 1.3));
+document.getElementById('btnFit').addEventListener('click', () => scene.fit());
+
+const btnFocus = document.getElementById('btnFocus');
+btnFocus.textContent = 'Кадр: ' + (focusMode === 'floor' ? 'этаж' : focusMode === 'route' ? 'маршрут' : 'авто');
+btnFocus.addEventListener('click', () => {
+  focusMode = focusMode === 'auto' ? 'floor' : focusMode === 'floor' ? 'route' : 'auto';
+  btnFocus.textContent = 'Кадр: ' + (focusMode === 'floor' ? 'этаж' : focusMode === 'route' ? 'маршрут' : 'авто');
+  if (cur) scene.focus({ ...focusTargetFor(cur), instant });
+});
+
+// Экспортируем минимальный хук для автотестов/скриншотов
+window.__sceneB = { scene, applyState, get state() { return cur; } };
+
+const initKey = keys.includes(q.get('state')) ? q.get('state') : 'overview';
+applyState(initKey);
+requestAnimationFrame(() => scene.resize());
+
+if (q.get('debug') === '1') {
+  setTimeout(() => {
+    const r = document.getElementById('scene').getBoundingClientRect();
+    const cv = document.querySelector('canvas');
+    showError(`inner=${innerWidth}x${innerHeight} dpr=${devicePixelRatio} root=${Math.round(r.width)}x${Math.round(r.height)} canvas=${cv ? cv.style.width + 'x' + cv.style.height + ' attr ' + cv.width + 'x' + cv.height : 'none'}`);
+  }, 700);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>floor3d · композиты ГУК (3 секции)</title>
+<link rel="icon" href="data:,">
+<style>
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-500.ttf') format('truetype'); font-weight: 500; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-700.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #E9EFF6; }
+  body { font-family: 'Onest', system-ui, sans-serif; color: #152037; }
+  #stage { position: fixed; inset: 0; background: #E9EFF6; }
+  .ui { position: fixed; top: 12px; right: 12px; z-index: 20; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+  .panel { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: min(680px, calc(100vw - 24px)); padding: 8px; border-radius: 14px; background: rgba(255,255,255,0.93); border: 1px solid #D5DFEC; box-shadow: 0 8px 24px rgba(21,32,55,0.12); }
+  .panel .sep { width: 1px; height: 20px; background: #D5DFEC; margin: 0 2px; }
+  .panel button { font-family: inherit; font-size: 12.5px; font-weight: 600; color: #152037; height: 30px; padding: 0 10px; border-radius: 9px; border: 1px solid #D5DFEC; background: #fff; cursor: pointer; }
+  .panel button:hover { background: #F2F6FB; }
+  .panel button.on { background: #255FF5; border-color: #255FF5; color: #fff; }
+  .status { font-size: 11.5px; line-height: 1.45; color: #33445E; background: rgba(255,255,255,0.93); border: 1px solid #DCE4EF; border-radius: 10px; padding: 6px 10px; max-width: min(680px, calc(100vw - 24px)); white-space: pre-wrap; text-align: right; }
+  body.no-ui .ui { display: none; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div class="ui">
+  <div class="panel" id="floors"></div>
+  <div class="panel">
+    <button id="b3d">3D</button>
+    <button id="b2d">2D</button>
+    <span class="sep"></span>
+    <button data-az="-20">az −20</button>
+    <button data-az="70">az +70</button>
+    <button data-az="120">az +120</button>
+    <button data-tilt="30">tilt 30</button>
+    <button data-tilt="52">tilt 52</button>
+    <button data-tilt="75">tilt 75</button>
+    <span class="sep"></span>
+    <button id="zoomOut">zoom −</button>
+    <button id="zoomIn">zoom +</button>
+    <button id="fit">fit</button>
+    <button id="reset">reset</button>
+    <button id="fb">fallback</button>
+  </div>
+  <div class="status" id="status">запуск…</div>
+</div>
+<script type="module">
+import { createFloorViewer } from '../../js/floor3d.js';
+
+const params = new URLSearchParams(location.search);
+if (params.get('ui') === '0') document.body.classList.add('no-ui');
+const stage = document.getElementById('stage');
+const statusEl = document.getElementById('status');
+const floorsEl = document.getElementById('floors');
+
+const state = {
+  data: null,
+  index: null,
+  composites: [],
+  floor: Math.min(5, Math.max(1, Number(params.get('floor')) || 4)),
+  mode: params.get('mode') === '2d' ? '2d' : '3d',
+  forceFallback: params.get('fallback') === '1',
+  reduced: params.get('reduced') === '1',
+  noClip: params.get('noclip') === '1',
+  focus: params.get('focus') ? params.get('focus').split(',').map(Number) : null,
+  focusZoom: Number(params.get('zoom')) || 0,
+  viewer: null,
+  info: null,
+  errors: [],
+  readyCount: 0,
+};
+
+function makeViewer() {
+  if (state.viewer) {
+    try { state.viewer.dispose(); } catch (e) {}
+    state.viewer = null;
+  }
+  const v = createFloorViewer(stage, {
+    forceFallback: state.forceFallback,
+    reducedMotion: () => state.reduced,
+    onError: (e) => { state.errors.push(e); state.lastError = e; renderStatus(); },
+    onReady: (i) => { state.readyCount++; state.lastReady = i; },
+  });
+  state.viewer = v;
+  return v;
+}
+
+function renderStatus(extra) {
+  const v = state.viewer;
+  const st = v ? v.getStats() : null;
+  const lines = [];
+  if (state.info) {
+    const i = state.info;
+    const pcs = i.partsMeta.map((p) => `${p.role}:${p.level}${p.clipped ? '*' : ''}`).join(' · ');
+    lines.push(`этаж ${i.floor} (id ${i.id}) · json ${Math.round(i.jsonMs)} мс · loadLevel ${Math.round(i.loadMs)} мс · всего ${Math.round(i.totalMs)} мс`);
+    lines.push(`части: ${pcs} · W×H ${Math.round(i.w)}×${Math.round(i.h)}`);
+    if (st) lines.push(`меши ${st.meshes} · треугольники ${st.triangles} · вызовы ${st.calls} · текстуры ${st.textures} · геометрии ${st.geometries} · ${st.fallback ? 'FALLBACK' : 'WebGL'}`);
+  }
+  if (v) {
+    const vw = v.getView();
+    lines.push(`вид: az ${vw.az.toFixed(1)}° · tilt ${vw.tilt.toFixed(1)}° · zoom ${vw.zoom.toFixed(2)} · ${v.getMode()}${v.isFallback() ? ' (fallback)' : ''}`);
+  }
+  if (state.lastError) lines.push('ошибка: ' + state.lastError.code + ' — ' + state.lastError.message);
+  if (extra) lines.push(extra);
+  statusEl.textContent = lines.join('\n');
+}
+
+function compForFloor(floor) {
+  return state.composites.find((c) => Number(c.floor) === Number(floor)) || state.composites[0];
+}
+
+/** Общие координаты швов из якорей: слева/справа от центральной части (Высотки). */
+function seamsFor(comp) {
+  const tower = comp.parts.find((p) => p.role === 'tower');
+  const anchors = state.data.anchors || { left: [102, 785], right: [3184, 785] };
+  const left = tower.offset[0] + anchors.left[0];
+  const right = tower.offset[0] + anchors.right[0];
+  return { left, right, y: tower.offset[1] + anchors.left[1], towerOffset: tower.offset };
+}
+
+function clipsFor(comp) {
+  const s = seamsFor(comp);
+  const out = {};
+  for (const p of comp.parts) {
+    if (p.role === 'south') out[p.role] = { x1: s.left };
+    else if (p.role === 'tower') out[p.role] = { x0: s.left, x1: s.right };
+    else if (p.role === 'north') out[p.role] = { x0: s.right };
+  }
+  return out;
+}
+
+async function loadFloor(floor, opts = {}) {
+  const comp = compForFloor(floor);
+  state.errors = [];
+  state.lastError = null;
+  const t0 = performance.now();
+  const jsons = await Promise.all(comp.parts.map(async (p) => {
+    const r = await fetch(`/atlas/${p.level}.json`);
+    if (!r.ok) throw new Error(`/atlas/${p.level}.json: HTTP ${r.status}`);
+    return r.json();
+  }));
+  const jsonMs = performance.now() - t0;
+  const clips = clipsFor(comp);
+  const parts = comp.parts.map((p, i) => {
+    const d = jsons[i];
+    const part = {
+      w: d.w, h: d.h, walls: d.walls, slabs: d.slabs,
+      imageUrl: `/atlas/${p.level}.webp`,
+      offset: p.offset, scale: p.scale,
+    };
+    if (!state.noClip && clips[p.role]) part.clip = clips[p.role];
+    return part;
+  });
+  const level = { id: comp.id, label: comp.label, w: comp.w, h: comp.h, parts };
+  const t1 = performance.now();
+  const res = await state.viewer.loadLevel(level, opts);
+  const loadMs = performance.now() - t1;
+  if (res && res.ok) {
+    state.floor = Number(floor);
+    document.querySelectorAll('#floors button').forEach((b) => b.classList.toggle('on', Number(b.dataset.floor) === Number(floor)));
+    state.info = {
+      floor: Number(floor), id: comp.id, w: comp.w, h: comp.h,
+      jsonMs, loadMs, totalMs: performance.now() - t0,
+      partsMeta: comp.parts.map((p) => ({ role: p.role, level: p.level, scale: p.scale, offset: p.offset, clipped: !state.noClip && !!clips[p.role], clip: !state.noClip ? clips[p.role] : null })),
+      seams: seamsFor(comp),
+      stats: state.viewer.getStats(),
+      res,
+    };
+  } else {
+    state.info = { floor: Number(floor), id: comp.id, jsonMs, loadMs, totalMs: performance.now() - t0, partsMeta: [], res };
+  }
+  renderStatus();
+  window.__comp = { state, loadFloor, info: state.info, seams: state.info.seams };
+  return state.info;
+}
+
+/** Программная эмуляция wheel-zoom к точке канваса (доля ширины/высоты) — для скриншотов стыков. */
+function focusZoomAt(fx, fy, targetZoom) {
+  const v = state.viewer;
+  const rect = stage.getBoundingClientRect();
+  const clientX = rect.left + rect.width * fx;
+  const clientY = rect.top + rect.height * fy;
+  let guard = 0;
+  while (v.getView().zoom < targetZoom - 1e-4 && guard++ < 60) {
+    const cur = v.getView().zoom;
+    const factor = Math.min(1.5, targetZoom / cur);
+    const dy = Math.max(-250, -Math.log(factor) / 0.0016);
+    stage.dispatchEvent(new WheelEvent('wheel', { deltaY: dy, clientX, clientY, bubbles: true, cancelable: true }));
+  }
+}
+
+async function applyUrlView() {
+  const v = state.viewer;
+  if (state.mode === '2d') v.setMode('2d');
+  const view = {};
+  const az = Number(params.get('az'));
+  const tilt = Number(params.get('tilt'));
+  if (params.has('az') && Number.isFinite(az)) view.az = az;
+  if (params.has('tilt') && Number.isFinite(tilt)) view.tilt = tilt;
+  if (params.has('zoom') && !state.focus && Number.isFinite(Number(params.get('zoom')))) view.zoom = Number(params.get('zoom'));
+  if (Object.keys(view).length) {
+    v.setView(view);
+    if (!state.reduced) await new Promise((r) => setTimeout(r, 420));
+  }
+  if (state.focus && state.focus.length === 2 && state.focusZoom > 0) {
+    focusZoomAt(state.focus[0], state.focus[1], state.focusZoom);
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  renderStatus();
+}
+
+function buildUi() {
+  for (const comp of state.composites) {
+    const b = document.createElement('button');
+    b.dataset.floor = comp.floor;
+    b.textContent = `${comp.floor} этаж`;
+    b.title = comp.label;
+    b.addEventListener('click', async () => {
+      await loadFloor(comp.floor);
+      await applyUrlView();
+    });
+    floorsEl.appendChild(b);
+  }
+}
+const on = (id, fn) => document.getElementById(id).addEventListener('click', fn);
+on('b3d', () => { state.mode = '3d'; state.viewer.setMode('3d'); renderStatus(); });
+on('b2d', () => { state.mode = '2d'; state.viewer.setMode('2d'); renderStatus(); });
+document.querySelectorAll('[data-az]').forEach((b) => b.addEventListener('click', () => { state.viewer.setAzimuth(Number(b.dataset.az)); renderStatus(); }));
+document.querySelectorAll('[data-tilt]').forEach((b) => b.addEventListener('click', () => { state.viewer.setTilt(Number(b.dataset.tilt)); renderStatus(); }));
+on('zoomIn', () => { state.viewer.zoomBy(1.25); renderStatus(); });
+on('zoomOut', () => { state.viewer.zoomBy(0.8); renderStatus(); });
+on('fit', () => { state.viewer.fit(); renderStatus(); });
+on('reset', () => { state.viewer.resetView(); renderStatus(); });
+on('fb', async () => {
+  state.forceFallback = !state.forceFallback;
+  if (state.forceFallback && state.mode === '3d') state.mode = '2d';
+  makeViewer();
+  document.getElementById('fb').classList.toggle('on', state.forceFallback);
+  await loadFloor(state.floor);
+  await applyUrlView();
+});
+
+async function boot() {
+  const [data, index] = await Promise.all([
+    fetch('/data/composites.json').then((r) => r.json()),
+    fetch('/atlas/index.json').then((r) => (r.ok ? r.json() : null)).catch(() => null),
+  ]);
+  state.data = data;
+  state.index = index;
+  state.composites = data.composites || [];
+  makeViewer();
+  buildUi();
+  renderStatus();
+  await loadFloor(state.floor);
+  await applyUrlView();
+  document.querySelectorAll('#floors button').forEach((b) => b.classList.toggle('on', Number(b.dataset.floor) === state.floor));
+  const m = state.mode === '2d' || state.viewer.isFallback() ? '2d' : '3d';
+  document.getElementById('b3d').classList.toggle('on', m === '3d');
+  document.getElementById('b2d').classList.toggle('on', m === '2d');
+  document.getElementById('fb').classList.toggle('on', state.viewer.isFallback());
+  renderStatus();
+  window.__compReady = true;
+}
+window.__compBoot = boot().catch((e) => {
+  statusEl.textContent = 'boot error: ' + (e && e.message);
+  window.__compReady = 'error';
+});
+</script>
+</body>
+</html>

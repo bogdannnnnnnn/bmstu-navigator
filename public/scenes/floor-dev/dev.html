@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>floor3d · dev harness</title>
+<link rel="icon" href="data:,">
+<style>
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-400.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-500.ttf') format('truetype'); font-weight: 500; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-600.ttf') format('truetype'); font-weight: 600; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-700.ttf') format('truetype'); font-weight: 700; font-style: normal; font-display: swap; }
+  @font-face { font-family: 'Onest'; src: url('../../assets/fonts/onest/onest-800.ttf') format('truetype'); font-weight: 800; font-style: normal; font-display: swap; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #E9EFF6; }
+  body { font-family: 'Onest', system-ui, -apple-system, 'Segoe UI', sans-serif; color: #152037; }
+  #stage { position: fixed; inset: 0; background: #E9EFF6; }
+  .dev-ui {
+    position: fixed; top: 12px; right: 12px; z-index: 20;
+    display: flex; flex-direction: column; gap: 8px; align-items: flex-end;
+  }
+  .dev-panel {
+    display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: flex-end;
+    max-width: min(640px, calc(100vw - 24px));
+    padding: 8px; border-radius: 14px;
+    background: rgba(255,255,255,0.92); border: 1px solid #D5DFEC;
+    box-shadow: 0 8px 24px rgba(21,32,55,0.12);
+    backdrop-filter: blur(6px);
+  }
+  .dev-panel .sep { width: 1px; height: 20px; background: #D5DFEC; margin: 0 2px; }
+  .dev-panel .lbl { font-size: 11px; font-weight: 600; color: #5B6B82; padding: 0 2px; }
+  .dev-panel button {
+    font-family: inherit; font-size: 12.5px; font-weight: 600; color: #152037;
+    height: 30px; padding: 0 10px; border-radius: 9px;
+    border: 1px solid #D5DFEC; background: #fff; cursor: pointer;
+  }
+  .dev-panel button:hover { background: #F2F6FB; }
+  .dev-panel button.on { background: #255FF5; border-color: #255FF5; color: #fff; }
+  .dev-status {
+    font-size: 11.5px; line-height: 1.45; color: #33445E; background: rgba(255,255,255,0.92);
+    border: 1px solid #DCE4EF; border-radius: 10px; padding: 6px 10px;
+    max-width: min(640px, calc(100vw - 24px)); white-space: pre-wrap; text-align: right;
+  }
+  .dev-log {
+    position: fixed; left: 12px; bottom: 12px; z-index: 20;
+    font-size: 11.5px; line-height: 1.45; color: #5B6B82; background: rgba(255,255,255,0.88);
+    border: 1px solid #DCE4EF; border-radius: 10px; padding: 6px 10px;
+    max-width: min(520px, calc(100vw - 24px)); white-space: pre-wrap; pointer-events: none;
+  }
+  body.no-ui .dev-ui, body.no-ui .dev-log { display: none; }
+  @media (max-width: 720px) {
+    .dev-panel { max-width: calc(100vw - 24px); }
+    .dev-log { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+
+<div class="dev-ui">
+  <div class="dev-panel">
+    <button id="b3d" title="3D">3D</button>
+    <button id="b2d" title="2D сверху">2D</button>
+    <span class="sep"></span>
+    <span class="lbl">az</span>
+    <button data-az="-60">−60</button>
+    <button data-az="-20">−20</button>
+    <button data-az="40">+40</button>
+    <button data-az="120">+120</button>
+    <span class="sep"></span>
+    <span class="lbl">tilt</span>
+    <button data-tilt="30">30</button>
+    <button data-tilt="52">52</button>
+    <button data-tilt="75">75</button>
+  </div>
+  <div class="dev-panel">
+    <button id="zoomOut" title="zoom −">zoom −</button>
+    <button id="zoomIn" title="zoom +">zoom +</button>
+    <button id="fit">fit</button>
+    <button id="reset">reset</button>
+    <span class="sep"></span>
+    <button id="loadA">load A</button>
+    <button id="loadB">load B</button>
+    <button id="loadM">load multi</button>
+    <button id="race">race</button>
+    <button id="err">error</button>
+    <button id="empty">empty</button>
+    <span class="sep"></span>
+    <button id="fb">fallback</button>
+    <button id="remount">dispose + mount</button>
+    <button id="rm">reduced motion</button>
+  </div>
+  <div class="dev-status" id="status">запуск…</div>
+</div>
+<div class="dev-log" id="log"></div>
+
+<script type="module">
+import { createFloorViewer, isFloorWebGLSupported } from '../../js/floor3d.js';
+
+const stage = document.getElementById('stage');
+const statusEl = document.getElementById('status');
+const logEl = document.getElementById('log');
+const params = new URLSearchParams(location.search);
+
+const state = {
+  viewer: null,
+  levels: null,
+  currentId: 'a',
+  requestedMode: params.get('mode') === '2d' ? '2d' : '3d',
+  forceFallback: params.get('fallback') === '1',
+  reduced: params.get('reduced') === '1',
+  lastError: null,
+  lastResult: null,
+  battle: null,
+  insetsOn: params.get('insets') === '1',
+};
+const INSETS_DEMO = { top: 14, right: 150, bottom: 14, left: 420 };
+
+const logs = [];
+function log(line) {
+  logs.push(line);
+  if (logs.length > 8) logs.shift();
+  logEl.textContent = logs.join('\n');
+}
+
+if (params.get('ui') === '0') document.body.classList.add('no-ui');
+
+function fmtView(v) {
+  return `az ${v.az.toFixed(1)}° · tilt ${v.tilt.toFixed(1)}° · zoom ${v.zoom.toFixed(2)}`;
+}
+function renderStatus(extra) {
+  const v = state.viewer;
+  if (!v) { statusEl.textContent = extra || 'нет viewer'; return; }
+  const view = v.getView();
+  const mode = v.getMode ? v.getMode() : (v.isFallback() ? '2d' : state.requestedMode);
+  const fb = v.isFallback();
+  const webgl = isFloorWebGLSupported();
+  const lines = [
+    `режим: ${mode.toUpperCase()}${fb ? ' · FALLBACK Canvas2D' : ' · WebGL three.js'}${mode === '3d' && webgl ? '' : ''}`,
+    `вид: ${fmtView(view)}`,
+    `этаж: ${state.battle || state.currentId.toUpperCase()} · ошибка: ${state.lastError ? state.lastError.code : '—'}`,
+  ];
+  if (extra) lines.push(extra);
+  statusEl.textContent = lines.join('\n');
+}
+
+function makeViewer() {
+  if (state.viewer) {
+    try { state.viewer.dispose(); } catch (e) {}
+    state.viewer = null;
+  }
+  const v = createFloorViewer(stage, {
+    forceFallback: state.forceFallback,
+    reducedMotion: () => state.reduced,
+    onError: (err) => {
+      state.lastError = err;
+      log(`onError: ${err.code} — ${err.message}`);
+      renderStatus();
+    },
+    onReady: (info) => {
+      log(`onReady: id=${info.id} ${info.width}×${info.height} slabs=${info.slabs} walls=${info.walls}`);
+      renderStatus();
+    },
+  });
+  state.viewer = v;
+  if (state.insetsOn) v.setInsets(INSETS_DEMO);
+  return v;
+}
+
+function levelOf(id) {
+  const src = state.levels[id];
+  return { ...src, imageUrl: src.imageUrl };
+}
+
+async function loadLevel(id, opts = {}) {
+  const v = state.viewer;
+  if (!v) return { ok: false };
+  const lvl = id === 'missing'
+    ? { ...levelOf('a'), id: 9999, label: 'Битый этаж', imageUrl: 'no-such-floor.webp' }
+    : id === 'empty'
+      ? { ...levelOf('a'), id: 9998, label: 'Пустой этаж', slabs: [], walls: [] }
+      : levelOf(id);
+  state.lastError = null;
+  state.battle = null;
+  const res = await v.loadLevel(lvl, opts);
+  if (res && res.ok) {
+    state.currentId = id === 'missing' ? state.currentId : id;
+    state.battle = id === 'missing' ? null : id.toUpperCase();
+  }
+  state.lastResult = res;
+  if (res && res.error) state.lastError = res.error;
+  log(`loadLevel(${id}) → ${res && res.ok ? 'ok' : res && res.superseded ? 'superseded' : res && res.error ? res.error.code : 'fail'}`);
+  renderStatus();
+  return res;
+}
+
+async function raceLoads() {
+  const v = state.viewer;
+  if (!v) return;
+  state.lastError = null;
+  state.battle = null;
+  const a = levelOf('a');
+  const b = levelOf('b');
+  const p1 = v.loadLevel(a);
+  const p2 = v.loadLevel(b);
+  const [r1, r2] = await Promise.all([p1, p2]);
+  const ok = r1.superseded === true && r2.ok === true;
+  state.currentId = ok ? 'b' : state.currentId;
+  state.battle = ok ? 'B (race ok)' : 'RACE FAIL';
+  log(`race: A → ${r1.ok ? 'ok' : r1.superseded ? 'superseded' : r1.error ? r1.error.code : 'fail'}, B → ${r2.ok ? 'ok' : r2.superseded ? 'superseded' : r2.error ? r2.error.code : 'fail'}`);
+  renderStatus(ok ? 'race: остался B ✓' : 'race: неожиданный результат ✗');
+  return { r1, r2, ok };
+}
+
+function applyModeUi() {
+  const m = state.viewer && state.viewer.getMode ? state.viewer.getMode() : state.requestedMode;
+  document.getElementById('b3d').classList.toggle('on', m === '3d');
+  document.getElementById('b2d').classList.toggle('on', m === '2d');
+  document.getElementById('fb').classList.toggle('on', !!(state.viewer && state.viewer.isFallback()));
+  document.getElementById('rm').classList.toggle('on', state.reduced);
+}
+
+function applyUrlView() {
+  const v = state.viewer;
+  if (!v) return;
+  if (state.requestedMode === '2d') v.setMode('2d');
+  const view = {};
+  const az = Number(params.get('az'));
+  const tilt = Number(params.get('tilt'));
+  const zoom = Number(params.get('zoom'));
+  if (params.has('az') && Number.isFinite(az)) view.az = az;
+  if (params.has('tilt') && Number.isFinite(tilt)) view.tilt = tilt;
+  if (params.has('zoom') && Number.isFinite(zoom)) view.zoom = zoom;
+  if (Object.keys(view).length) v.setView(view);
+  applyModeUi();
+  renderStatus();
+}
+
+async function boot() {
+  state.levels = await (await fetch('levels.json')).json();
+  makeViewer();
+  applyModeUi();
+  renderStatus();
+  const startId = params.get('level') === 'b' ? 'b' : params.get('level') === 'multi' ? 'multi' : 'a';
+  state.currentId = startId;
+  const res = await loadLevel(startId);
+  if (res && res.ok) {
+    applyUrlView();
+    if (params.get('zoom') || params.get('az') || params.get('tilt')) {
+      // дать анимации завершиться (виртуальное время в headless тоже работает)
+      await new Promise((r) => setTimeout(r, state.reduced ? 0 : 420));
+    }
+  }
+  applyModeUi();
+  renderStatus();
+  window.__floorDevReady = true;
+}
+
+/* ── кнопки ── */
+const on = (id, fn) => document.getElementById(id).addEventListener('click', fn);
+on('b3d', () => { state.requestedMode = '3d'; state.viewer.setMode('3d'); applyModeUi(); renderStatus(); });
+on('b2d', () => { state.requestedMode = '2d'; state.viewer.setMode('2d'); applyModeUi(); renderStatus(); });
+document.querySelectorAll('[data-az]').forEach((b) => b.addEventListener('click', () => {
+  state.viewer.setAzimuth(Number(b.dataset.az)); renderStatus();
+}));
+document.querySelectorAll('[data-tilt]').forEach((b) => b.addEventListener('click', () => {
+  state.viewer.setTilt(Number(b.dataset.tilt)); renderStatus();
+}));
+on('zoomIn', () => { state.viewer.zoomBy(1.25); renderStatus(); });
+on('zoomOut', () => { state.viewer.zoomBy(0.8); renderStatus(); });
+on('fit', () => { state.viewer.fit(); renderStatus(); });
+on('reset', () => { state.requestedMode = '3d'; state.viewer.setMode('3d'); state.viewer.resetView(); applyModeUi(); renderStatus(); });
+on('loadA', () => loadLevel('a'));
+on('loadB', () => loadLevel('b'));
+on('loadM', () => loadLevel('multi'));
+on('race', () => raceLoads());
+on('err', () => loadLevel('missing'));
+on('empty', () => loadLevel('empty'));
+on('fb', async () => {
+  state.forceFallback = true;
+  state.requestedMode = '2d';
+  makeViewer();
+  applyModeUi();
+  await loadLevel(state.currentId);
+  applyModeUi();
+  renderStatus();
+});
+on('remount', async () => {
+  const id = state.currentId;
+  makeViewer();
+  applyModeUi();
+  await loadLevel(id);
+  applyModeUi();
+  renderStatus();
+});
+on('rm', () => { state.reduced = !state.reduced; applyModeUi(); renderStatus(); });
+
+window.__floorDev = {
+  state,
+  loadLevel,
+  raceLoads,
+  get viewer() { return state.viewer; },
+  dump() { return document.getElementById('status').textContent + '\n---\n' + logs.join('\n'); },
+};
+
+boot().catch((e) => {
+  log('boot error: ' + (e && e.message));
+  statusEl.textContent = 'boot error: ' + (e && e.message);
+  window.__floorDevReady = 'error';
+});
+</script>
+</body>
+</html>
