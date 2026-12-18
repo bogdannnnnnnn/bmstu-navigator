@@ -4,10 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#E9EFF6">
+  <script>
+    (function () {
+      var t = 'day';
+      try { if (localStorage.getItem('navigator.theme.v1') === 'night') t = 'night'; } catch (e) {}
+      document.documentElement.dataset.theme = t;
+      if (t === 'night') { var m = document.querySelector('meta[name="theme-color"]'); if (m) m.setAttribute('content', '#1B2A3E'); }
+    })();
+  </script>
   <title>Бауманка · Навигатор — маршруты по ГУК</title>
   <meta name="description" content="Навигатор по кампусу МГТУ им. Н.Э. Баумана: 3D/2D-карта, планы этажей, единый поиск и маршруты по размеченным переходам.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='11' fill='%23255FF5'/%3E%3Cpath d='M9.5 29V13h7.7c5 0 7.9 2.5 7.9 6.5S22.2 26 17.2 26h-2.2v3z' fill='%23fff'/%3E%3Cpath d='M26.2 11.5 34 19.3l-7.8 7.8v-4.6h-4.6v-6.4h4.6z' fill='%23fff'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/campus-nav.css" data-campus-nav-css="1">
+  <link rel="stylesheet" href="css/night.css">
 </head>
 <body>
 <div id="app" class="app" data-mode="route" data-scene="a" data-sheet="collapsed">
@@ -24,6 +34,12 @@
     </nav>
     <div class="top-actions">
       <button class="top-btn" id="btn-fav" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Избранные маршруты"><span>Избранное</span></button>
+      <button class="top-btn round theme-btn" id="btn-theme" type="button" aria-pressed="false" aria-label="Включить ночную тему" title="Включить ночную тему">
+        <span class="theme-ico" aria-hidden="true">
+          <svg class="theme-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5a6.2 6.2 0 0 0 8.5 8.5A8.4 8.4 0 1 1 12 3.5Z"/></svg>
+          <svg class="theme-sun" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        </span>
+      </button>
       <button class="top-btn round" id="btn-help" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="Пояснение, покрытие и источники"></button>
     </div>
   </header>
@@ -48,6 +64,7 @@
         </span>
         <span class="st-sub"><span id="sheet-sub">5 шагов</span><span class="chev" id="sheet-chev"></span></span>
       </button>
+      <div id="route-toast" class="panel-toast" role="status" aria-live="polite" hidden></div>
       <div class="panel-head">
         <h1 class="panel-title" id="panel-title">Маршрут</h1>
         <div class="panel-tools">
@@ -119,7 +136,7 @@
     </div>
 
     <!-- Кампус: одна компактная панель (поиск + карточка + каталог) -->
-    <aside id="campus-panel" class="panel panel-campus" aria-label="Кампус" hidden>
+    <aside id="campus-panel" class="panel panel-campus" aria-label="Кампус" data-view="map" hidden>
       <div class="sheet-grip" aria-hidden="true"><span></span></div>
       <div class="panel-head campus-head">
         <div>
@@ -130,6 +147,36 @@
           <button class="icon-btn" id="btn-campus-route" type="button" aria-label="Открыть вкладку «Маршрут»" title="Маршрут по ГУК"></button>
         </div>
       </div>
+      <div id="campus-toast" class="panel-toast" role="status" aria-live="polite" hidden></div>
+      <div class="campus-selected" id="campus-selected" role="group" aria-label="Выбранный корпус">
+        <button class="campus-selected-back" id="btn-campus-back" type="button" aria-label="Вернуться к каталогу корпусов"><span id="campus-back-ico" aria-hidden="true"></span><span>Каталог</span></button>
+        <span class="campus-selected-name" id="campus-selected-name"></span>
+        <button class="campus-selected-route" id="btn-campus-selected-route" type="button" aria-label="Открыть маршрут и перейти к полю ввода">Маршрут</button>
+      </div>
+      <section class="campus-route" id="campus-route" aria-labelledby="campus-route-title">
+        <h2 class="campus-route-title" id="campus-route-title">Маршрут по кампусу</h2>
+        <div class="campus-od" id="campus-od">
+          <div class="campus-od-rail" aria-hidden="true">
+            <span class="rail-dot start"></span>
+            <span class="campus-od-line"></span>
+            <span class="rail-dot end"></span>
+          </div>
+          <div class="campus-od-fields">
+            <div class="campus-route-field" data-side="from">
+              <label for="campus-from">Откуда</label>
+              <input id="campus-from" class="campus-od-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="campus-route-listbox" placeholder="кабинет или корпус">
+              <button class="campus-route-clear" type="button" data-side="from" aria-label="Очистить поле «Откуда»" hidden></button>
+            </div>
+            <div class="campus-route-field" data-side="to">
+              <label for="campus-to">Куда</label>
+              <input id="campus-to" class="campus-od-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="campus-route-listbox" placeholder="кабинет или корпус">
+              <button class="campus-route-clear" type="button" data-side="to" aria-label="Очистить поле «Куда»" hidden></button>
+            </div>
+          </div>
+          <button class="campus-swap" id="campus-btn-swap" type="button" aria-label="Поменять «Откуда» и «Куда» местами" title="Поменять местами"></button>
+        </div>
+        <ul class="listbox campus-route-listbox" id="campus-route-listbox" role="listbox" aria-label="Подсказки маршрута" hidden></ul>
+      </section>
       <div class="campus-search" id="campus-search">
         <span class="cs-ico" id="campus-search-ico" aria-hidden="true"></span>
         <input id="campus-q" class="campus-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="campus-listbox" placeholder="Корпус, номер, КПП или адрес">

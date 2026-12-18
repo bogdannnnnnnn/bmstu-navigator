@@ -557,6 +557,10 @@ a { color: inherit; }
 .link-btn:hover { color: var(--accent-2); }
 .notice .comp-note, .comp-note { margin: 8px 0 4px; }
 .floor-card .comp-note { margin: 8px 0 4px; }
+.cc-links-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0 12px; margin: 4px 0 2px; }
+.cc-link { display: inline-flex; align-items: center; justify-content: flex-start; min-width: 36px; min-height: 36px; padding: 0 2px; color: var(--accent); font-size: 12.5px; font-weight: 600; line-height: 1.25; text-decoration: none; border-radius: 6px; }
+.cc-link:hover { text-decoration: underline; text-underline-offset: 2px; }
+.cc-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ================================================================== */
 /* Кампус v3: подписи с тонкими направляющими                          */
@@ -587,7 +591,19 @@ a { color: inherit; }
 .floor-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; z-index: 4; }
 .floor-room-lbl { position: absolute; display: none; pointer-events: auto; cursor: pointer; padding: 0 6px; height: 17px; line-height: 15px; border-radius: 7px; border: 1px solid rgba(28, 45, 78, .22); background: rgba(255, 255, 255, .93); color: #16233c; font: 600 11px/15px 'Onest', system-ui, sans-serif; letter-spacing: .01em; white-space: nowrap; box-shadow: 0 1px 3px rgba(16, 28, 52, .16); transition: background .12s, color .12s, border-color .12s; }
 .floor-room-lbl:hover { background: #fff; border-color: #255ff5; color: #12306e; }
+.floor-room-lbl:focus-visible { outline: 2px solid #255ff5; outline-offset: 2px; }
+/* Лист 120 в 2D: запасной путь без разобранного SVG (прежнее правило приближения). */
+.floor-room-lbl.is-near { height: 24px; min-width: 34px; padding: 0 8px; line-height: 22px; font-size: 12px; border-radius: 8px; text-align: center; }
 .floor-room-lbl.is-active { background: #255ff5; color: #fff; border-color: #255ff5; box-shadow: 0 4px 12px rgba(37, 95, 245, .35); z-index: 2; }
+/* 120/9103 в 2D по data-x/y/size из 120.svg: читаемый печатный номер — прозрачная
+   кнопка-область поверх него (без второго видимого текста), лёгкий синий контур/тинт. */
+.floor-room-lbl.is-hotspot { padding: 0; color: transparent; background: transparent; border: 1.5px solid transparent; border-radius: 6px; box-shadow: none; transition: background .12s, border-color .12s; }
+.floor-room-lbl.is-hotspot:hover, .floor-room-lbl.is-hotspot:focus-visible { background: rgba(37, 95, 245, .08); border-color: rgba(37, 95, 245, .85); color: transparent; box-shadow: none; }
+.floor-room-lbl.is-hotspot.is-active { background: rgba(37, 95, 245, .12); border-color: #255ff5; color: transparent; box-shadow: 0 0 0 2px rgba(37, 95, 245, .18); }
+.floor-room-lbl .frl-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; pointer-events: none; }
+/* Мелкий печатный номер (<12 px): одиночная компактная полностью непрозрачная метка ровно на нём. */
+.floor-room-lbl.is-small { background: #fff; }
+.floor-room-lbl.is-small.is-active { background: #255ff5; color: #fff; border-color: #255ff5; }
 .floor-room-pop { position: absolute; pointer-events: auto; display: flex; align-items: center; gap: 5px; padding: 4px 5px 4px 9px; border-radius: 11px; background: #152037; color: #fff; font: 600 11.5px/1 'Onest', system-ui, sans-serif; box-shadow: 0 8px 22px rgba(14, 24, 46, .32); white-space: nowrap; z-index: 5; }
 .floor-room-pop[hidden] { display: none; }
 .floor-room-pop .frp-name { margin-right: 3px; letter-spacing: .01em; }
@@ -757,4 +773,232 @@ button.gate-row:focus-visible { outline: 2px solid var(--accent); outline-offset
   position: absolute; left: 0; top: -30px; transform: translate(-50%, -100%); white-space: nowrap;
   background: var(--ink); color: #fff; font: 600 12px/1.2 'Onest', system-ui, sans-serif; padding: 5px 9px; border-radius: 9px;
   box-shadow: 0 6px 16px rgba(21, 32, 55, .24);
+}
+
+/* ≤379px: компактная шапка без слова «Бауманка»; в обзоре маршрута бейдж слева от трёх кнопок масштаба */
+@media (max-width: 379.98px) {
+  .brand-word { display: none; }
+  #journey-root:not([hidden]) ~ .atlas-controls { justify-content: flex-end; }
+  #journey-root:not([hidden]) .jmap-badge {
+    left: 16px !important;
+    top: 17px !important;
+    right: auto !important;
+    max-width: calc(100% - 160px);
+  }
+}
+
+/* ================================================================== */
+/* p7: «Откуда / Куда» в основной карточке кампуса                     */
+/* ================================================================== */
+.campus-route { position: relative; flex: none; margin: 0 0 11px; padding: 0 0 11px; border-bottom: 1px solid #E8EEF6; }
+.campus-route-title { margin: 0 0 7px; font-size: 15.5px; line-height: 20px; font-weight: 700; letter-spacing: -.012em; color: var(--ink); }
+.campus-od { display: grid; grid-template-columns: 22px minmax(0, 1fr) 44px; column-gap: 8px; align-items: stretch; }
+.campus-od-rail { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: space-between; min-height: 92px; padding: 16px 0; }
+.campus-od-line { position: absolute; left: 50%; top: 22px; bottom: 22px; width: 2px; margin-left: -1px; border-radius: 2px; background: linear-gradient(180deg, rgba(37, 95, 245, .55), rgba(239, 91, 63, .45)); }
+.campus-od-rail .rail-dot { position: relative; z-index: 1; }
+.campus-od-fields { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.campus-route-field {
+  position: relative; display: flex; flex-direction: column; justify-content: center; height: 44px; min-height: 44px; padding: 3px 0 3px 11px;
+  background: #fff; border: 1px solid #D9E3F0; border-radius: 12px;
+  transition: border-color 160ms ease-out, box-shadow 160ms ease-out, background-color 160ms ease-out;
+}
+.campus-route-field:hover { border-color: #C5D4E8; }
+.campus-route-field:focus-within { border-color: #255FF5; box-shadow: 0 0 0 1px #255FF5; z-index: 2; }
+.campus-route-field.has-value { padding-right: 40px; }
+.campus-route-field label { display: block; font-size: 10.5px; line-height: 12px; font-weight: 600; letter-spacing: .015em; color: #667A96; cursor: pointer; }
+.campus-od-input {
+  display: block; width: 100%; height: 22px; padding: 0; border: 0; outline: 0; background: transparent;
+  font-family: 'Onest', system-ui, -apple-system, 'Segoe UI', sans-serif; font-size: 15px; line-height: 22px; font-weight: 600; letter-spacing: -.005em; color: var(--ink);
+}
+.campus-od-input::placeholder { color: #7F91AA; font-weight: 500; opacity: 1; }
+.campus-route-clear {
+  position: absolute; right: 0; top: 0; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 0 11px 11px 0;
+  background: transparent; color: #52657F; display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.crc-ico { width: 22px; height: 22px; border-radius: 50%; background: #E7EEF8; display: inline-flex; align-items: center; justify-content: center; transition: background-color 160ms ease-out, color 160ms ease-out; }
+.campus-route-clear:hover .crc-ico { background: #D7E3F2; color: var(--ink); }
+.campus-route-clear:focus-visible { outline: 2px solid var(--accent); outline-offset: -6px; }
+.campus-swap {
+  align-self: center; width: 44px; height: 44px; padding: 0; border: 1px solid #D9E3F0; border-radius: 12px; background: #fff; color: var(--accent);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  transition: border-color 160ms ease-out, background-color 160ms ease-out;
+}
+.campus-swap .ic { transition: transform 160ms ease-out; }
+.campus-swap:hover { background: var(--accent-soft); border-color: #B9CDF4; }
+.campus-swap:focus-visible { outline: 2px solid #255FF5; outline-offset: 2px; }
+.campus-swap:active { background: var(--accent-soft); border-color: #255FF5; }
+.campus-swap:active .ic { transform: rotate(180deg); }
+.campus-route-listbox { top: calc(100% - 4px); z-index: 55; max-height: min(340px, 48vh); }
+.campus-route-listbox .lb-item { transition: background-color 160ms ease-out; }
+
+/* УЛК · два входа в карточке корпуса и спокойная помета 9102 */
+.ulk-entrance-chips { margin-top: 2px; }
+.ulk-entrance-chip { min-height: 36px; }
+.cc-note.ulk-entrance-note { margin-top: 6px; margin-bottom: 2px; }
+.floor-note { pointer-events: none; }
+.floor-restored-note, .floor-inline-note {
+  display: flex; align-items: flex-start; gap: 6px; margin: 8px 0 2px; padding: 7px 9px; border-radius: 10px;
+  background: #F4F7FB; color: #42546F; font-size: 12px; font-weight: 500; line-height: 1.35;
+}
+.floor-restored-note .ic, .floor-inline-note .ic { margin-top: 1px; color: #6B82A3; }
+
+/* Встроенные сообщения в карточке (телефон): не перекрывают поля, controls и карту */
+.panel-toast {
+  flex: none; margin: 0 0 8px; padding: 5px 9px; border-radius: 10px; background: #F1F6FF; color: #2C4776;
+  font-size: 12px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere;
+}
+.panel-toast[hidden] { display: none !important; }
+/* в карточке кампуса сообщение живёт поверх строки источников (не controls и не поля) и не сдвигает каталог */
+#campus-toast {
+  position: absolute; left: 12px; right: 12px; bottom: 2px; z-index: 6; margin: 0; padding: 3px 8px;
+  border: 1px solid #D6E3FB; box-shadow: 0 2px 8px rgba(21, 32, 55, .10); line-height: 15px;
+}
+
+/* Выбранный корпус на телефоне: компактная строка вместо быстрой пары (на десктопе скрыта) */
+.campus-selected { display: none; align-items: center; gap: 6px; flex: none; min-width: 0; margin: 0 0 8px; }
+.campus-selected-back, .campus-selected-route {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; padding: 0 9px;
+  border: 1px solid #D9E3F0; border-radius: 11px; background: #fff; color: var(--accent);
+  font: 600 12px/1 'Onest', system-ui, -apple-system, 'Segoe UI', sans-serif; cursor: pointer;
+  transition: background-color 160ms ease-out, border-color 160ms ease-out;
+}
+.campus-selected-back:hover, .campus-selected-route:hover { background: var(--accent-soft); border-color: #B9CDF4; }
+.campus-selected-back:focus-visible, .campus-selected-route:focus-visible { outline: 2px solid #255FF5; outline-offset: 2px; }
+.campus-selected-name {
+  flex: 1 1 auto; min-width: 0; font-size: 13.5px; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
+.app { --campus-map-h: 56vh; }
+
+@media (max-width: 760px) {
+  /* карта кампуса выше: в карточке каталога пара «Откуда/Куда»; этаж остаётся 46vh */
+  .campus3d-root, .campus-root { bottom: calc(var(--campus-map-h, 56vh) - 20px); }
+  .panel-campus[data-view="map"] { top: calc(100% - var(--campus-map-h, 56vh) + 6px); }
+  .panel-campus[data-view="floor"] { top: calc(100% - 46vh + 6px); }
+  .campus-route-title { margin-bottom: 6px; font-size: 15px; line-height: 19px; }
+  .campus-od { column-gap: 5px; }
+  .campus-od-input { font-size: 16px; }
+  .campus-route-listbox { padding: 4px; }
+  .campus-route-listbox .lb-item { min-height: 44px; padding: 6px 8px; gap: 8px; }
+  .campus-route-listbox .lb-main { font-size: 13.5px; gap: 3px 6px; }
+  .campus-route-listbox .lb-sub { font-size: 11.5px; line-height: 1.3; margin-top: 1px; }
+  .campus-route-listbox .lb-ico { width: 28px; height: 28px; }
+  .ulk-entrance-chip { min-height: 44px; }
+
+  /* выбран корпус: быстрая пара уступает место карточке; остаются «Каталог», название и «Маршрут» */
+  .panel-campus[data-view="map"].has-selection:not(.is-od-open) .campus-selected { display: flex; }
+  .panel-campus[data-view="map"].has-selection:not(.is-od-open) .campus-route { display: none; }
+
+  /* фокус в поле маршрута: подсказки занимают место каталога; панель опирается на нижнюю кромку карты */
+  .panel-campus.is-od-open {
+    top: calc(100% - var(--campus-map-h, 56vh) + 6px); bottom: calc(8px + var(--kb, 0px)); left: 8px; right: 8px; width: auto; height: auto;
+    max-height: none; padding: 10px 14px; overflow: hidden; z-index: 20; border-radius: 22px;
+  }
+  /* при открытой экранной клавиатуре панель поднимается над ней, не уходя за карту/клавиатуру */
+  .app.is-kb-open .panel-campus.is-od-open {
+    top: auto; max-height: min(62vh, calc(100% - 16px - var(--kb, 0px)));
+  }
+  .panel-campus.is-od-open .campus-head,
+  .panel-campus.is-od-open .campus-selected,
+  .panel-campus.is-od-open .campus-search,
+  .panel-campus.is-od-open .panel-body,
+  .panel-campus.is-od-open .panel-foot { display: none; }
+  .panel-campus.is-od-open .campus-route { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin: 0; padding: 0; border-bottom: 0; }
+  .panel-campus.is-od-open .campus-route-title { flex: none; }
+  .panel-campus.is-od-open .campus-od { flex: none; }
+  .panel-campus.is-od-open .campus-route-listbox {
+    position: static; flex: 1 1 auto; min-height: 0; max-height: none; margin-top: 8px;
+    overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch;
+  }
+}
+
+/* 320×568 и другие невысокие телефоны: компактный заголовок и вторичное, оба поля + строка каталога сразу */
+@media (max-width: 760px) and (max-height: 660px) {
+  .app { --campus-map-h: 64vh; }
+  .panel-campus { padding: 8px 12px 6px; }
+  .panel-campus .campus-head { margin-bottom: 4px; }
+  .panel-campus .campus-sub { display: none; }
+  .panel-campus .campus-route-title { margin-bottom: 4px; font-size: 14px; line-height: 18px; }
+  .panel-campus .campus-route { margin-bottom: 7px; padding-bottom: 7px; }
+  .panel-campus .campus-search { margin-bottom: 6px; }
+  .panel-campus .campus-list-cap { margin: 4px 2px 2px; }
+  .panel-campus .campus-group-cap { padding: 3px 8px 2px; }
+  .panel-campus .panel-foot { padding-top: 2px; }
+  .panel-campus .source-line {
+    flex-wrap: nowrap; overflow: hidden; white-space: nowrap; gap: 4px; margin-top: 2px;
+    font-size: 10px; line-height: 14px;
+  }
+  .panel-campus .source-line > * { flex: none; }
+  .panel-campus .panel-toast { margin-bottom: 4px; padding: 3px 8px; font-size: 11.5px; line-height: 15px; }
+  .panel-campus .campus-selected { margin-bottom: 6px; }
+
+  /* 320×568, карта с выбранным корпусом и строкой «Каталог · имя · Маршрут»:
+     шапка «Кампус» дублирует имя из строки — скрываем её только здесь */
+  .panel-campus[data-view="map"].has-selection:not(.is-od-open) .campus-head { display: none; }
+
+  /* оба входа УЛК в одну строку 254px карточки: без иконок двери, цели 44px, шрифт 12px, текст не обрезан */
+  .panel-campus[data-view="map"].has-selection:not(.is-od-open) .ulk-entrance-chips {
+    flex-wrap: nowrap; gap: 6px; align-items: center;
+  }
+  .panel-campus[data-view="map"].has-selection:not(.is-od-open) .ulk-entrance-chip {
+    flex: 0 0 auto; height: 44px; min-height: 44px; padding: 0 8px; gap: 0;
+    font-size: 12px; line-height: 1; white-space: nowrap;
+  }
+  .panel-campus[data-view="map"].has-selection:not(.is-od-open) .ulk-entrance-chip .ic { display: none; }
+}
+
+/* Невысокий телефон (≤740px): подсказка о пропуске УЛК в раскрытом обзоре — перед формой, у верха прокручиваемой панели */
+.panel-pass-slot { flex: none; min-width: 0; }
+.panel-pass-slot[hidden] { display: none !important; }
+@media (max-width: 760px) and (max-height: 740px) {
+  #panel .panel-body > .panel-pass-slot .overlap-note { margin: 0 2px 9px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .campus-route-field, .campus-route-listbox .lb-item, .campus-swap, .campus-swap .ic, .crc-ico,
+  .campus-selected-back, .campus-selected-route { transition: none !important; }
+  .campus-swap:active .ic { transform: none !important; }
+}
+
+/* ================================================================== */
+/* p10 · П1: мобильный поиск корпусов (#campus-listbox)               */
+/* ================================================================== */
+/* На ≤760px при открытом списке поиска панель растёт вверх от нижней кромки (не выше контролов карты),
+   лишние блоки (шапка, поля маршрута кампуса, каталог, подвал) свёрнуты, поле ввода остаётся сверху
+   и списком не перекрывается; список в потоке панели с внутренней прокруткой и видимым активным пунктом. */
+@media (max-width: 760px) {
+  .panel-campus.is-search-open {
+    top: auto; bottom: calc(8px + var(--kb, 0px));
+    max-height: calc(100% - 68px - var(--kb, 0px));
+    overflow: hidden; z-index: 20;
+  }
+  .panel-campus.is-search-open .campus-head,
+  .panel-campus.is-search-open .campus-selected,
+  .panel-campus.is-search-open .campus-route,
+  .panel-campus.is-search-open .panel-body,
+  .panel-campus.is-search-open .panel-foot { display: none; }
+
+  .panel-campus.is-search-open .campus-search {
+    display: flex; flex-direction: column; align-items: stretch;
+    flex: 0 1 auto; min-height: 0; height: auto; margin: 0; padding: 0;
+    background: transparent; border: 0; box-shadow: none; overflow: hidden;
+  }
+  .panel-campus.is-search-open .campus-search:focus-within { background: transparent; box-shadow: none; border-color: transparent; }
+  .panel-campus.is-search-open .campus-search .cs-ico { position: absolute; left: 11px; top: 13px; z-index: 1; pointer-events: none; }
+  .panel-campus.is-search-open .campus-input {
+    flex: none; width: 100%; height: 44px; padding: 0 40px 0 37px;
+    background: var(--soft); border: 1px solid #E5ECF5; border-radius: 14px;
+  }
+  .panel-campus.is-search-open .campus-search:focus-within .campus-input {
+    background: #fff; border-color: transparent; box-shadow: 0 0 0 1.5px rgba(37, 95, 245, .38);
+  }
+  .panel-campus.is-search-open #campus-q-clear { top: 8px; right: 8px; transform: none; z-index: 2; }
+  .panel-campus.is-search-open .campus-listbox {
+    position: static; left: auto; right: auto; top: auto; width: 100%;
+    flex: 1 1 auto; min-height: 0; max-height: none; margin-top: 8px;
+    border-color: transparent; box-shadow: none;
+    overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; scroll-padding: 6px;
+  }
+  .panel-campus.is-search-open .campus-listbox .lb-item { flex: none; }
 }

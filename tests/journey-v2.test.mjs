@@ -1497,31 +1497,41 @@ test('реальные данные: доступные сети public/network 
     }
   }
 
-  /* P0-3: лестничные серии без противоречий, без листов */
-  if (has('p:103:420') && has('p:106:294')) {
-    for (const [a, b, titleRe] of [
-      ['p:103:420', 'p:106:294', /Спуститесь по лестнице Г с 4 на 2 этаж\./],
-      ['p:106:294', 'p:103:420', /Поднимитесь по лестнице Г с 2 на 4 этаж\./],
+  /* P0-3: лестничные серии без противоречий, без листов; 2↔4 сжимается в один шаг через обе лестницы */
+  if (has('p:103:420') && has('p:103:432') && has('p:106:294')) {
+    for (const [a, b, expectedTitle, stairFrom, stairTo] of [
+      ['p:103:432', 'p:106:294', 'Спуститесь по лестнице Г с 4 на 2 этаж.', 's:103:arc', 's:106:G'],
+      ['p:106:294', 'p:103:432', 'Поднимитесь по лестнице Г с 2 на 4 этаж.', 's:106:G', 's:103:arc'],
+      ['p:103:420', 'p:106:294', 'Спуститесь по лестнице В с 4 на 2 этаж.', 's:103:stairV', 's:106:V'],
+      ['p:106:294', 'p:103:420', 'Поднимитесь по лестнице В с 2 на 4 этаж.', 's:106:V', 's:103:stairV'],
     ]) {
       const r = planJourney(index, [a, b]);
       checkClean(r, `${a}→${b}`);
       assert.equal(r.status, 'ok');
+      assert.equal(r.steps[0].from, a, `${a}→${b}: старт маршрута`);
+      assert.equal(r.steps[r.steps.length - 1].to, b, `${a}→${b}: финиш маршрута`);
       const stairs = r.steps.filter((s) => s.kind === 'stairs');
-      assert.equal(stairs.length, 1, `${a}→${b}: лестница Г должна сжаться в один шаг`);
-      assert.match(stairs[0].title, titleRe);
+      assert.equal(stairs.length, 1, `${a}→${b}: 2↔4 должна сжаться в один шаг (${expectedTitle})`);
+      assert.equal(stairs[0].title, expectedTitle, `${a}→${b}: точный заголовок лестницы`);
+      assert.equal(stairs[0].from, stairFrom, `${a}→${b}: начало лестничного шага`);
+      assert.equal(stairs[0].to, stairTo, `${a}→${b}: конец лестничного шага`);
       assert.ok(!/лист/i.test(`${stairs[0].title} ${stairs[0].detail}`));
     }
   }
 
-  /* P0-1: floorOnly ГУК — достоверный узел этажа своей части, partial без линии к аудитории */
-  if (has('p:103:420') && has('l:22:306ю')) {
-    const fwd = planJourney(index, ['p:103:420', 'l:22:306ю']);
-    const rev = planJourney(index, ['l:22:306ю', 'p:103:420']);
-    for (const [r, label] of [[fwd, '420→306ю'], [rev, '306ю→420']]) {
+  /* P0-1: floorOnly ГУК — достоверный узел этажа своей части, partial без линии к аудитории.
+     8 прежних l:22:* из расписания и poi:120:339ю стали полноценными room листа 120 (см. journey-120.test.mjs),
+     поэтому единственный оставшийся floorOnly южного крыла — 300а.2ю (на плане 120 его нет). */
+  if (has('p:103:420') && has('l:22:300а.2ю')) {
+    const FL = 'l:22:300а.2ю';
+    assert.equal(index.byId.get(FL).floorOnly, true, `${FL}: остаётся ориентиром этажа`);
+    const fwd = planJourney(index, ['p:103:420', FL]);
+    const rev = planJourney(index, [FL, 'p:103:420']);
+    for (const [r, label] of [[fwd, '420→300а.2ю'], [rev, '300а.2ю→420']]) {
       checkClean(r, label);
       assert.equal(r.status, 'partial');
       assert.deepEqual(r.gateIds, []);
-      assert.ok(!r.steps.some((s) => s.from === 'l:22:306ю' || s.to === 'l:22:306ю'), `${label}: фиктивная точка аудитории`);
+      assert.ok(!r.steps.some((s) => s.from === FL || s.to === FL), `${label}: фиктивная точка аудитории`);
       assert.ok(!r.steps.some((s) => s.kind === 'gate' || s.kind === 'street'), `${label}: улица/КПП на внутреннем маршруте ГУК`);
       assert.match(r.message, /Третий этаж южного крыла, дальше номер уточните на месте/);
       assert.match(r.message, /не к аудитории/);
@@ -1532,21 +1542,23 @@ test('реальные данные: доступные сети public/network 
     assert.equal(fwd.steps[fwd.steps.length - 1].to, 's:120:right');
     assert.equal(rev.steps[0].from, 's:120:right');
   }
-  if (has('b:20') && has('l:22:306ю') && index.gates.length) {
-    const toFl = planJourney(index, ['b:20', 'l:22:306ю']);
-    checkClean(toFl, 'b:20→306ю');
+  if (has('b:20') && has('l:22:300а.2ю') && index.gates.length) {
+    const FL = 'l:22:300а.2ю';
+    const toFl = planJourney(index, ['b:20', FL]);
+    checkClean(toFl, 'b:20→300а.2ю');
     assert.equal(toFl.status, 'partial');
     assert.equal(toFl.gateIds.length, 1);
     assert.ok(index.byId.get(toFl.gateIds[0]).gate === true);
     const gs = toFl.steps.find((s) => s.kind === 'gate');
     assert.ok(gs && /Нужен пропуск/.test(gs.detail));
-    assert.ok(!toFl.steps.some((s) => s.from === 'l:22:306ю' || s.to === 'l:22:306ю'));
+    assert.ok(!toFl.steps.some((s) => s.from === FL || s.to === FL));
     assert.equal(toFl.steps[toFl.steps.length - 1].to, 's:120:right');
     assert.match(toFl.message, /Третий этаж южного крыла, дальше номер уточните на месте/);
   }
-  if (has('b:47') && has('l:22:306ю') && index.gates.length) {
-    const toFl = planJourney(index, ['b:47', 'l:22:306ю']);
-    checkClean(toFl, 'b:47→306ю');
+  if (has('b:47') && has('l:22:300а.2ю') && index.gates.length) {
+    const FL = 'l:22:300а.2ю';
+    const toFl = planJourney(index, ['b:47', FL]);
+    checkClean(toFl, 'b:47→300а.2ю');
     assert.equal(toFl.status, 'partial');
     assert.equal(toFl.gateIds.length, 1);
     assert.equal(toFl.steps[toFl.steps.length - 1].to, 's:120:right');

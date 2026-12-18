@@ -81,9 +81,81 @@ export async function loadLevelGeometry(levelId, { signal } = {}) {
   return { w: Number.isFinite(w) && w > 0 ? w : null, h: Number.isFinite(h) && h > 0 ? h : null, walls, slabs };
 }
 
-export function levelImageUrl(levelId) {
+// ── Единая функция URL изображения листа ────────────────────────────────────
+// Лист 120 (южное крыло, 3 этаж) — новая ручная схема по чертежу: везде
+// (атлас 2D/3D, сборка 9103, одиночные и составные маршруты) используется
+// вектор plans/120.svg вместо старого фото. Архивное фото atlas/full/120.webp —
+// только по явной ссылке «Исходное фото ↗». Остальные листы — прежний webp.
+export const SCHEME_SHEETS = Object.freeze([120]);
+
+// Занятая областью листа 120 в его локальных координатах [x0,y0,x1,y1]:
+// [0,380,3954,3512] — основное тело (запад-юг-циркуль-высотка), [3180,0,3954,380] —
+// приставной узел Д справа вверху до шва, [3954,0,3995,950] — узкая полоса выступа
+// круглых частей фасада за шов (высотка 77 начинается только с y≈1091, поэтому сверху
+// полоса свободна). Верхний левый угол листа пуст: у чужих растров и белого растра 120
+// вычитаются только эти три непересекающихся прямоугольника, а не весь bbox — стена 313
+// дворца 111 сохраняется. Шов с высоткой внизу остаётся X=3954.
+export const SCHEME120_SEAM_X = 3954;
+export const SCHEME120_TOP_X = 3995;
+export const SCHEME120_TOP_Y = 950;
+export const SCHEME120_FOOTPRINT = Object.freeze([
+  Object.freeze([0, 380, 3954, 3512]),
+  Object.freeze([3180, 0, 3954, 380]),
+  Object.freeze([3954, 0, 3995, 950]),
+]);
+
+/** Те же прямоугольники в общих координатах сборки: common = offset + local · scale. */
+export function scheme120FootprintCommon({ ox = 0, oy = 0, scale = 1 } = {}) {
+  return SCHEME120_FOOTPRINT.map(([x0, y0, x1, y1]) => ({
+    x0: ox + x0 * scale, y0: oy + y0 * scale,
+    x1: ox + x1 * scale, y1: oy + y1 * scale,
+  }));
+}
+
+export function isSchemeSheet(levelId) {
+  return SCHEME_SHEETS.includes(Number(levelId));
+}
+
+export function sheetPlanUrl(levelId) {
+  return `plans/${encodeURIComponent(levelId)}.svg`;
+}
+
+export function sheetArchivePhotoUrl(levelId) {
+  return `${BASE}full/${encodeURIComponent(levelId)}.webp`;
+}
+
+// Сборка 9102 (ГУК, 2 этаж): производные листы с восстановленными переходами 64↔119 (юг) и
+// 64↔106 (север) — plans/9102/{64,119,106}.webp. Используются ТОЛЬКО внутри сборки 9102
+// (второй аргумент compositeId === 9102): одиночные листы, архивы atlas/, другие сборки и
+// самостоятельные виды 64/106/119 остаются на прежних atlas/{id}.webp.
+export const JOIN_9102_ID = 9102;
+export const JOIN_9102_LEVELS = Object.freeze([64, 106, 119]);
+
+export function sheetCompositeUrl(levelId) {
+  return `plans/${JOIN_9102_ID}/${encodeURIComponent(Number(levelId))}.webp`;
+}
+
+export function sheetImageUrl(levelId, compositeId) {
+  const lvl = Number(levelId);
+  if (isSchemeSheet(lvl)) return sheetPlanUrl(lvl);
+  if (compositeId !== undefined && compositeId !== null && Number(compositeId) === JOIN_9102_ID
+      && JOIN_9102_LEVELS.includes(lvl)) {
+    return sheetCompositeUrl(lvl);
+  }
   return `${BASE}${encodeURIComponent(levelId)}.webp`;
 }
+
+/**
+ * Нужно ли фоново проверять архив full/{id}.webp HEAD-запросом при открытии листа.
+ * Составные сборки не проверяются; для листа 120 (новая схема) архив доступен только
+ * по явному переходу «Исходное фото ↗» — без HEAD при загрузке.
+ */
+export function shouldProbeFullScan(levelId, isCompositeLevel = false) {
+  return !isCompositeLevel && !isSchemeSheet(levelId);
+}
+
+/** Прежнее имя — тот же URL (для совместимости импортов). */
+export const levelImageUrl = sheetImageUrl;
 
 // ── Ручной разбор интерьеров (/interiors/): index.json + {level}.json ──────────
 // Контракт: index = { levels: [78, 103, 121, ...] }; ID.json =
@@ -127,7 +199,10 @@ export function validateInterior(raw, expectId) {
       let sx = 0, sy = 0; r.polygon.forEach((q) => { sx += Number(q[0]); sy += Number(q[1]); });
       cx = sx / r.polygon.length; cy = sy / r.polygon.length;
     }
-    rooms.push({ name: String(r.name == null ? '' : r.name).trim(), center: [cx, cy], polygon: r.polygon.map((q) => [Number(q[0]), Number(q[1])]) });
+    const room = { name: String(r.name == null ? '' : r.name).trim(), center: [cx, cy], polygon: r.polygon.map((q) => [Number(q[0]), Number(q[1])]) };
+    // nodeId (напр. u:120:N) — стабильная связь комнаты ручного макета с узлом сети
+    if (r.nodeId != null && String(r.nodeId).trim()) room.nodeId = String(r.nodeId).trim();
+    rooms.push(room);
   });
   const doors = (Array.isArray(raw.doors) ? raw.doors : []).filter(okSeg).map((s) => [Number(s[0]), Number(s[1]), Number(s[2]), Number(s[3])]);
   const windows = (Array.isArray(raw.windows) ? raw.windows : []).filter(okSeg).map((s) => [Number(s[0]), Number(s[1]), Number(s[2]), Number(s[3])]);

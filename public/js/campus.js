@@ -6,6 +6,9 @@ import {
   GATES, GATE_LABELS, FOUNTAIN, MONUMENT, MONUMENT_RING, YARD_PATHS, GATEHOUSE_OSM, PORTAL, ULK_BRIDGE,
   layoutLabels as layoutLabelItems, leaderAnchor, isGatehouseContextPolygon, yardBlocksTree, pointInRing,
 } from './campus-geometry.js';
+import {
+  ENTRANCE_COLORS, ENTRANCE_LABEL, isUlkAtlasId, readEntrances, makeEntranceLayoutItem, entranceLeaderGeometry,
+} from './entrance-labels.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 function el(tag, attrs = {}, parent) {
@@ -193,7 +196,7 @@ function isUlkFootbridge(b) {
   return cx >= 550 && cx <= 670 && cy >= -620 && cy <= -560;
 }
 
-export function mountCampus(root, data, { onSelect, onGate } = {}) {
+export function mountCampus(root, data, { onSelect, onGate, getEntrances, onEntrance } = {}) {
   ensureCampusNavCss();
   root.innerHTML = '';
   const model = buildModel(data);
@@ -257,6 +260,100 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
     el('circle', { class: 'cgl-ring', cx: ax.toFixed(1), cy: ay.toFixed(1), r: 5.2 }, grp);
   }
 
+  /**
+   * Выноска входа УЛК (SVG): белая скруглённая плашка, синий текст Onest 600,
+   * короткий синий указатель, тонкая линия к зданию и синяя точка с белым ободком.
+   */
+  function drawEntranceLabel(m, rc) {
+    const { x, y, w, h, ax, ay } = rc;
+    const id = m.id;
+    const grp = el('g', {
+      class: 'campus-entrance-lbl', tabindex: '0', focusable: 'true', role: 'button',
+      'aria-label': m.text, 'data-entrance': id,
+      style: 'cursor:pointer;outline:none;touch-action:manipulation',
+    }, labelsLayer);
+    const activate = () => { if (onEntrance) onEntrance(id); };
+    grp.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    grp.addEventListener('click', (ev) => { ev.stopPropagation(); activate(); });
+    grp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Spacebar' || ev.code === 'Space') {
+        ev.preventDefault(); ev.stopPropagation();
+        activate();
+      }
+    });
+
+    // Интерактивная группа — только плашка, рамка фокуса и hit-прямоугольник (его центр = центр кнопки).
+    const off = ENTRANCE_LABEL.frameOffset;
+    const frame = el('rect', {
+      class: 'cel-frame', x: (x - off).toFixed(1), y: (y - off).toFixed(1), width: (w + off * 2).toFixed(1),
+      height: (h + off * 2).toFixed(1), rx: ENTRANCE_LABEL.frameRadius, fill: ENTRANCE_COLORS.white,
+      stroke: ENTRANCE_COLORS.blue, 'stroke-width': 0, 'pointer-events': 'none',
+    }, grp);
+    const card = el('rect', {
+      class: 'cel-card', x: x.toFixed(1), y: y.toFixed(1), width: w.toFixed(1), height: h.toFixed(1),
+      rx: ENTRANCE_LABEL.radius, fill: ENTRANCE_COLORS.white, stroke: ENTRANCE_COLORS.cardStroke,
+      'stroke-width': 1, 'pointer-events': 'none',
+    }, grp);
+    const t = el('text', {
+      class: 'cel-text', x: (x + w / 2).toFixed(1), y: (y + h / 2 + 4.35).toFixed(1), 'text-anchor': 'middle',
+      'font-family': ENTRANCE_LABEL.fontFamily, 'font-size': ENTRANCE_LABEL.fontSize,
+      'font-weight': ENTRANCE_LABEL.fontWeight, fill: ENTRANCE_COLORS.blue,
+      'pointer-events': 'none', style: 'user-select:none',
+    }, grp);
+    t.textContent = m.text;
+    // Прозрачная зона нажатия для тача (+12 px): больше рамки, поэтому bbox группы целиком кликабелен.
+    el('rect', {
+      class: 'cel-hit', x: (x - 6).toFixed(1), y: (y - 6).toFixed(1), width: (w + 12).toFixed(1),
+      height: (h + 12).toFixed(1), rx: ENTRANCE_LABEL.frameRadius + 2, fill: 'transparent', 'pointer-events': 'all',
+    }, grp);
+
+    // Декор (указатель, линия, кружки) — вне интерактивного g и не перехватывает тапы.
+    const decor = el('g', {
+      class: 'campus-entrance-decor', 'data-entrance-decor': id, 'aria-hidden': 'true',
+      'pointer-events': 'none', style: 'pointer-events:none',
+    }, labelsLayer);
+    const geo = entranceLeaderGeometry({ x, y, w, h }, ax, ay);
+    let caseLine = null, line = null;
+    if (geo.hasLine) {
+      caseLine = el('line', {
+        class: 'cel-line-case', x1: geo.lineX1.toFixed(1), y1: geo.lineY1.toFixed(1),
+        x2: geo.lineX2.toFixed(1), y2: geo.lineY2.toFixed(1),
+        stroke: ENTRANCE_COLORS.white, 'stroke-width': 3, 'stroke-linecap': 'round', opacity: 0.86, 'pointer-events': 'none',
+      }, decor);
+      line = el('line', {
+        class: 'cel-line', x1: geo.lineX1.toFixed(1), y1: geo.lineY1.toFixed(1),
+        x2: geo.lineX2.toFixed(1), y2: geo.lineY2.toFixed(1),
+        stroke: ENTRANCE_COLORS.blue, 'stroke-width': ENTRANCE_LABEL.lineWidth, 'stroke-linecap': 'round', 'pointer-events': 'none',
+      }, decor);
+    }
+    if (geo.hasLeader) {
+      el('polygon', { class: 'cel-pointer', points: geo.pointerPoints, fill: ENTRANCE_COLORS.blue, 'pointer-events': 'none' }, decor);
+    }
+    el('circle', {
+      class: 'cel-halo', cx: ax.toFixed(1), cy: ay.toFixed(1), r: ENTRANCE_LABEL.haloR,
+      fill: ENTRANCE_COLORS.white, stroke: ENTRANCE_COLORS.haloStroke, 'stroke-width': 0.7, 'pointer-events': 'none',
+    }, decor);
+    el('circle', {
+      class: 'cel-dot', cx: ax.toFixed(1), cy: ay.toFixed(1), r: ENTRANCE_LABEL.dotR,
+      fill: ENTRANCE_COLORS.blue, 'pointer-events': 'none',
+    }, decor);
+
+    let focused = false, hovered = false;
+    const paint = () => {
+      const on = focused || hovered;
+      grp.classList.toggle('is-active', on);
+      frame.setAttribute('stroke-width', on ? '2.2' : '0');
+      card.setAttribute('stroke', on ? ENTRANCE_COLORS.blue : ENTRANCE_COLORS.cardStroke);
+      card.setAttribute('stroke-width', on ? '1.5' : '1');
+      if (line) line.setAttribute('stroke-width', on ? 1.8 : ENTRANCE_LABEL.lineWidth);
+      if (caseLine) caseLine.setAttribute('stroke-width', on ? 3.4 : 3);
+    };
+    grp.addEventListener('focus', () => { focused = true; paint(); });
+    grp.addEventListener('blur', () => { focused = false; paint(); });
+    grp.addEventListener('pointerenter', (ev) => { if (ev.pointerType !== 'touch') { hovered = true; paint(); } });
+    grp.addEventListener('pointerleave', () => { hovered = false; paint(); });
+  }
+
   /** Обычная подпись корпуса: выноска от ближайшей точки плашки (leaderAnchor) для любой длины. */
   function drawLabel(m, rc) {
     const { x, y, w, h, ax, ay } = rc;
@@ -265,16 +362,17 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
     const dist = Math.hypot(px - ax, py - ay);
     if (dist > 2.5) {
       el('line', {
+        class: 'cl-line' + (isSel ? ' is-sel' : ''),
         x1: ax.toFixed(1), y1: ay.toFixed(1), x2: px.toFixed(1), y2: py.toFixed(1),
         stroke: isSel ? '#255FF5' : '#7C93B3', 'stroke-width': isSel ? 1.5 : 1.2,
         opacity: isSel ? 0.95 : 0.8, 'stroke-linecap': 'round',
       }, labelsLayer);
     }
     if (d.addressPoint) {
-      el('circle', { cx: ax.toFixed(1), cy: ay.toFixed(1), r: 7.5, fill: 'rgba(239,91,63,.16)', stroke: '#EF5B3F', 'stroke-width': 1.6 }, labelsLayer);
-      el('circle', { cx: ax.toFixed(1), cy: ay.toFixed(1), r: 4, fill: '#EF5B3F', stroke: '#fff', 'stroke-width': 1.8 }, labelsLayer);
+      el('circle', { class: 'cl-addr-halo', cx: ax.toFixed(1), cy: ay.toFixed(1), r: 7.5, fill: 'rgba(239,91,63,.16)', stroke: '#EF5B3F', 'stroke-width': 1.6 }, labelsLayer);
+      el('circle', { class: 'cl-addr-dot', cx: ax.toFixed(1), cy: ay.toFixed(1), r: 4, fill: '#EF5B3F', stroke: '#fff', 'stroke-width': 1.8 }, labelsLayer);
     } else {
-      el('circle', { cx: ax.toFixed(1), cy: ay.toFixed(1), r: 3, fill: isSel || d.group ? '#255FF5' : '#7CA4EA', stroke: '#fff', 'stroke-width': 1.5 }, labelsLayer);
+      el('circle', { class: 'cl-dot' + (isSel || d.group ? ' is-key' : ''), cx: ax.toFixed(1), cy: ay.toFixed(1), r: 3, fill: isSel || d.group ? '#255FF5' : '#7CA4EA', stroke: '#fff', 'stroke-width': 1.5 }, labelsLayer);
     }
     const grp = el('g', { class: 'campus-lbl' + (isSel ? ' is-selected' : '') + (d.group ? ' is-group' : ''), transform: `translate(${x.toFixed(1)} ${y.toFixed(1)})` }, labelsLayer);
     if (d.groupKey) grp.setAttribute('data-gsel', '1');
@@ -285,8 +383,8 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
       grp.addEventListener('pointerdown', (ev) => ev.stopPropagation());
       grp.addEventListener('click', (ev) => { ev.stopPropagation(); if (onSelect) onSelect(target); });
     }
-    el('rect', { x: 0, y: 0, width: w, height: h, rx: 9.5, fill: isSel ? '#255FF5' : 'rgba(255,255,255,0.95)', stroke: isSel ? '#255FF5' : (d.group ? '#B8CCF5' : '#D5E0EE'), 'stroke-width': 1 }, grp);
-    const t = el('text', { x: w / 2, y: h / 2 + 4, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 600, fill: isSel ? '#fff' : '#152037', style: "font-family:'Onest',system-ui,sans-serif;pointer-events:none" }, grp);
+    el('rect', { class: 'cl-rect', x: 0, y: 0, width: w, height: h, rx: 9.5, fill: isSel ? '#255FF5' : 'rgba(255,255,255,0.95)', stroke: isSel ? '#255FF5' : (d.group ? '#B8CCF5' : '#D5E0EE'), 'stroke-width': 1 }, grp);
+    const t = el('text', { class: 'cl-text', x: w / 2, y: h / 2 + 4, 'text-anchor': 'middle', 'font-size': 11.5, 'font-weight': 600, fill: isSel ? '#fff' : '#152037', style: "font-family:'Onest',system-ui,sans-serif;pointer-events:none" }, grp);
     t.textContent = d.text;
   }
 
@@ -318,6 +416,19 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
       const w = gl.text.length * 6.6 + 26, h = 19;
       items.push({ id: gl.id, ax: sx, ay: sy, w, h, prio: GATE_PRIO[gl.id] != null ? GATE_PRIO[gl.id] : -98, must: gukFocus });
       meta.set(gl.id, { kind: 'gate', id: gl.id, text: gl.text });
+    }
+
+    // Входы УЛК: только когда выбран сам корпус atlasId 20; раскладка общая с КПП и подписями.
+    if (!gukFocus && selected && isUlkAtlasId(selected.atlasId)) {
+      const entrances = readEntrances(getEntrances);
+      entrances.forEach((ent, i) => {
+        const sx = cam.tx + ent.campusPoint[0] * cam.k;
+        const sy = cam.ty + ent.campusPoint[1] * cam.k;
+        if (sx < av.x - 36 || sx > av.x + av.w + 36 || sy < av.y - 36 || sy > av.y + av.h + 36) return;
+        const item = makeEntranceLayoutItem(ent, i, sx, sy);
+        items.push(item);
+        meta.set(item.id, { kind: 'entrance', id: ent.id, text: ent.text });
+      });
     }
 
     for (const d of labelDefs) {
@@ -354,6 +465,7 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
       const m = meta.get(id);
       if (!m) continue;
       if (m.kind === 'gate') drawGateLabel(m, rc);
+      else if (m.kind === 'entrance') drawEntranceLabel(m, rc);
       else drawLabel(m, rc);
     }
   }
@@ -399,43 +511,44 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
 
   function render() {
     g.innerHTML = '';
-    el('rect', { x: -6000, y: -6000, width: 14000, height: 14000, fill: COL.bg }, g);
+    el('rect', { class: 'cn-bg', x: -6000, y: -6000, width: 14000, height: 14000, fill: COL.bg }, g);
     // парки
     (osm.parks || []).forEach((p) => {
       if (!p.poly || p.poly.length < 3) return;
       const c = (p.kind === 'pitch' || p.kind === 'stadium' || p.kind === 'grass' || p.kind === 'playground') ? COL.pitch : ((p.kind === 'forest' || p.kind === 'wood') ? COL.wood : COL.park);
-      el('path', { d: pathOf(p.poly), fill: c, stroke: 'rgba(140,180,150,.35)', 'stroke-width': 0.8 }, g);
+      const cls = c === COL.pitch ? ' cn-pitch' : (c === COL.wood ? ' cn-wood' : '');
+      el('path', { class: 'cn-park' + cls, d: pathOf(p.poly), fill: c, stroke: 'rgba(140,180,150,.35)', 'stroke-width': 0.8 }, g);
     });
     // дороги
     const roads = osm.roads || {};
-    const drawLines = (arr, width, color, cap = 'round') => {
-      (arr || []).forEach((r) => { const pts = r.points || r; if (!pts || pts.length < 2) return; el('path', { d: pathOf(pts, false), fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linecap': cap, 'stroke-linejoin': 'round' }, g); });
+    const drawLines = (arr, width, color, cap = 'round', cls = '') => {
+      (arr || []).forEach((r) => { const pts = r.points || r; if (!pts || pts.length < 2) return; el('path', { class: cls, d: pathOf(pts, false), fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linecap': cap, 'stroke-linejoin': 'round' }, g); });
     };
-    drawLines(roads.major, 11, COL.roadCase);
-    drawLines(roads.major, 8.4, COL.roadMajor);
-    drawLines(roads.minor, 3.2, COL.roadMinor);
-    drawLines(roads.rail, 2.0, '#BAC7D8');
+    drawLines(roads.major, 11, COL.roadCase, 'round', 'cn-case');
+    drawLines(roads.major, 8.4, COL.roadMajor, 'round', 'cn-road');
+    drawLines(roads.minor, 3.2, COL.roadMinor, 'round', 'cn-road-minor');
+    drawLines(roads.rail, 2.0, '#BAC7D8', 'round', 'cn-rail');
     // вода
     const water = osm.water || {};
     const axis = water.river && water.river.points ? water.river.points : (water.axis || null);
     const riverW = (water.river && water.river.width) || water.width || 38;
-    (water.polygons || []).forEach((poly) => { if (poly && poly.length >= 3) el('path', { d: pathOf(poly), fill: COL.water, stroke: 'none' }, g); });
+    (water.polygons || []).forEach((poly) => { if (poly && poly.length >= 3) el('path', { class: 'cn-water cn-water-poly', d: pathOf(poly), fill: COL.water, stroke: 'none' }, g); });
     if (axis && axis.length > 1) {
       // одна непрерывная бирюзовая вода с тёмной кромкой берега (без расходящихся слоёв)
-      el('path', { d: pathOf(axis, false), fill: 'none', stroke: '#4E96A8', 'stroke-width': riverW + 2.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g);
-      el('path', { d: pathOf(axis, false), fill: 'none', stroke: COL.water, 'stroke-width': riverW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g);
+      el('path', { class: 'cn-water-edge', d: pathOf(axis, false), fill: 'none', stroke: '#4E96A8', 'stroke-width': riverW + 2.6, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g);
+      el('path', { class: 'cn-water cn-water-line', d: pathOf(axis, false), fill: 'none', stroke: COL.water, 'stroke-width': riverW, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, g);
     }
     (osm.bridges || []).forEach((b) => {
       if (isUlkFootbridge(b)) return; // пешеходный мост у УЛК рисуется отдельной ломаной ULK_BRIDGE
       const pts = b.points || [];
       if (pts.length < 2) return;
       const isFoot = b.kind === 'footbridge' || b.kind === 'foot';
-      el('path', { d: pathOf(pts, false), fill: 'none', stroke: '#FBF8F2', 'stroke-width': isFoot ? 5.5 : 11, 'stroke-linecap': 'butt', 'stroke-linejoin': 'round', 'data-bridge': '1' }, g);
+      el('path', { class: 'cn-bridge', d: pathOf(pts, false), fill: 'none', stroke: '#FBF8F2', 'stroke-width': isFoot ? 5.5 : 11, 'stroke-linecap': 'butt', 'stroke-linejoin': 'round', 'data-bridge': '1' }, g);
     });
     // мост УЛК: светлая окантовка и охра поверх
     if (ULK_BRIDGE && ULK_BRIDGE.points && ULK_BRIDGE.points.length > 1) {
       for (const [color, width] of [['#F4EEE0', 5.6], ['#C8933F', 4.4]]) {
-        el('path', { d: pathOf(ULK_BRIDGE.points, false), fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'data-bridge': 'ulk' }, g);
+        el('path', { class: color === '#C8933F' ? 'cn-ulk-bridge' : 'cn-ulk-bridge-case', d: pathOf(ULK_BRIDGE.points, false), fill: 'none', stroke: color, 'stroke-width': width, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'data-bridge': 'ulk' }, g);
       }
     }
     // деревья кампуса (из campus-scene.json) — мягкие кроны трёх оттенков; двор/дорожки/домики без деревьев
@@ -445,7 +558,8 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
       const gt = el('g', { 'data-trees': '1', opacity: 0.88 }, g);
       sceneTrees.forEach((t) => {
         if (yardBlocksTree(t.x, t.y)) return;
-        el('circle', { cx: t.x.toFixed(1), cy: t.y.toFixed(1), r: ((t.r || 4.6) * 0.78).toFixed(1), fill: TC[t.tone] || TC.a }, gt);
+        const tone = TC[t.tone] ? t.tone : 'a';
+        el('circle', { class: 'cn-tree cn-tree-' + tone, cx: t.x.toFixed(1), cy: t.y.toFixed(1), r: ((t.r || 4.6) * 0.78).toFixed(1), fill: TC[t.tone] || TC.a }, gt);
       });
     }
     // контекстные здания (без домиков проходных — они рисуются по GATEHOUSE_OSM)
@@ -453,34 +567,34 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
       const poly = b.poly || b.outer;
       if (!poly || poly.length < 3) return;
       if (isGatehouseContextPolygon(poly)) return;
-      el('path', { d: pathOf(poly), fill: COL.ctx, stroke: '#C9C4BA', 'stroke-width': 0.7 }, g);
+      el('path', { class: 'cn-ctx', d: pathOf(poly), fill: COL.ctx, stroke: '#C9C4BA', 'stroke-width': 0.7 }, g);
     });
     // двор: дорожки, кольцо памятника, фонтан, памятник, портал (после контекста, до корпусов)
     const yardG = el('g', { 'data-yard': '1' }, g);
     const yardLine = (pts, close) => {
       const d = pathOf(pts, close);
-      el('path', { d, fill: 'none', stroke: '#E4DBC8', 'stroke-width': 4.0, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, yardG);
-      el('path', { d, fill: 'none', stroke: '#FBF8F0', 'stroke-width': 3.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, yardG);
+      el('path', { class: 'cn-yard-case', d, fill: 'none', stroke: '#E4DBC8', 'stroke-width': 4.0, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, yardG);
+      el('path', { class: 'cn-yard', d, fill: 'none', stroke: '#FBF8F0', 'stroke-width': 3.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }, yardG);
     };
     YARD_PATHS.forEach((pts) => { if (pts && pts.length > 1) yardLine(pts, false); });
     if (MONUMENT_RING && MONUMENT_RING.length > 2) yardLine(MONUMENT_RING, true);
     if (FOUNTAIN) {
-      el('circle', { cx: FOUNTAIN.x.toFixed(2), cy: FOUNTAIN.z.toFixed(2), r: 5, fill: '#FFFFFF', stroke: '#C9D6D8', 'stroke-width': 1.2, 'data-fountain': '1' }, yardG);
-      el('circle', { cx: FOUNTAIN.x.toFixed(2), cy: FOUNTAIN.z.toFixed(2), r: FOUNTAIN.bowlR || 2.1, fill: '#7FA6B0' }, yardG);
-      el('circle', { cx: FOUNTAIN.x.toFixed(2), cy: FOUNTAIN.z.toFixed(2), r: 1.25, fill: '#A6C4CB' }, yardG);
+      el('circle', { class: 'cn-fountain-rim', cx: FOUNTAIN.x.toFixed(2), cy: FOUNTAIN.z.toFixed(2), r: 5, fill: '#FFFFFF', stroke: '#C9D6D8', 'stroke-width': 1.2, 'data-fountain': '1' }, yardG);
+      el('circle', { class: 'cn-fountain-bowl', cx: FOUNTAIN.x.toFixed(2), cy: FOUNTAIN.z.toFixed(2), r: FOUNTAIN.bowlR || 2.1, fill: '#7FA6B0' }, yardG);
+      el('circle', { class: 'cn-fountain-hi', cx: FOUNTAIN.x.toFixed(2), cy: FOUNTAIN.z.toFixed(2), r: 1.25, fill: '#A6C4CB' }, yardG);
     }
     if (MONUMENT) {
-      el('circle', { cx: MONUMENT.x.toFixed(2), cy: MONUMENT.z.toFixed(2), r: MONUMENT.baseR || 1.9, fill: '#DCD8D0', stroke: '#9C9890', 'stroke-width': 1, 'data-monument': '1' }, yardG);
-      el('circle', { cx: MONUMENT.x.toFixed(2), cy: MONUMENT.z.toFixed(2), r: 0.95, fill: '#7A5C3E' }, yardG);
+      el('circle', { class: 'cn-mon-base', cx: MONUMENT.x.toFixed(2), cy: MONUMENT.z.toFixed(2), r: MONUMENT.baseR || 1.9, fill: '#DCD8D0', stroke: '#9C9890', 'stroke-width': 1, 'data-monument': '1' }, yardG);
+      el('circle', { class: 'cn-mon', cx: MONUMENT.x.toFixed(2), cy: MONUMENT.z.toFixed(2), r: 0.95, fill: '#7A5C3E' }, yardG);
     }
     if (PORTAL) {
-      el('circle', { cx: PORTAL.x.toFixed(2), cy: PORTAL.z.toFixed(2), r: 1.0, fill: '#3E4652', stroke: '#FFFFFF', 'stroke-width': 0.9, 'data-portal': '1' }, yardG);
+      el('circle', { class: 'cn-portal', cx: PORTAL.x.toFixed(2), cy: PORTAL.z.toFixed(2), r: 1.0, fill: '#3E4652', stroke: '#FFFFFF', 'stroke-width': 0.9, 'data-portal': '1' }, yardG);
     }
     // домики проходных по реальным контурам OSM
     ['gate:1', 'gate:2'].forEach((id) => {
       const outer = GATEHOUSE_OSM && GATEHOUSE_OSM[id] && GATEHOUSE_OSM[id].outer;
       if (!outer || outer.length < 3) return;
-      el('path', { d: pathOf(outer), fill: '#EFE9DC', stroke: '#4A5260', 'stroke-width': 1.3, 'stroke-linejoin': 'round', 'data-gatehouse': id }, g);
+      el('path', { class: 'cn-gatehouse', d: pathOf(outer), fill: '#EFE9DC', stroke: '#4A5260', 'stroke-width': 1.3, 'stroke-linejoin': 'round', 'data-gatehouse': id }, g);
     });
     // корпуса кампуса
     const defs = model.buildings;
@@ -491,19 +605,19 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
       const isHov = hover === b.key;
       const grp = el('g', { 'data-key': b.key, style: 'cursor:pointer' }, g);
       b.parts.forEach((poly) => {
-        el('path', { d: pathOf(poly), fill: isSel ? COL.selFill : (isHov ? '#EEF4FF' : COL.bld), stroke: isSel ? COL.sel : COL.bldStroke, 'stroke-width': isSel ? 2.4 : 1.3, 'stroke-linejoin': 'round' }, grp);
+        el('path', { class: 'cn-bld' + (isSel ? ' is-sel' : (isHov ? ' is-hov' : '')), d: pathOf(poly), fill: isSel ? COL.selFill : (isHov ? '#EEF4FF' : COL.bld), stroke: isSel ? COL.sel : COL.bldStroke, 'stroke-width': isSel ? 2.4 : 1.3, 'stroke-linejoin': 'round' }, grp);
       });
     });
     // выбранный Э-1, стр. 20: подсветка общего контура поверх (объём не дублируется)
     if (selected && selected.atlasId === 4) {
       const grp = el('g', { 'data-key': selected.key, 'data-e1-outline': '1' }, g);
       selected.parts.forEach((poly) => {
-        el('path', { d: pathOf(poly), fill: COL.selFill, stroke: COL.sel, 'stroke-width': 2.4, 'stroke-linejoin': 'round' }, grp);
+        el('path', { class: 'cn-bld is-sel', d: pathOf(poly), fill: COL.selFill, stroke: COL.sel, 'stroke-width': 2.4, 'stroke-linejoin': 'round' }, grp);
       });
     }
     // выбранный Клубный корпус · Дом физики: плоская голубая подсветка участка кровли поверх Северного крыла
     if (selected && selected.atlasId === 17) {
-      el('path', { d: pathOf(CLUB_ROOF_QUAD), fill: 'rgba(47,107,242,.30)', stroke: '#255FF5', 'stroke-width': 2, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke', 'data-club-roof': '1' }, g);
+      el('path', { class: 'cn-club-roof', d: pathOf(CLUB_ROOF_QUAD), fill: 'rgba(47,107,242,.30)', stroke: '#255FF5', 'stroke-width': 2, 'stroke-linejoin': 'round', 'vector-effect': 'non-scaling-stroke', 'data-club-roof': '1' }, g);
     }
     // подписи: якоря — внутренние точки реальных контуров; раскладка в экранном слое (layoutLabels)
     labelDefs = [];
@@ -622,8 +736,11 @@ export function mountCampus(root, data, { onSelect, onGate } = {}) {
     const b = id ? model.buildings.find((x) => x.key === id) : null;
     selected = b || null;
     gukFocus = false;
-    userMoved = false;
-    cam = overviewCam();
+    // Явно выбранный УЛК в 2D показываем крупно (штатный focusCam), чтобы оба входа были в кадре;
+    // остальные корпуса и общий план (overview(null)) не меняются, fit() возвращает overviewCam().
+    const ulk = !!(b && isUlkAtlasId(b.atlasId));
+    userMoved = ulk;
+    cam = ulk ? focusCam(b) : overviewCam();
     applyCam(); render();
   }
 

@@ -25,6 +25,9 @@ import {
   resolveYardModel,
   GUK_GROUP_ATLAS_IDS,
 } from './journey-map-geometry.js';
+import {
+  sheetImageUrl, isSchemeSheet, scheme120FootprintCommon, SCHEME120_TOP_X, SCHEME120_TOP_Y,
+} from './atlas-api.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -197,6 +200,33 @@ function niceStep(raw) {
   const f = raw / pow;
   const m = f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10;
   return m * pow;
+}
+
+/** Вычитание прямоугольников {x,y,w,h} из набора прямоугольников (без пустых кусков). */
+function subtractRectSet(rects, holes) {
+  const eps = 1e-6;
+  let cur = rects.map((r) => ({ ...r }));
+  for (const h of holes) {
+    const hx1 = h.x + h.w, hy1 = h.y + h.h;
+    const next = [];
+    for (const r of cur) {
+      const rx1 = r.x + r.w, ry1 = r.y + r.h;
+      const ox = Math.min(rx1, hx1) - Math.max(r.x, h.x);
+      const oy = Math.min(ry1, hy1) - Math.max(r.y, h.y);
+      if (ox <= eps || oy <= eps) { next.push(r); continue; }
+      const topH = Math.min(ry1, h.y) - r.y;
+      if (topH > eps) next.push({ x: r.x, y: r.y, w: r.w, h: topH });
+      const botY = Math.max(r.y, hy1);
+      if (ry1 - botY > eps) next.push({ x: r.x, y: botY, w: r.w, h: ry1 - botY });
+      const my0 = Math.max(r.y, h.y), my1 = Math.min(ry1, hy1);
+      if (my1 - my0 > eps) {
+        if (h.x - r.x > eps) next.push({ x: r.x, y: my0, w: Math.max(0, Math.min(rx1, h.x) - r.x), h: my1 - my0 });
+        if (rx1 - hx1 > eps) next.push({ x: Math.max(r.x, hx1), y: my0, w: Math.max(0, rx1 - Math.max(r.x, hx1)), h: my1 - my0 });
+      }
+    }
+    cur = next.filter((r) => r.w > eps && r.h > eps);
+  }
+  return cur;
 }
 
 /**
@@ -587,10 +617,201 @@ export function mountJourneyMap(container, opts = {}) {
     return st;
   }
 
+  function isVerticalKind(kind) {
+    return kind === 'stairs' || kind === 'lift';
+  }
+
+  // Следующий за stairs/lift соединённый walk: тот же уровень, площадка совпадает
+  // по ID (from следующего walk = to лестницы) и по координатам (начало walk = точка площадки).
+  // Если в данных нет одного из ID — достаточно совпадения координат (варианты фикстур);
+  // при наличии обоих ID они обязаны совпасть. Через guide/gap/этаж/другой kind не соединяем.
+  function connectedNextWalkIndex(idx) {
+    const cur = state.steps && state.steps[idx];
+    if (!cur || !isVerticalKind(cur.kind)) return -1;
+    const ni = idx + 1;
+    if (ni < 0 || ni >= state.steps.length) return -1;
+    const ns = state.steps[ni];
+    if (!ns || ns.kind !== 'walk') return -1;
+    if (!sameLevel(ns.level, cur.level)) return -1;
+    const cp = pointsOf(cur);
+    const np = pointsOf(ns);
+    if (!cp.length || np.length < 2) return -1;
+    const lp = cp[cp.length - 1];
+    const byPt = Math.hypot(np[0][0] - lp[0], np[0][1] - lp[1]) <= 1.0;
+    if (!byPt) return -1;
+    const curTo = cur.to === null || cur.to === undefined ? '' : String(cur.to).trim();
+    const nextFrom = ns.from === null || ns.from === undefined ? '' : String(ns.from).trim();
+    if (curTo && nextFrom && curTo !== nextFrom) return -1;
+    return ni;
+  }
+
+  function stepId(v) {
+    return v === null || v === undefined ? '' : String(v).trim();
+  }
+
+  // Два последовательных walk одного уровня — полностью смежные: конец предыдущего и начало
+  // следующего совпадают (расстояние ≤1.0), ID площадки не противоречат друг другу.
+  // Через guide/gap/другой этаж/другой kind не соединяем.
+  function walksAdjacent(a, b) {
+    if (!a || !b || a.kind !== 'walk' || b.kind !== 'walk') return false;
+    if (!sameLevel(a.level, b.level)) return false;
+    const ap = pointsOf(a);
+    const bp = pointsOf(b);
+    if (!ap.length || !bp.length) return false;
+    const al = ap[ap.length - 1];
+    if (Math.hypot(bp[0][0] - al[0], bp[0][1] - al[1]) > 1.0) return false;
+    const aTo = stepId(a.to);
+    const bFrom = stepId(b.from);
+    if (aTo && bFrom && aTo !== bFrom) return false;
+    return true;
+  }
+
+  // Выбранный guide между двумя примыкающими walk того же уровня: from/to совпадают
+  // (prev.to = guide.from, guide.to = next.from), а площадки разные (последняя точка
+  // предыдущего walk и точка guide/старт следующего не в одном месте). Иначе — null и
+  // прежнее поведение guide.
+  function guideBridge(idx) {
+    const g = state.steps && state.steps[idx];
+    if (!g || g.kind !== 'guide') return null;
+    const pi = idx - 1;
+    const ni = idx + 1;
+    if (pi < 0 || ni >= state.steps.length) return null;
+    const prev = state.steps[pi];
+    const next = state.steps[ni];
+    if (!prev || prev.kind !== 'walk' || !next || next.kind !== 'walk') return null;
+    if (!sameLevel(prev.level, g.level) || !sameLevel(next.level, g.level)) return null;
+    const gFrom = stepId(g.from);
+    const gTo = stepId(g.to);
+    if (!gFrom || !gTo) return null;
+    if (stepId(prev.to) !== gFrom) return null;
+    if (stepId(next.from) !== gTo) return null;
+    const prevPts = pointsOf(prev);
+    const nextPts = pointsOf(next);
+    const gPts = pointsOf(g);
+    if (prevPts.length < 2 || nextPts.length < 2 || !gPts.length) return null;
+    const fromPt = prevPts[prevPts.length - 1];
+    const contPt = gPts[gPts.length - 1];
+    const nextStart = nextPts[0];
+    // Точка guide и старт следующего walk — одно место (допуск как у связности).
+    if (Math.hypot(contPt[0] - nextStart[0], contPt[1] - nextStart[1]) > 1.0) return null;
+    // Разные места: иначе это короткий guide «в упор» — текущее поведение.
+    if (Math.hypot(contPt[0] - fromPt[0], contPt[1] - fromPt[1]) <= 1.0) return null;
+    return { prevIdx: pi, nextIdx: ni, fromIdx: idx, fromPt, contPt, nextStart, fromId: gFrom, toId: gTo };
+  }
+
+  function guideBridgeBox(br) {
+    return bboxOfPoints([br.fromPt, br.contPt, br.nextStart]);
+  }
+
+  // Хватает ли места для двух маркеров-пинов «i» и подписей при целевом масштабе
+  // (учитывает inset, minSpan, maxK, линии walk, уже стоящие маркеры и подписи).
+  // opts: { target, extraMarkers:[{x,y,r}], reservedLabels:[{text,x,y,kind}], fromText, toText }.
+  // Нет места (короткий guide в упор) → false, и работает прежнее поведение.
+  function guideBridgeHasRoom(br, opts) {
+    opts = opts || {};
+    if (!br) return false;
+    const box = guideBridgeBox(br);
+    if (!box) return false;
+    const target = opts.target || fitTargetForBox(box);
+    const k = target.k;
+    if (!Number.isFinite(k) || k <= 0) return false;
+    const sx = (px) => target.tx + px * k;
+    const sy = (py) => target.ty + py * k;
+    const fromS = { x: sx(br.fromPt[0]), y: sy(br.fromPt[1]) };
+    const contS = { x: sx(br.contPt[0]), y: sy(br.contPt[1]) };
+    if (Math.hypot(contS.x - fromS.x, contS.y - fromS.y) < 30) return false; // пины 9.5 не должны налезать
+    const a = availRect();
+    const segs = [];
+    for (const { step } of stepsForLevel(state.level)) {
+      if (isNonGraphicKind(step.kind)) continue;
+      const pts = pointsOf(step);
+      if (pts.length < 2) continue;
+      for (let i = 0; i < pts.length - 1; i++) {
+        segs.push([sx(pts[i][0]), sy(pts[i][1]), sx(pts[i + 1][0]), sy(pts[i + 1][1])]);
+      }
+    }
+    const markerS = [];
+    for (const m of (Array.isArray(opts.extraMarkers) ? opts.extraMarkers : [])) {
+      if (!m || !Number.isFinite(m.x) || !Number.isFinite(m.y)) continue;
+      const mx = sx(m.x);
+      const my = sy(m.y);
+      const mr = Number.isFinite(m.r) ? m.r : 9.5;
+      if (Math.hypot(mx - fromS.x, my - fromS.y) < 9.5 + mr + 2) return false;
+      if (Math.hypot(mx - contS.x, my - contS.y) < 9.5 + mr + 2) return false;
+      markerS.push({ x: mx, y: my, r: mr });
+    }
+    markerS.push({ x: fromS.x, y: fromS.y, r: 9.5 }, { x: contS.x, y: contS.y, r: 9.5 });
+    const placed = [];
+    const H = 20;
+    const gap = 6;
+    const tryPlace = (text, mx, my, kind) => {
+      const w = Math.max(30, Math.round(text.length * 6.2 + 14));
+      const R = kind === 'end' ? 8 : 7;
+      const cands = [
+        [-w / 2, -(R + gap + H)],
+        [R + gap, -H / 2],
+        [-w / 2, R + gap],
+        [-(R + gap + w), -H / 2],
+        [R + 3, -(R + 4 + H)],
+        [-w - R - 3, -(R + 4 + H)],
+        [R + 3, R + 3],
+        [-w - R - 3, R + 3],
+      ];
+      for (const [dx, dy] of cands) {
+        const rx = mx + dx;
+        const ry = my + dy;
+        if (rx < a.x + 4 || ry < a.y + 4 || rx + w > a.x + a.w - 4 || ry + H > a.y + a.h - 4) continue;
+        let bad = false;
+        for (const m of markerS) {
+          const nx = clamp(m.x, rx, rx + w);
+          const ny = clamp(m.y, ry, ry + H);
+          if (Math.hypot(m.x - nx, m.y - ny) < m.r + 2) { bad = true; break; }
+        }
+        if (bad) continue;
+        for (const p of placed) {
+          if (!(rx >= p.x + p.w + 2 || rx + w <= p.x - 2 || ry >= p.y + p.h + 2 || ry + H <= p.y - 2)) { bad = true; break; }
+        }
+        if (bad) continue;
+        for (const sg of segs) {
+          if (segIntersectsRect(sg[0], sg[1], sg[2], sg[3], rx - 2, ry - 2, w + 4, H + 4)) { bad = true; break; }
+        }
+        if (bad) continue;
+        placed.push({ x: rx, y: ry, w, h: H });
+        return true;
+      }
+      return false;
+    };
+    // При тесноте сначала сохраняем уже заказанные подписи (в обзоре — номера начала/конца):
+    // если добавление пинов ломает их размещение, мост не показываем.
+    if (Array.isArray(opts.reservedLabels)) {
+      for (const rl of opts.reservedLabels) {
+        if (!rl || !rl.text) continue;
+        if (!tryPlace(String(rl.text), sx(rl.x), sy(rl.y), rl.kind || 'point')) return false;
+      }
+    }
+    if (!tryPlace(opts.fromText || 'Отсюда', fromS.x, fromS.y, 'point')) return false;
+    if (!tryPlace(opts.toText || 'Продолжение', contS.x, contS.y, 'point')) return false;
+    return true;
+  }
+
   function activeBBox() {
+    const i = state.activeStep;
     const st = activeStepOnLevel();
     if (!st) return null;
-    return bboxOfPoints(pointsOf(st));
+    const pts = pointsOf(st);
+    // Камера выбранной лестницы/лифта охватывает площадку и сразу следующий связный walk.
+    if (isVerticalKind(st.kind)) {
+      const ni = connectedNextWalkIndex(i);
+      if (ni >= 0) {
+        for (const p of pointsOf(state.steps[ni])) pts.push(p);
+      }
+    }
+    // Выбранный guide между двумя walk: одновременно кадрируем «Отсюда» и «Продолжение».
+    if (st.kind === 'guide') {
+      const br = guideBridge(i);
+      if (br && guideBridgeHasRoom(br)) return guideBridgeBox(br);
+    }
+    return bboxOfPoints(pts);
   }
 
   function streetBounds() {
@@ -657,14 +878,13 @@ export function mountJourneyMap(container, opts = {}) {
     state.maxK = baseK * 30;
   }
 
-  function computeFitTarget() {
+  function fitTargetForBox(box) {
     const a = availRect();
     const lb = levelBounds();
     let baseSpan = 1000;
     if (lb) {
       baseSpan = Math.max(1, lb.x1 - lb.x0, lb.y1 - lb.y0);
     }
-    let box = activeBBox();
     if (!box) {
       box = stepsBBox(state.level);
     }
@@ -675,7 +895,12 @@ export function mountJourneyMap(container, opts = {}) {
     const cy = (box.y0 + box.y1) / 2;
     let bw = Math.max(0, box.x1 - box.x0);
     let bh = Math.max(0, box.y1 - box.y0);
-    const minSpan = Math.max(baseSpan * 0.12, 1e-3);
+    // На составных этажах ГУК короткие walk/площадки не раздуваем до 12% огромной
+    // сборки: 4% (≈676–692 ед. для 9103–9105) дают читаемый масштаб короткого фрагмента
+    // (на 390×844 маршрут ~400 ед. занимает ~150 px) с учётом inset и maxK ниже.
+    const isCompositeLevel = !!(state.levelInfo && state.levelInfo.kind === 'composite');
+    const minSpanFrac = isCompositeLevel ? 0.04 : 0.12;
+    const minSpan = Math.max(baseSpan * minSpanFrac, 1e-3);
     if (bw < minSpan) bw = minSpan;
     if (bh < minSpan) bh = minSpan;
 
@@ -690,6 +915,12 @@ export function mountJourneyMap(container, opts = {}) {
     const tx = a.x + a.w / 2 - cx * k;
     const ty = a.y + a.h / 2 - cy * k;
     return { k, tx, ty };
+  }
+
+  function computeFitTarget() {
+    let box = activeBBox();
+    if (!box) box = stepsBBox(state.level);
+    return fitTargetForBox(box);
   }
 
   function fitTo(shouldAnimate) {
@@ -1072,14 +1303,14 @@ export function mountJourneyMap(container, opts = {}) {
     }, baseG);
     const img = svgEl('image', {
       class: 'jmap-img jmap-sheet-img',
-      href: `atlas/${encodeURIComponent(String(level))}.webp`,
+      href: sheetImageUrl(level),
       x: 0, y: 0, width: w, height: h,
       preserveAspectRatio: 'none',
       'data-level': level,
     }, baseG);
     img.addEventListener('error', () => {
       if (destroyed) return;
-      note.textContent = `план листа ${level} не загружен (atlas/${level}.webp недоступен)`;
+      note.textContent = `план листа ${level} не загружен (${sheetImageUrl(level)} недоступен)`;
     });
     svgEl('rect', {
       class: 'jmap-frame', x: 0, y: 0, width: w, height: h, fill: 'none',
@@ -1169,25 +1400,64 @@ export function mountJourneyMap(container, opts = {}) {
       north: { x: XR, width: Math.max(0, compW + 10000 - XR) },
     };
     const isLegacyRole = (pi) => (pi.role === 'south' || pi.role === 'tower' || pi.role === 'north') && pi.rotate === 0;
+    // Южное крыло 120 в 9103: сверху (y<950 листа) край выступа сохраняется до X=3995,
+    // ниже действует прежний шов XL; сечение — два непересекающихся прямоугольника.
+    const south120 = partInfos.find((pi) => pi.role === 'south' && pi.rotate === 0 && isSchemeSheet(pi.level));
+    let southTopExt = null;
+    if (south120) {
+      const offX = validPoint(south120.offset) ? (numLike(south120.offset[0]) || 0) : 0;
+      const offY = validPoint(south120.offset) ? (numLike(south120.offset[1]) || 0) : 0;
+      const topX = offX + SCHEME120_TOP_X * south120.scale;
+      const topY = offY + SCHEME120_TOP_Y * south120.scale;
+      if (topX > XL + 1e-6 && topY > 1e-6) southTopExt = { x: -10000, width: topX + 10000, height: topY };
+    }
     const needRoleClipped = partInfos.some((pi) => isLegacyRole(pi) && clipRects[pi.role].width > 0);
     if (needRoleClipped) {
       for (const role of ['south', 'tower', 'north']) {
         const cr = clipRects[role];
         if (!(cr.width > 0)) continue;
         const cp = svgEl('clipPath', { id: `${uid}-clip-${role}`, clipPathUnits: 'userSpaceOnUse' }, defs);
-        svgEl('rect', {
-          x: cr.x.toFixed(2), y: 0, width: cr.width.toFixed(2), height: compH.toFixed(2),
-        }, cp);
+        if (role === 'south' && southTopExt) {
+          svgEl('rect', {
+            x: southTopExt.x.toFixed(2), y: 0, width: southTopExt.width.toFixed(2), height: southTopExt.height.toFixed(2),
+          }, cp);
+          const hRest = Math.max(0, compH - southTopExt.height);
+          if (hRest > 1e-6) {
+            svgEl('rect', {
+              x: cr.x.toFixed(2), y: southTopExt.height.toFixed(2), width: cr.width.toFixed(2), height: hRest.toFixed(2),
+            }, cp);
+          }
+        } else {
+          svgEl('rect', {
+            x: cr.x.toFixed(2), y: 0, width: cr.width.toFixed(2), height: compH.toFixed(2),
+          }, cp);
+        }
       }
     }
+    // 120 (ручная схема) занимает три непересекающихся прямоугольника листа; у остальных
+    // растровых частей (дворец 111 и др.) вычитаем ТОЛЬКО их, а не весь bbox южного крыла, —
+    // стена 313 и остальные чужие штрихи вне занятой части 120 остаются видны. Для 9104
+    // (нет 120) список пуст — прежние клипы не меняются.
+    const manualRects = [];
+    for (const pi of partInfos) {
+      if (!isSchemeSheet(pi.level) || pi.rotate !== 0) continue;
+      const offX = validPoint(pi.offset) ? (numLike(pi.offset[0]) || 0) : 0;
+      const offY = validPoint(pi.offset) ? (numLike(pi.offset[1]) || 0) : 0;
+      manualRects.push(...scheme120FootprintCommon({ ox: offX, oy: offY, scale: pi.scale }));
+    }
+    const manualHoles = manualRects.map((r) => ({ x: r.x0, y: r.y0, w: r.x1 - r.x0, h: r.y1 - r.y0 }));
     partInfos.forEach((pi, idx) => {
       if (isLegacyRole(pi) && clipRects[pi.role].width > 0) return;
       if (!(pi.clip.w > 0) || !(pi.clip.h > 0)) return;
+      const base = [{ x: pi.clip.x, y: pi.clip.y, w: pi.clip.w, h: pi.clip.h }];
+      const rects = manualHoles.length ? subtractRectSet(base, manualHoles) : base;
       const cp = svgEl('clipPath', { id: `${uid}-pclip-${idx}`, clipPathUnits: 'userSpaceOnUse' }, defs);
-      svgEl('rect', {
-        x: pi.clip.x.toFixed(2), y: pi.clip.y.toFixed(2),
-        width: pi.clip.w.toFixed(2), height: pi.clip.h.toFixed(2),
-      }, cp);
+      for (const r of rects) {
+        svgEl('rect', {
+          x: r.x.toFixed(2), y: r.y.toFixed(2),
+          width: r.w.toFixed(2), height: r.h.toFixed(2),
+        }, cp);
+      }
     });
 
     // Белый лист + группа планов с mix-blend-mode:multiply в изолированном контексте:
@@ -1201,6 +1471,7 @@ export function mountJourneyMap(container, opts = {}) {
       class: 'jmap-parts',
       style: 'mix-blend-mode:multiply;isolation:isolate',
     }, paper);
+    const multiplyParts = Number(comp.id != null ? comp.id : level) === 9102;
 
     partInfos.forEach((pi, idx) => {
       if (!(pi.w > 0) || !(pi.h > 0)) return;
@@ -1217,12 +1488,16 @@ export function mountJourneyMap(container, opts = {}) {
         'data-part-title': pi.title,
         'data-part-rotate': String(pi.rotate),
         'clip-path': clip,
+        // 9102 (только эта сборка): каждый raster-лист, включая повёрнутый дворец 64 с его clip,
+        // накладывается на соседние через multiply внутри изолированной группы .jmap-parts —
+        // белый низ 64 не стирает верх 106/119 на перекрытии (маршрутные треки/подписи — вне группы).
+        style: multiplyParts ? 'mix-blend-mode:multiply' : null,
       }, partsG);
       const ttl = svgEl('title', {}, wrap);
       ttl.textContent = `${pi.title || pi.role || 'часть'} · лист ${pi.level}`;
       const img = svgEl('image', {
         class: 'jmap-img jmap-part-img',
-        href: `atlas/${encodeURIComponent(String(pi.level))}.webp`,
+        href: sheetImageUrl(pi.level, comp.id != null ? comp.id : level),
         x: '0',
         y: '0',
         width: pi.sw.toFixed(2),
@@ -2353,7 +2628,9 @@ export function mountJourneyMap(container, opts = {}) {
     const streetChain = (active < 0 && isStreetLevel(level)) ? buildStreetYardChain() : null;
 
     // Момент «КПП» (шаг выбран): слегка подсвечиваем следующий идущий от него участок.
+    // Для active stairs/lift — так же сразу подсвечиваем следующий соединённый walk.
     let softNextIdx = -1;
+    let softNextKind = '';
     if (activeOnLevel) {
       const cur = state.steps[active];
       if (cur && cur.kind === 'gate' && active + 1 < state.steps.length) {
@@ -2363,8 +2640,11 @@ export function mountJourneyMap(container, opts = {}) {
           const gp = pointsOf(cur);
           const connected = (ns.from && cur.to && ns.from === cur.to)
             || (np.length && gp.length && Math.hypot(np[0][0] - gp[gp.length - 1][0], np[0][1] - gp[gp.length - 1][1]) <= 1.0);
-          if (connected && np.length >= 2) softNextIdx = active + 1;
+          if (connected && np.length >= 2) { softNextIdx = active + 1; softNextKind = 'gate'; }
         }
+      } else if (cur && isVerticalKind(cur.kind)) {
+        const ni = connectedNextWalkIndex(active);
+        if (ni >= 0) { softNextIdx = ni; softNextKind = 'vertical'; }
       }
     }
 
@@ -2373,6 +2653,73 @@ export function mountJourneyMap(container, opts = {}) {
     let highlightedIdx = -1;
     if (activeOnLevel) highlightedIdx = active;
     else if (active < 0 && visible.length && !streetChain) highlightedIdx = visible[0].index;
+
+    // Обзор этажа (шаг не выбран): если первый видимый шаг — stairs/lift, сразу показываем
+    // следующий соединённый walk; площадка получает один маркер с подписью.
+    let verticalOverviewIdx = -1;
+    if (!activeOnLevel && active < 0 && highlightedIdx >= 0 && !streetChain) {
+      const hs = state.steps[highlightedIdx];
+      if (hs && isVerticalKind(hs.kind)) {
+        verticalOverviewIdx = highlightedIdx;
+        const ni = connectedNextWalkIndex(highlightedIdx);
+        if (ni >= 0) { softNextIdx = ni; softNextKind = 'vertical'; }
+      }
+    }
+
+    // Обзор (шаг не выбран) связного маршрута на одном внутреннем уровне из walk и
+    // соединяющих их guide: все walk — одной активной синей линией 100%, стрелками по ходу;
+    // у каждого связного guideBridge — два пина «i» с подписями шага и «Продолжение»
+    // (если хватает места; номера начала/конца в приоритете). Без линий/стрелок через guide.
+    let overviewGuide = null;
+    if (!activeOnLevel && active < 0 && !streetChain && !isStreetLevel(level) && state.steps.length >= 3) {
+      const allSameLevelWG = state.steps.every((st) => st
+        && sameLevel(st.level, level) && (st.kind === 'walk' || st.kind === 'guide'));
+      if (allSameLevelWG) {
+        const bridges = [];
+        for (let i = 0; i < state.steps.length; i++) {
+          if (state.steps[i].kind !== 'guide') continue;
+          const br = guideBridge(i);
+          if (br) bridges.push({ idx: i, br });
+        }
+        if (bridges.length) {
+          const walkIdx = [];
+          for (let i = 0; i < state.steps.length; i++) if (state.steps[i].kind === 'walk') walkIdx.push(i);
+          overviewGuide = { walkIdx, walkSet: new Set(walkIdx), bridges };
+        }
+      }
+    }
+
+    // Обзор одного внутреннего этажа (шаг не выбран): непрерывная цепочка полностью смежных
+    // walk (общие концы, расстояние ≤1.0) рисуется ЦЕЛИКОМ яркой линией 100% с ореолом и
+    // стрелками от начала до финиша — только два пина/подписи настоящих концов, без отметки
+    // стыка. Этаж, куда пришли по лестнице/лифту: так же без выцветания выделяется серия
+    // смежных walk после площадки (одно плечо до следующей вертикали/конца). Активный шаг,
+    // guide/gap, несмежные линии, другие этажи и улица не затрагиваются.
+    let overviewChain = null;
+    if (!overviewGuide && !activeOnLevel && active < 0 && !streetChain && !isStreetLevel(level)) {
+      const buildWalkRun = (startIdx) => {
+        const first = state.steps[startIdx];
+        if (!first || first.kind !== 'walk' || !sameLevel(first.level, level)) return null;
+        const idxs = [startIdx];
+        for (let i = startIdx + 1; i < state.steps.length; i++) {
+          const cur = state.steps[i];
+          if (!cur || !sameLevel(cur.level, level)) break;
+          if (!walksAdjacent(state.steps[idxs[idxs.length - 1]], cur)) break;
+          idxs.push(i);
+        }
+        return idxs.length >= 2 ? idxs : null;
+      };
+      if (verticalOverviewIdx >= 0) {
+        const ni = connectedNextWalkIndex(verticalOverviewIdx);
+        if (ni >= 0) {
+          const idxs = buildWalkRun(ni);
+          if (idxs) overviewChain = { idxs, idxSet: new Set(idxs), startIdx: ni, afterVertical: true };
+        }
+      } else if (highlightedIdx >= 0) {
+        const idxs = buildWalkRun(highlightedIdx);
+        if (idxs) overviewChain = { idxs, idxSet: new Set(idxs), startIdx: highlightedIdx, afterVertical: false };
+      }
+    }
 
     const linesInactiveG = svgEl('g', { class: 'jmap-lines-inactive' }, overlayG);
     const linesActiveG = svgEl('g', { class: 'jmap-lines-active' }, overlayG);
@@ -2384,12 +2731,18 @@ export function mountJourneyMap(container, opts = {}) {
     const descByIndex = new Map();
     for (const { step, index } of visible) {
       if (index === highlightedIdx || chainIdx.has(index) || index === softNextIdx) continue;
+      if (overviewGuide && overviewGuide.walkSet.has(index)) continue;
+      if (overviewChain && overviewChain.idxSet.has(index)) continue;
       const desc = drawStepLine(step, index, false);
       if (desc) descByIndex.set(index, desc);
     }
     const activeDrawIdx = [];
-    if (streetChain) {
+    if (overviewGuide) {
+      for (const wi of overviewGuide.walkIdx) activeDrawIdx.push(wi);
+    } else if (streetChain) {
       for (const it of streetChain.lineSteps) activeDrawIdx.push(it.index);
+    } else if (overviewChain) {
+      for (const wi of overviewChain.idxs) activeDrawIdx.push(wi);
     } else if (highlightedIdx >= 0) {
       activeDrawIdx.push(highlightedIdx);
     }
@@ -2399,7 +2752,8 @@ export function mountJourneyMap(container, opts = {}) {
       const desc = drawStepLine(step, idx, true);
       if (desc) descByIndex.set(idx, desc);
     }
-    if (softNextIdx >= 0) {
+    const softInChain = !!(overviewChain && softNextIdx >= 0 && overviewChain.idxSet.has(softNextIdx));
+    if (softNextIdx >= 0 && !softInChain) {
       const ns = state.steps[softNextIdx];
       const desc = drawStepLine(ns, softNextIdx, true);
       if (desc) {
@@ -2419,36 +2773,59 @@ export function mountJourneyMap(container, opts = {}) {
       if (id && gateNames.has(id)) return;
       endLabelSpecs.push({ kind, id, text: getLabel(id), x, y });
     };
+    const pushFixedLabel = (kind, id, text, x, y) => {
+      if (id && gateNames.has(id)) return;
+      endLabelSpecs.push({ kind, id, text, x, y });
+    };
 
     if (activeOnLevel) {
       const step = state.steps[active];
-      drawActiveMarkers(step, active);
+      const guidePair = step.kind === 'guide' ? guideBridge(active) : null;
+      const guidePairOn = guidePair && guideBridgeHasRoom(guidePair) ? guidePair : null;
       const pts = pointsOf(step);
       const nonGraphic = isNonGraphicKind(step.kind);
       const highlightedDesc = descByIndex.get(active) || null;
-      if (!nonGraphic && pts.length >= 2) {
-        chevronDatas.push({ pts, index: active });
-        const first = pts[0];
-        const last = pts[pts.length - 1];
-        pushEndLabel('start', step.from, first[0], first[1]);
-        pushEndLabel('end', step.to, last[0], last[1]);
-        if (highlightedDesc) {
-          // линия обрезается под пинами старта и финиша (пересчёт по масштабу в updateTrimPaths)
-          highlightedDesc.trimStartPx = LINE_STYLE.trimStartPx;
-          highlightedDesc.trimEndPx = LINE_STYLE.trimEndPx;
+      if (guidePairOn) {
+        // guide между двумя walk: два спокойных пина «i» и подписи «Отсюда» / «Продолжение»,
+        // без линии и стрелок через пробел; площадка guide — точка «Продолжение».
+        addMarker(guidePairOn.fromPt[0], guidePairOn.fromPt[1], 'kind', active, { kind: step.kind });
+        addMarker(guidePairOn.contPt[0], guidePairOn.contPt[1], 'kind', active, { kind: step.kind });
+        pushFixedLabel('point', guidePairOn.fromId, 'Отсюда', guidePairOn.fromPt[0], guidePairOn.fromPt[1]);
+        pushFixedLabel('point', guidePairOn.toId, 'Продолжение', guidePairOn.contPt[0], guidePairOn.contPt[1]);
+      } else {
+        drawActiveMarkers(step, active);
+        if (!nonGraphic && pts.length >= 2) {
+          chevronDatas.push({ pts, index: active });
+          const first = pts[0];
+          const last = pts[pts.length - 1];
+          pushEndLabel('start', step.from, first[0], first[1]);
+          pushEndLabel('end', step.to, last[0], last[1]);
+          if (highlightedDesc) {
+            // линия обрезается под пинами старта и финиша (пересчёт по масштабу в updateTrimPaths)
+            highlightedDesc.trimStartPx = LINE_STYLE.trimStartPx;
+            highlightedDesc.trimEndPx = LINE_STYLE.trimEndPx;
+          }
+        } else if (pts.length) {
+          const p = pts[pts.length - 1];
+          const id = step.to || step.from;
+          pushEndLabel('point', id, p[0], p[1]);
         }
-      } else if (pts.length) {
-        const p = pts[pts.length - 1];
-        const id = step.to || step.from;
-        pushEndLabel('point', id, p[0], p[1]);
       }
-      // шаг «КПП» выбран: следующий участок подсвечен мягко, со стрелками направления
+      // шаг «КПП» выбран: следующий участок подсвечен мягко, со стрелками направления.
+      // stairs/lift выбран: сразу следующий связный walk; если он завершает маршрут —
+      // красный финиш у двери и короткая подпись конца (без второго маркера площадки).
       if (softNextIdx >= 0) {
         const ns = state.steps[softNextIdx];
         const np = pointsOf(ns);
         const nd = descByIndex.get(softNextIdx) || null;
         if (np.length >= 2) chevronDatas.push({ pts: np, index: softNextIdx, soft: true });
         if (nd) nd.trimStartPx = LINE_STYLE.trimStartPx;
+        if (softNextKind === 'vertical' && np.length >= 2 && softNextIdx === state.steps.length - 1) {
+          const lp = np[np.length - 1];
+          addMarker(lp[0], lp[1], 'end', softNextIdx, { kind: ns.kind });
+          pushEndLabel('end', ns.to, lp[0], lp[1]);
+          if (nd) nd.trimEndPx = LINE_STYLE.trimEndPx;
+        }
       }
     } else if (streetChain) {
       // Первый экран, улица: весь связный улично-дворовый путь плеча до двери.
@@ -2472,7 +2849,36 @@ export function mountJourneyMap(container, opts = {}) {
     } else {
       // лист/склейка (или улица без связной цепочки): прежнее поведение первого экрана
       const highlightedDesc = highlightedIdx >= 0 ? descByIndex.get(highlightedIdx) || null : null;
-      if (highlightedIdx >= 0) {
+      const coveredFirst = new Set();
+      const coveredLast = new Set();
+      if (overviewGuide) {
+        // Все walk связной цепочки: стрелки по направлению движения; концы под маркерами
+        // начала/конца и пинов переходов подрезаются (сам guide линий/стрелок не получает).
+        for (const wi of overviewGuide.walkIdx) {
+          const ws = state.steps[wi];
+          const wpts = ws ? pointsOf(ws) : [];
+          const wdesc = descByIndex.get(wi) || null;
+          if (!wpts.length || wpts.length < 2) continue;
+          chevronDatas.push({ pts: wpts, index: wi });
+          if (!wdesc) continue;
+          if (wi === 0) wdesc.trimStartPx = LINE_STYLE.trimStartPx;
+          if (wi === state.steps.length - 1) wdesc.trimEndPx = LINE_STYLE.trimEndPx;
+        }
+      } else if (overviewChain) {
+        // Непрерывная цепочка смежных walk: стрелки по ходу на каждом шаге цепочки; подрезка
+        // только у настоящих концов (пин старта/площадки и финиша), стыки не отмечаются.
+        for (const wi of overviewChain.idxs) {
+          const ws = state.steps[wi];
+          const wpts = ws ? pointsOf(ws) : [];
+          const wdesc = descByIndex.get(wi) || null;
+          if (wpts.length >= 2) chevronDatas.push({ pts: wpts, index: wi });
+          if (!wdesc) continue;
+          if (wi === overviewChain.startIdx && (overviewChain.afterVertical || wi === 0)) {
+            wdesc.trimStartPx = LINE_STYLE.trimStartPx;
+          }
+          if (wi === state.steps.length - 1) wdesc.trimEndPx = LINE_STYLE.trimEndPx;
+        }
+      } else if (highlightedIdx >= 0) {
         const step = state.steps[highlightedIdx];
         const pts = step ? pointsOf(step) : [];
         if (step && !isNonGraphicKind(step.kind) && pts.length >= 2) {
@@ -2485,11 +2891,38 @@ export function mountJourneyMap(container, opts = {}) {
           }
         }
       }
+      // Обзор этажа, первый видимый шаг — stairs/lift: один маркер площадки с подписью
+      // (без дублей) и сразу следующий связный walk; красный финиш — только если это конец.
+      if (verticalOverviewIdx >= 0) {
+        const vs = state.steps[verticalOverviewIdx];
+        const vp = pointsOf(vs);
+        if (vp.length) {
+          const lp = vp[vp.length - 1];
+          addMarker(lp[0], lp[1], 'kind', verticalOverviewIdx, { kind: vs.kind });
+          pushEndLabel('point', vs.to || vs.from, lp[0], lp[1]);
+          coveredFirst.add(verticalOverviewIdx);
+          coveredLast.add(verticalOverviewIdx);
+        }
+        if (softNextIdx >= 0 && softNextKind === 'vertical' && !softInChain) {
+          const ns = state.steps[softNextIdx];
+          const np = pointsOf(ns);
+          const nd = descByIndex.get(softNextIdx) || null;
+          if (np.length >= 2) chevronDatas.push({ pts: np, index: softNextIdx, soft: true });
+          if (nd) nd.trimStartPx = LINE_STYLE.trimStartPx;
+          if (np.length >= 2 && softNextIdx === state.steps.length - 1) {
+            const lp = np[np.length - 1];
+            addMarker(lp[0], lp[1], 'route-end', softNextIdx, { kind: ns.kind });
+            pushEndLabel('end', ns.to, lp[0], lp[1]);
+            if (nd) nd.trimEndPx = LINE_STYLE.trimEndPx;
+            coveredLast.add(softNextIdx);
+          }
+        }
+      }
       // маркеры и подписи начала/конца маршрута, если они на этом уровне
       if (state.steps.length) {
         const first = state.steps[0];
         const last = state.steps[state.steps.length - 1];
-        if (first && sameLevel(first.level, level)) {
+        if (first && sameLevel(first.level, level) && !coveredFirst.has(0)) {
           const pts = pointsOf(first);
           if (pts.length) {
             if (isNonGraphicKind(first.kind)) {
@@ -2503,7 +2936,7 @@ export function mountJourneyMap(container, opts = {}) {
           }
         }
         const lastIndex = state.steps.length - 1;
-        if (last && sameLevel(last.level, level)) {
+        if (last && sameLevel(last.level, level) && !coveredLast.has(lastIndex)) {
           const pts = pointsOf(last);
           if (pts.length) {
             const p = pts[pts.length - 1];
@@ -2515,6 +2948,36 @@ export function mountJourneyMap(container, opts = {}) {
             }
             pushEndLabel('end', last.to, p[0], p[1]);
           }
+        }
+      }
+      // Обзор: пины и подписи переходов на обоих внутренних концах каждого связного
+      // guideBridge. Масштаб — фактический обзорный (не приближенный к паре); подписи
+      // начала/конца уже заказаны выше и имеют приоритет при тесноте.
+      if (overviewGuide) {
+        const target = fitTargetForBox(stepsBBox(level));
+        for (const item of overviewGuide.bridges) {
+          const br = item.br;
+          const reserved = endLabelSpecs
+            .filter((sp) => sp && sp.text)
+            .map((sp) => ({ text: sp.text, x: sp.x, y: sp.y, kind: sp.kind }));
+          const extraMarkers = markers.map((m) => ({ x: m.x, y: m.y, r: m.r || 4 }));
+          const stepNo = item.idx + 1;
+          const fit = guideBridgeHasRoom(br, {
+            target,
+            extraMarkers,
+            reservedLabels: reserved,
+            fromText: `Переход · шаг ${stepNo}`,
+            toText: 'Продолжение',
+          });
+          if (!fit) continue;
+          const prevDesc = descByIndex.get(br.prevIdx) || null;
+          const nextDesc = descByIndex.get(br.nextIdx) || null;
+          if (prevDesc) prevDesc.trimEndPx = LINE_STYLE.trimStartPx;
+          if (nextDesc) nextDesc.trimStartPx = LINE_STYLE.trimStartPx;
+          addMarker(br.fromPt[0], br.fromPt[1], 'kind', item.idx, { kind: 'guide' });
+          addMarker(br.contPt[0], br.contPt[1], 'kind', item.idx, { kind: 'guide' });
+          pushFixedLabel('point', br.fromId, `Переход · шаг ${stepNo}`, br.fromPt[0], br.fromPt[1]);
+          pushFixedLabel('point', br.toId, 'Продолжение', br.contPt[0], br.contPt[1]);
         }
       }
     }
@@ -2721,10 +3184,15 @@ export function mountJourneyMap(container, opts = {}) {
       const v = numLike(patch[key]);
       return Number.isFinite(v) && v > 0 ? v : 0;
     };
-    state.insets = { top: pick('top'), right: pick('right'), bottom: pick('bottom'), left: pick('left') };
+    const next = { top: pick('top'), right: pick('right'), bottom: pick('bottom'), left: pick('left') };
+    const changed = next.top !== cur.top || next.right !== cur.right
+      || next.bottom !== cur.bottom || next.left !== cur.left;
+    state.insets = next;
     applyInsetsDom();
     measure();
-    if (state.hasShown) fitTo(false);
+    if (!changed) return; // те же поля не сбрасывают камеру и не прерывают анимацию/pan
+    if (state.hasShown && !state.userMoved) fitTo(false);
+    else applyCam();
   }
 
   function resize() {
@@ -2734,6 +3202,9 @@ export function mountJourneyMap(container, opts = {}) {
     measure();
     applyInsetsDom();
     if (!state.hasShown) return;
+    // Размер не изменился — не пересчитываем камеру (иначе прерывается переход 320ms
+    // и сбрасывается позиция после ручного pan).
+    if (prevW === state.W && prevH === state.H) return;
     if (!state.userMoved) {
       fitTo(false);
     } else {

@@ -12,7 +12,7 @@
 // Исходный label не изменяется; добавляются displayLabel, aliases, scheduleSource,
 // canonStatus/canonNote и при необходимости floorOnly:true.
 
-export const CANON_VERSION = '2026-12-18.1';
+export const CANON_VERSION = '2026-12-19.1';
 export const SCHEDULE_CHECKED = '2026-12-18';
 export const SCHEDULE_URL = 'https://lks.bmstu.ru/schedule/';
 export const NAVIGATION_URL = 'https://bmstu.ru/for-students/navigation';
@@ -313,6 +313,15 @@ function enrichNode(raw, sheetBuilding) {
   // Персональное исключение южного крыла: 206б -> 206бю (по бланку), 296* — общий проход без буквы.
   const compactLabel = normKey(label);
   const is206bOverride = effectiveBuilding === 22 && compactLabel === '206б';
+  // Южное крыло, лист 120: «330юа», «313юа», «325юв» — «ю» уже внутри обозначения перед
+  // уточняющей буквой; стандартный суффикс «ю» не добавляется. Вариант из ЛКС — номер +
+  // уточняющая буква + «ю» (330юа ↔ 330аю): точная пара ЛКС закрепляется за той же комнатой,
+  // подпись плана (displayLabel) остаётся точно как на плане.
+  const embeddedYu = effectiveBuilding === 22
+    ? compactLabel.match(/^(\d[\d.]*[а-яa-z]*)ю([а-яa-z]+)$/iu)
+    : null;
+  // Читальный зал листа 120: подпись строго «345» (не 345э — это корпус 12); «345ю» — алиас.
+  const is345Override = effectiveBuilding === 22 && compactLabel === '345';
 
   let displayLabel = parsed.type === 'plain' ? parsed.numberPart : label.trim();
   let numberPart = parsed.type === 'plain' ? parsed.numberPart : parsed.numberPart;
@@ -327,6 +336,7 @@ function enrichNode(raw, sheetBuilding) {
   let spacedSuffix = null;
   let prefixSpaced = null;
   let notBuildingCode = false;
+  let variantAlias = null;
 
   if (parsed.type === 'prefix') {
     const info = PREFIX_CODES[parsed.prefixKey];
@@ -361,6 +371,43 @@ function enrichNode(raw, sheetBuilding) {
     spacedSuffix = 'ю';
     note = 'На плане лист 119 (южное крыло) подписан «206б»; по бланку южного крыла канон — «206бю». Исходный label сохранён.';
     codeTokens = BUILDINGS[22].tokens;
+  } else if (embeddedYu) {
+    const basePart = embeddedYu[1];
+    const tailPart = embeddedYu[2];
+    const variant = basePart + tailPart + 'ю';
+    const hit = SCHEDULE_PAIRS[normKey(variant)] || null;
+    numberPart = basePart;
+    displayLabel = label.trim();
+    canonBuildingCode = SUFFIX_CODES['ю'].display;
+    canonBuildingId = 22;
+    hasLetter = true;
+    codeTokens = BUILDINGS[22].tokens;
+    variantAlias = variant;
+    if (hit && hit[0] === 22) {
+      scheduleHit = hit;
+      status = 'schedule';
+      if (compactLabel === '330юа') {
+        note = 'На плане «330юа»; в ЛКС та же комната записана как «330аю» (корпус 22) — вариант написания, не вторая комната.';
+      }
+    } else {
+      scheduleHit = null;
+      status = 'official';
+    }
+  } else if (is345Override) {
+    // Читальный зал южного крыла: подпись строго «345», без добавления «ю» к displayLabel.
+    numberPart = parsed.numberPart;
+    displayLabel = '345';
+    canonBuildingId = 22;
+    variantAlias = '345ю';
+    const hit = SCHEDULE_PAIRS[normKey('345')] || null;
+    if (hit && hit[0] === 22) {
+      scheduleHit = hit;
+      status = 'schedule';
+    } else {
+      scheduleHit = null;
+      status = 'override';
+      note = 'Подпись строго «345» (читальный зал, корпус 22); «345ю» — поисковый вариант написания, не путать с 345э (корпус 12).';
+    }
   } else if (parsed.type === 'suffix') {
     const chosen = chooseVariant(parsed.variants, ownBuilding);
     numberPart = chosen.numberPart;
@@ -514,6 +561,12 @@ function enrichNode(raw, sheetBuilding) {
   if (displayLabel !== label.trim()) pushExtraAliases(aliases, seen, [displayLabel]);
   if (spacedSuffix) pushExtraAliases(aliases, seen, [`${numberPart} ${spacedSuffix}`]);
   if (prefixSpaced) pushExtraAliases(aliases, seen, [prefixSpaced]);
+  if (variantAlias) {
+    pushExtraAliases(aliases, seen, [variantAlias, `ауд. ${variantAlias}`]);
+    if (variantAlias.startsWith(numberPart) && variantAlias.length > numberPart.length) {
+      pushExtraAliases(aliases, seen, [`${numberPart} ${variantAlias.slice(numberPart.length)}`]);
+    }
+  }
   if (hasLetter && codeTokens.length) {
     addCodeAliases(aliases, seen, displayLabel, numberPart, codeTokens);
   }

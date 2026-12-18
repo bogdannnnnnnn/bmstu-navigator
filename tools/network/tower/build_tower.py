@@ -2,7 +2,7 @@
 """Build navigator/public/network/tower.json from hand-authored sources.
 
 Sources (all in this directory, merged by default):
-  tower.source.json  -- tower floors 75-77, 79-87 (+ POI, external links)
+  tower.source.json  -- tower floors 75-77, 79-87 (side stairs Б/В 79-86, lifts 75-85; + POI, external links)
   wings.json         -- south wing 118, 119 (building 22), approved
   wings_south.json   -- south wing 120 (stairs only, no rooms), 122 (building 22), approved
   wings_north.json   -- north wing 109, 106, 104, 102 (building 21)
@@ -29,7 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(HERE))))
 ATLAS_INDEX = os.path.join(ROOT, 'navigator', 'public', 'atlas', 'index.json')
 OUT = os.path.join(ROOT, 'navigator', 'public', 'network', 'tower.json')
-REPORT = os.path.join(ROOT, '.studio', 'qa', 'navigator', 'net', 'tower', 'build_report.json')
+REPORT = os.path.join(ROOT, '.studio', 'qa', 'navigator', 'p5', 'tower', 'build_report.json')
 
 WING_FILES = ['wings.json', 'wings_south.json', 'wings_north.json']
 WING_SHEETS = {118, 119, 120, 122, 109, 106, 104, 102}

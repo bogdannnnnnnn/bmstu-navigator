@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Тесты графа УЛК (navigator/public/network/ulk.json).
 
-Запуск: python3 -m unittest discover -s navigator/tests/network/ulk -p 'test_*.py'
+Запуск: python3 -B -m unittest discover -s navigator/tests/network/ulk -p 'test_*.py'
 Проверяет контракт network.md, границы листов, симметрию и связность,
 маршрут 1015л <-> 822л (по коридорам, через двери №49/№52 на лестницу P, не через шахты),
 правый блок 97/99 (нижняя галерея под вторым светом, проход к K через №5 и холл 6),
-выход к b:20 только через gap (вестибюль 1 этажа не подтверждён) и guide на улицу.
+два входа листа 89 (набережная и западный Госпитальный переулок, двери №35,
+разделение corner—top в 444,432), gap к лестнице P и внешние guide только
+e:89:west<->b:20 и e:89:main<->j:0:0205 с предупреждением о пропуске.
 """
 import json
 import os
@@ -20,6 +22,9 @@ ATLAS = os.path.join(ROOT, 'navigator', 'public', 'atlas')
 ALLOWED_KINDS = {'room', 'building', 'poi', 'junction', 'stairs', 'lift', 'entrance'}
 ALLOWED_EDGES = {'walk', 'street', 'seam', 'stairs', 'lift', 'exit', 'guide', 'gap'}
 TEXT_REQUIRED = {'stairs', 'lift', 'exit', 'guide'}
+EXTERNAL = {'b:20', 'j:0:0205'}  # согласованные узлы street.json; локально не дублируются
+PASS_WARN = 'Нужен пропуск. Уточните, открыт ли вход.'
+STREET = os.path.join(ROOT, 'navigator', 'public', 'network', 'street.json')
 
 # шахты лифтов (bbox) по кропам: 97 лево x303..382 y368..428; 99 лево x320..398 y376..415;
 # право (7/7а) x3718..3800 y378..415 — на обоих листах
@@ -192,11 +197,13 @@ class UlkGraphTest(unittest.TestCase):
     def test_edges_contract(self):
         for e in self.edges:
             self.assertIn(e['kind'], ALLOWED_EDGES, e)
-            self.assertIn(e['a'], set(self.by_id) | {'b:20'}, e)
-            self.assertIn(e['b'], set(self.by_id) | {'b:20'}, e)
+            self.assertIn(e['a'], set(self.by_id) | EXTERNAL, e)
+            self.assertIn(e['b'], set(self.by_id) | EXTERNAL, e)
             self.assertNotEqual(e['a'], e['b'])
-            if 'b:20' in (e['a'], e['b']):
+            if e['a'] in EXTERNAL or e['b'] in EXTERNAL:
                 self.assertEqual(e['kind'], 'guide', e)
+                self.assertTrue(e.get('text') and e.get('back'), e)
+                self.assertFalse(e.get('via'), e)
                 continue
             na, nb = self.by_id[e['a']], self.by_id[e['b']]
             if e['kind'] in TEXT_REQUIRED:
@@ -285,6 +292,7 @@ class UlkGraphTest(unittest.TestCase):
         p = self.path('p:99:1015л', 'b:20')
         self.assertIsNotNone(p)
         self.assertEqual(p[-1][2]['kind'], 'guide')
+        self.assertEqual({p[-1][2]['a'], p[-1][2]['b']}, {'e:89:west', 'b:20'})
         gap = [e for _, _, e in p if e['kind'] == 'gap']
         self.assertEqual(len(gap), 1)
         self.assertEqual({gap[0]['a'], gap[0]['b']}, {'s:89:left', 'j:89:lob'})
@@ -293,11 +301,15 @@ class UlkGraphTest(unittest.TestCase):
             if e['kind'] in ('guide', 'gap'):
                 pair = {e['a'], e['b']}
                 self.assertNotEqual(pair, {'s:97:left', 'e:89:main'}, e)
+                # старый guide main<->b:20 заменён: к b:20 ведёт только западный вход, main — к j:0:0205
+                self.assertNotEqual(pair, {'e:89:main', 'b:20'}, e)
         # до s:89:left идём именно лестницами P по всем этажам
         ids = [u for u, _, _ in p] + [p[-1][1]]
         self.assertIn('s:89:left', ids)
         self.assertIn('s:90:left', ids); self.assertIn('s:91:left', ids); self.assertIn('s:92:left', ids); self.assertIn('s:96:left', ids)
-        self.assertIn('e:89:main', ids)
+        # из холла 102 кратчайший выход к b:20 — через западный вход (e:89:west), а не через набережную
+        self.assertIn('e:89:west', ids)
+        self.assertNotIn('e:89:main', ids)
 
     def test_entrance_89_chain(self):
         b = self.by_id
@@ -321,7 +333,7 @@ class UlkGraphTest(unittest.TestCase):
         p = self.path('e:89:main', 'l:89:left', kinds={'walk'})
         self.assertIsNotNone(p)
         ids = [u for u, _, _ in p] + [p[-1][1]]
-        for j in ('j:89:hall', 'j:89:corner', 'j:89:top', 'j:89:lob', 'l:89:left'):
+        for j in ('j:89:hall', 'j:89:corner', 'j:89:mid', 'j:89:top', 'j:89:lob', 'l:89:left'):
             self.assertIn(j, ids)
         # к лестнице P — ровно один gap (холл 102 -> коридор 38 -> P), не guide и не сквозь стену
         pg = self.path('e:89:main', 's:89:left', forbid_rooms=False, kinds={'walk', 'gap'})
@@ -330,6 +342,125 @@ class UlkGraphTest(unittest.TestCase):
         self.assertEqual(len(gaps), 1)
         self.assertEqual({gaps[0]['a'], gaps[0]['b']}, {'s:89:left', 'j:89:lob'})
         self.assertTrue(all(e['kind'] in ('walk', 'gap') for _, _, e in pg))
+
+    def test_two_entrances_89_west_doors_35(self):
+        entrances = [n for n in self.nodes if n['sheet'] == 89 and n['kind'] == 'entrance']
+        self.assertEqual(len(entrances), 2)
+        self.assertEqual({n['id'] for n in entrances}, {'e:89:main', 'e:89:west'})
+        for n in entrances:
+            self.assertEqual(n['building'], 20)
+            self.assertIs(n.get('entranceSelectable'), True, n['id'])
+            self.assertFalse(n.get('gate', False), n['id'])
+            self.assertNotIn('gate', n, n['id'])
+            self.assertEqual(len(n['campusPoint']), 2)
+        main, west = self.by_id['e:89:main'], self.by_id['e:89:west']
+        self.assertEqual(main['point'], [2942.0, 760.0])
+        self.assertEqual(west['point'], [280.0, 432.0])
+        self.assertEqual(main['label'], 'УЛК · Рубцовская набережная')
+        self.assertEqual(west['label'], 'УЛК · Госпитальный переулок')
+        for a in ['Вход УЛК набережная', 'Рубцовская', 'Набережная', 'Яуза', 'Вход УЛК со стороны Яузы']:
+            self.assertIn(a, main['aliases'])
+        for a in ['Вход УЛК Госпитальный', 'Госпитальный', 'Госпитальный пер.', 'Королёв',
+                  'У памятника Королёву', 'Вход УЛК у Королёва']:
+            self.assertIn(a, west['aliases'])
+        # campusPoint — приближённые координаты кампуса отдельно от локального point листа 89
+        self.assertEqual(main['campusPoint'], [502.41, -647.1])
+        self.assertEqual(west['campusPoint'], [370.47, -546.8])
+        self.assertNotEqual(main['campusPoint'], main['point'])
+        self.assertNotEqual(west['campusPoint'], west['point'])
+        self.assertEqual([n['id'] for n in self.nodes if n.get('entranceSelectable') is True],
+                         ['e:89:main', 'e:89:west'])
+
+    def test_west_route_doors_35_and_split_corner_top(self):
+        b = self.by_id
+        # ребро corner—top разделено узлом 444,432; via [444,390] сохранён на верхней половине
+        self.assertIn('j:89:mid', b)
+        self.assertEqual(b['j:89:mid']['kind'], 'junction')
+        self.assertEqual(b['j:89:mid']['point'], [444.0, 432.0])
+        old = [e for e in self.edges if e['kind'] == 'walk' and {e['a'], e['b']} == {'j:89:corner', 'j:89:top'}]
+        self.assertEqual(old, [], 'прямое ребро corner—top должно быть разделено')
+        e_cm = [e for e in self.edges if e['kind'] == 'walk' and {e['a'], e['b']} == {'j:89:corner', 'j:89:mid'}]
+        self.assertEqual(len(e_cm), 1)
+        self.assertFalse(e_cm[0].get('via'))
+        e_mt = [e for e in self.edges if e['kind'] == 'walk' and {e['a'], e['b']} == {'j:89:mid', 'j:89:top'}]
+        self.assertEqual(len(e_mt), 1)
+        self.assertEqual(e_mt[0]['a'], 'j:89:mid')
+        self.assertEqual(e_mt[0]['b'], 'j:89:top')
+        self.assertEqual(e_mt[0]['via'], [[444.0, 390.0]])
+        e_wm = [e for e in self.edges if e['kind'] == 'walk' and {e['a'], e['b']} == {'e:89:west', 'j:89:mid'}]
+        self.assertEqual(len(e_wm), 1)
+        self.assertEqual(e_wm[0]['a'], 'e:89:west')
+        self.assertEqual(e_wm[0]['b'], 'j:89:mid')
+        self.assertEqual(e_wm[0]['via'], [[293.0, 432.0], [349.0, 432.0]])
+        # западный вход -> лифт: простой путь по walk через оба порога дверей №35, без петли
+        p = self.path('e:89:west', 'l:89:left', kinds={'walk'})
+        self.assertIsNotNone(p)
+        self.assertTrue(all(e['kind'] == 'walk' for _, _, e in p))
+        ids = [u for u, _, _ in p] + [p[-1][1]]
+        self.assertEqual(ids, ['e:89:west', 'j:89:mid', 'j:89:top', 'j:89:lob', 'l:89:left'])
+        self.assertEqual(len(ids), len(set(ids)), 'маршрут без петли')
+        pts = [list(pt) for pt in self.path_points(p, 89, True)]
+        for pt in ([293.0, 432.0], [349.0, 432.0], [444.0, 432.0], [444.0, 390.0], [420.0, 300.0]):
+            self.assertIn(pt, pts)
+        check = [[293.0, 432.0], [349.0, 432.0], [444.0, 432.0], [444.0, 390.0]]
+        self.assertEqual([pts.index(pt) for pt in check], sorted(pts.index(pt) for pt in check))
+        # не сквозь шахту лифтов 89 и не в сторону тамбура №17
+        self.assertFalse(seg_hits_box(pts, (360, 317, 415, 347), samples=120), 'не сквозь шахту')
+        self.assertTrue(all(280.0 <= x <= 444.0 and 300.0 <= y <= 432.0 for x, y in pts))
+        self.assertNotIn('p:89:17л', ids)
+        self.assertFalse(any(i.endswith(':17') for i in ids))
+
+    def test_external_guides_strict_and_pass_warning(self):
+        guides = [e for e in self.edges if e['kind'] == 'guide']
+        self.assertEqual(len(guides), 2)
+        self.assertEqual({frozenset((e['a'], e['b'])) for e in guides},
+                         {frozenset(('e:89:west', 'b:20')), frozenset(('e:89:main', 'j:0:0205'))})
+        # внешние узлы street.json не дублируются в ulk.json и существуют в неизменённой улице
+        self.assertNotIn('b:20', self.by_id)
+        self.assertNotIn('j:0:0205', self.by_id)
+        with open(STREET, encoding='utf-8') as f:
+            street = json.load(f)
+        street_by = {n['id']: n for n in street['nodes']}
+        self.assertEqual(street_by['b:20']['kind'], 'building')
+        self.assertEqual(street_by['b:20']['building'], 20)
+        self.assertEqual(street_by['j:0:0205']['kind'], 'junction')
+        # внешних рёбер ровно два, оба — текстовый guide без геометрии (не рисуем через ограду/контроль)
+        ext = [e for e in self.edges if e['a'] in EXTERNAL or e['b'] in EXTERNAL]
+        self.assertEqual(len(ext), 2)
+        for e in guides:
+            self.assertEqual(e['kind'], 'guide')
+            self.assertFalse(e.get('via'), e)
+            self.assertIn(e['a'], self.by_id, e)
+            self.assertIn(e['b'], EXTERNAL, e)
+            for t in (e['text'], e['back']):
+                self.assertIn(PASS_WARN, t, e)
+                self.assertLessEqual(len(t), 160, t)
+                low = t.lower()
+                for bad in ('безбарьер', 'мгн', 'маломобил', 'доступн', 'кпп', 'час', 'круглосуточ', '№'):
+                    self.assertNotIn(bad, low, (bad, t))
+        by_pair = {frozenset((e['a'], e['b'])): e for e in guides}
+        west_g = by_pair[frozenset(('e:89:west', 'b:20'))]
+        west_txt = (west_g['text'] + ' ' + west_g['back']).lower()
+        self.assertIn('памятник', west_txt)
+        self.assertIn('госпитальн', west_txt)
+        main_g = by_pair[frozenset(('e:89:main', 'j:0:0205'))]
+        main_txt = (main_g['text'] + ' ' + main_g['back']).lower()
+        self.assertIn('набережн', main_txt)
+        self.assertIn('калитк', main_txt)
+
+    def test_verticals_and_gap_preserved_with_west_entrance(self):
+        gaps = [e for e in self.edges if e['kind'] == 'gap']
+        self.assertEqual(len(gaps), 1)
+        self.assertEqual({gaps[0]['a'], gaps[0]['b']}, {'j:89:lob', 's:89:left'})
+        self.assertTrue(gaps[0].get('text') and gaps[0].get('back'))
+        self.assertIsNotNone(self.path('s:89:left', 's:101:left', forbid_rooms=False, kinds={'stairs'}))
+        self.assertIsNotNone(self.path('l:89:left', 'l:100:left', forbid_rooms=False, kinds={'lift'}))
+        self.assertIsNotNone(self.path('s:97:right', 's:101:right', forbid_rooms=False, kinds={'stairs'}))
+        for ent in ('e:89:main', 'e:89:west'):
+            self.assertIsNotNone(self.path(ent, 'l:89:left', kinds={'walk'}), ent)
+            pg = self.path(ent, 's:89:left', forbid_rooms=False, kinds={'walk', 'gap'})
+            self.assertIsNotNone(pg, ent)
+            self.assertEqual([e['kind'] for _, _, e in pg], ['walk'] * (len(pg) - 1) + ['gap'])
 
     def test_bases_89_96_landings(self):
         # s -> холл (дверь) -> лифт; прямой walk s<->l запрещён (кроме 92: подход фрагмента от коридора)

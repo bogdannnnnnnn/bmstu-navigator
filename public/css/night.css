@@ -1,0 +1,343 @@
+/* Навигатор · тема оболочки: день (по умолчанию) и ночь (html[data-theme="night"]).
+   Подключается после app.css. Дневные правила app.css не переписываются: ночная палитра — только здесь.
+   Синий час (p10): фон #1d2c40, шапка #1b2a3e, панели/карточки #23354a, поля #2c415a, вторичные #3a526e,
+   граница #455c75, текст #eaf0f8, placeholder #adc0d6. Схема 2D и метки .c3d-* — в campus-nav.css. */
+
+/* ── Кнопка темы в шапке: между «Избранным» и «Справкой» ── */
+#btn-theme { position: relative; flex: none; padding: 0; cursor: pointer; }
+#btn-theme > .theme-ico { display: block; position: relative; width: 20px; height: 20px; pointer-events: none; }
+.theme-ico svg {
+  position: absolute; inset: 0; display: block; width: 20px; height: 20px; fill: none; stroke: currentColor;
+  stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+}
+/* Днём — луна (включить ночь); ночью — солнце (включить день). Уходящий символ гаснет за 140 мс и поворачивается на 28° за 320 мс. */
+.theme-moon { opacity: 1; transform: rotate(0deg); transition: opacity 140ms ease 140ms, transform 320ms cubic-bezier(.2, .8, .2, 1); }
+html[data-theme="night"] .theme-moon { opacity: 0; transform: rotate(28deg); transition: opacity 140ms ease 0ms, transform 320ms cubic-bezier(.2, .8, .2, 1); }
+.theme-sun { opacity: 0; transform: rotate(-28deg); transition: opacity 140ms ease 0ms, transform 320ms cubic-bezier(.2, .8, .2, 1); }
+html[data-theme="night"] .theme-sun { opacity: 1; transform: rotate(0deg); transition: opacity 140ms ease 140ms, transform 320ms cubic-bezier(.2, .8, .2, 1); }
+#btn-theme.is-switching { animation: theme-btn-pulse 140ms cubic-bezier(.2, .8, .2, 1); }
+@keyframes theme-btn-pulse {
+  0%, 100% { background-color: transparent; }
+  45% { background-color: var(--accent-soft, #EDF3FF); }
+}
+#btn-theme:focus-visible { outline: 2px solid var(--accent, #255FF5); outline-offset: 2px; }
+html[data-theme="night"] #btn-theme.round { border-color: #455c75; color: #c6d4e3; }
+html[data-theme="night"] #btn-theme.round:hover { border-color: #6b8db8; background: rgba(133, 186, 255, .12); color: #85baff; }
+html[data-theme="night"] #btn-theme.is-switching { animation-name: theme-btn-pulse-night; }
+@keyframes theme-btn-pulse-night {
+  0%, 100% { background-color: transparent; }
+  45% { background-color: #294668; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .theme-ico svg, #btn-theme.is-switching { transition: none !important; animation: none !important; }
+}
+/* Телефон: кнопка темы 40×40, шапка не переполняется на 320–390; слово бренда прячется на ≤379.98 (app.css) */
+@media (max-width: 760px) {
+  #btn-theme { width: 40px; height: 40px; }
+  .topbar { padding: 0 6px; column-gap: 2px; }
+  .brand { gap: 5px; }
+  .brand-word { font-size: 14.5px; }
+  .tab { padding: 0 5px; gap: 4px; }
+  .top-actions { gap: 1px; }
+}
+/* 380–760: цели «Справки» и «Избранного» не меньше 38 px, тема 40; на 320–379 справка остаётся 34, шапка не ломается */
+@media (min-width: 380px) and (max-width: 760px) {
+  #btn-help.round { width: 38px; height: 38px; }
+}
+/* 380–389: слово бренда не помещается рядом с тремя кнопками (справка 38 + тема 40) — прячем до 390, где оно снова видно */
+@media (max-width: 389.98px) {
+  .brand-word { display: none; }
+}
+
+/* ── Токены ночи («синий час») ───────────────────────────────────── */
+html[data-theme="night"] {
+  color-scheme: dark;
+  --ink: #eaf0f8;
+  --ink-2: #c6d4e3;
+  --ink-3: #a8bcd2;
+  --line: #455c75;
+  --ice: #1d2c40;
+  --paper: #23354a;
+  --soft: #2c415a;
+  --soft-2: #3a526e;
+  --accent: #85baff;
+  --accent-2: #a9ceff;
+  --accent-soft: #294668;
+  --warm: #ff9d7a;
+  --warm-soft: #43302c;
+  --shadow-lg: 0 20px 50px rgba(8, 16, 28, .42), 0 2px 8px rgba(8, 16, 28, .3);
+  --shadow-md: 0 10px 28px rgba(8, 16, 28, .38), 0 1px 3px rgba(8, 16, 28, .3);
+}
+
+/* ── Оболочка: шапка, вкладки ────────────────────────────────────── */
+html[data-theme="night"] .topbar { background: #1b2a3e; border-bottom-color: #34495f; }
+html[data-theme="night"] .brand-sep { background: #455c75; }
+html[data-theme="night"] .brand-sub { color: #a8bcd2; }
+html[data-theme="night"] .tab { color: #a9bdd4; }
+html[data-theme="night"] .tab:hover { color: #eaf0f8; }
+html[data-theme="night"] .tab[aria-selected="true"] { color: #85baff; }
+html[data-theme="night"] .tab[aria-selected="true"]::after { background: #85baff; }
+html[data-theme="night"] .top-btn:hover { background: rgba(133, 186, 255, .12); }
+html[data-theme="night"] .top-btn.round { border-color: #455c75; color: #c6d4e3; }
+html[data-theme="night"] .top-btn.round:hover { border-color: #6b8db8; background: rgba(133, 186, 255, .12); color: #85baff; }
+html[data-theme="night"] .top-btn[aria-expanded="true"] { background: #294668; color: #85baff; }
+
+/* ── Панели, карточки, поля ──────────────────────────────────────── */
+html[data-theme="night"] .loading { background: rgba(35, 53, 74, .94); color: #c6d4e3; }
+html[data-theme="night"] .panel { background: #23354a; color: #eaf0f8; }
+html[data-theme="night"] .panel-foot { background-color: #23354a; }
+html[data-theme="night"] .icon-btn { background: #2c415a; color: #c6d4e3; }
+html[data-theme="night"] .icon-btn:hover { background: #3a526e; color: #85baff; }
+html[data-theme="night"] .icon-btn[aria-pressed="true"] { background: #294668; color: #85baff; }
+html[data-theme="night"] .panel-body { scrollbar-color: #4a6482 transparent; }
+html[data-theme="night"] .panel-body::-webkit-scrollbar-thumb { background: #4a6482; }
+
+html[data-theme="night"] .od { background: #2c415a; border-color: #455c75; }
+html[data-theme="night"] .rail-dot.start { box-shadow: 0 0 0 2.5px #2c415a, 0 0 0 4px #85baff; }
+html[data-theme="night"] .rail-dot.end { box-shadow: 0 0 0 2.5px #2c415a, 0 0 0 4px #ff9d7a; }
+html[data-theme="night"] .rail-dots i { background: #6b84a0; }
+html[data-theme="night"] .field + .field { border-top-color: #3d5470; }
+html[data-theme="night"] .field:focus-within { background: #344b66; box-shadow: 0 0 0 1.5px rgba(133, 186, 255, .62); }
+html[data-theme="night"] .field label { color: #a8bcd2; }
+html[data-theme="night"] .od-input::placeholder { color: #adc0d6; }
+html[data-theme="night"] .field-clear { background: #3a526e; color: #c6d4e3; }
+html[data-theme="night"] .field-clear:hover { background: #4a6482; color: #fff; }
+html[data-theme="night"] .swap-btn { background: #2c415a; color: #85baff; box-shadow: inset 0 0 0 1px #455c75; }
+html[data-theme="night"] .swap-btn:hover { background: #294668; box-shadow: inset 0 0 0 1px #5b7fa8; }
+
+/* выпадающие списки поиска */
+html[data-theme="night"] .listbox {
+  background: #23354a; border: 1px solid #455c75;
+  box-shadow: 0 20px 50px rgba(8, 16, 28, .5), 0 2px 6px rgba(8, 16, 28, .35);
+}
+html[data-theme="night"] .lb-item:hover, html[data-theme="night"] .lb-item.is-active { background: #2e4d75; }
+html[data-theme="night"] .lb-ico { background: #2c415a; color: #c6d4e3; }
+html[data-theme="night"] .lb-item[data-kind="entry"] .lb-ico.is-dest { color: #ff9d7a; background: #43302c; }
+html[data-theme="night"] .lb-item.is-decoded { background: #30322d; }
+html[data-theme="night"] .lb-item.is-decoded:hover, html[data-theme="night"] .lb-item.is-decoded.is-active { background: #3c3e35; }
+html[data-theme="night"] .lb-item.is-decoded .lb-ico { color: #ffc57e; background: #3d3524; }
+html[data-theme="night"] .lb-badge { background: #3d3322; color: #ffc57e; }
+html[data-theme="night"] .lb-badge.warn { background: #442a24; color: #ffab97; }
+html[data-theme="night"] .lb-badge.iu { background: #294668; color: #9cc8ff; }
+html[data-theme="night"] .lb-badge.ok { background: #1e4233; color: #7fe0b0; }
+
+/* уведомления, сводка, шаги маршрута */
+html[data-theme="night"] .notice { background: #3a3524; border-color: #57492d; color: #f0dcb8; }
+html[data-theme="night"] .notice .n-ic { color: #ffc57e; }
+html[data-theme="night"] .notice b { color: #ffe2aa; }
+html[data-theme="night"] .notice .n-note { color: #d3bf9c; }
+html[data-theme="night"] .notice .n-extra { color: #c2b08d; }
+html[data-theme="night"] .notice.info { background: #2a4463; border-color: #3f6188; color: #d3e0f2; }
+html[data-theme="night"] .notice.info .n-ic { color: #85baff; }
+html[data-theme="night"] .notice.info b { color: #f0f5ff; }
+html[data-theme="night"] .notice.info .n-note { color: #b3c8e2; }
+html[data-theme="night"] .notice.archive-note { background: #3a3524; border-color: #57492d; }
+html[data-theme="night"] .summary-chip { background: #2c415a; color: #c6d4e3; }
+html[data-theme="night"] .overlap-note { background: #2a4463; color: #cfdcec; }
+html[data-theme="night"] .overlap-note.is-warn { background: #3d3520; color: #f2d6a2; }
+html[data-theme="night"] .step:hover { background: #2b3f58; }
+html[data-theme="night"] .step.is-active { background: #294668; box-shadow: inset 0 0 0 1.5px rgba(133, 186, 255, .42); }
+html[data-theme="night"] .step-ico { background: #2c415a; color: #c6d4e3; }
+html[data-theme="night"] .step.is-active .step-ico { background: #2860d8; color: #fff; box-shadow: 0 4px 10px rgba(8, 16, 28, .32); }
+html[data-theme="night"] .step.is-done .step-ico { background: #2f4f76; color: #a8ceff; }
+html[data-theme="night"] .step.is-gap .step-ico { color: #ffc57e; }
+html[data-theme="night"] .step-floor { color: #d6e5fa; background: #3a5a82; }
+html[data-theme="night"] .step.is-active .step-floor { background: #233d5c; color: #eef5ff; }
+html[data-theme="night"] .step-acc { color: #ffc57e; background: #3d3322; }
+html[data-theme="night"] .step-acc.is-warn { background: #44351c; color: #ffd08a; }
+
+/* кнопки действий и подписи источников */
+html[data-theme="night"] .btn-primary { background: linear-gradient(180deg, #3a74ee 0%, #2860d8 100%); box-shadow: 0 10px 22px rgba(8, 16, 28, .36), inset 0 1px 0 rgba(255, 255, 255, .16); }
+html[data-theme="night"] .btn-primary:hover { box-shadow: 0 12px 26px rgba(8, 16, 28, .42), inset 0 1px 0 rgba(255, 255, 255, .16); }
+html[data-theme="night"] .nav-actions .btn-ghost { background: #2c415a; color: #eaf0f8; }
+html[data-theme="night"] .nav-actions .btn-ghost:hover { background: #3a526e; }
+html[data-theme="night"] .nav-actions .btn-primary { box-shadow: 0 8px 18px rgba(8, 16, 28, .34); }
+html[data-theme="night"] .source-line { color: #a8bcd2; }
+html[data-theme="night"] .source-line a { color: #9cc4ff; border-bottom-color: #4d6b8e; }
+html[data-theme="night"] .source-line a:hover { color: #85baff; border-bottom-color: #85baff; }
+html[data-theme="night"] .source-line .sep { color: #5b748f; }
+html[data-theme="night"] .link-btn { color: #85baff; }
+html[data-theme="night"] .link-btn:hover { color: #a9ceff; }
+
+/* ── Правые контролы атласа и кампуса (мягкая тень) ──────────────── */
+html[data-theme="night"] .ctrl-pill {
+  background: rgba(35, 53, 74, .94); color: #eaf0f8;
+  box-shadow: 0 6px 16px rgba(8, 16, 28, .24), inset 0 0 0 1px rgba(69, 92, 117, .9);
+}
+html[data-theme="night"] .ctrl-pill:hover { background: #2c415a; }
+html[data-theme="night"] .ctrl-pill .chev { color: #c6d4e3; }
+html[data-theme="night"] .source-chip { color: #c6d4e3; background: rgba(35, 53, 74, .82); box-shadow: inset 0 0 0 1px rgba(69, 92, 117, .8); }
+html[data-theme="night"] .source-chip:hover { color: #85baff; background: rgba(44, 65, 90, .96); }
+html[data-theme="night"] .ctrl-group {
+  background: rgba(35, 53, 74, .95);
+  box-shadow: 0 6px 16px rgba(8, 16, 28, .24), inset 0 0 0 1px rgba(69, 92, 117, .9);
+}
+html[data-theme="night"] .ctrl-group button { color: #c6d4e3; }
+html[data-theme="night"] .ctrl-group button:hover { background: #2c415a; color: #eaf0f8; }
+html[data-theme="night"] .ctrl-group button.seg.is-active { background: #294668; color: #85baff; }
+html[data-theme="night"] .ctrl-group.floors button.is-active { background: #2860d8; color: #fff; box-shadow: 0 4px 10px rgba(8, 16, 28, .32); }
+html[data-theme="night"] .ctrl-group.floors button.is-extra { color: #85baff; }
+html[data-theme="night"] .ctrl-group.floors button.is-extra:not(.is-active) { box-shadow: inset 0 0 0 1.5px rgba(133, 186, 255, .45); }
+
+/* ── Поповеры: справка, избранное, выбор корпуса, тосты ──────────── */
+html[data-theme="night"] .popover {
+  background: #23354a; border: 1px solid #455c75;
+  box-shadow: 0 24px 60px rgba(8, 16, 28, .5), 0 2px 8px rgba(8, 16, 28, .35);
+}
+html[data-theme="night"] .pop-close { background: #2c415a; color: #c6d4e3; }
+html[data-theme="night"] .pop-close:hover { background: #3a526e; color: #fff; }
+html[data-theme="night"] .help-pop { color: #c6d4e3; }
+html[data-theme="night"] .help-pop h3 { color: #9fb4cc; }
+html[data-theme="night"] .help-pop a { color: #85baff; }
+html[data-theme="night"] .help-pop code { color: #d6e4f6; }
+html[data-theme="night"] .help-pop .acc span { background: #2c415a; color: #c6d4e3; }
+html[data-theme="night"] .help-pop .acc span.key { background: #294668; color: #85baff; }
+html[data-theme="night"] .help-foot { border-top-color: #455c75; color: #a8bcd2; }
+html[data-theme="night"] .fav-open:hover { background: #294668; }
+html[data-theme="night"] .fav-ico { background: #2c415a; color: #85baff; }
+html[data-theme="night"] .fav-sub { color: #a8bcd2; }
+html[data-theme="night"] .fav-del { color: #9fb4cc; }
+html[data-theme="night"] .fav-del:hover { background: #442a24; color: #ffab97; }
+html[data-theme="night"] .fav-empty { color: #a8bcd2; }
+html[data-theme="night"] .bm-item:hover { background: #294668; }
+html[data-theme="night"] .bm-code { background: #2b4a72; color: #a8ceff; }
+html[data-theme="night"] .bm-item.is-current .bm-code { background: #2860d8; color: #fff; }
+html[data-theme="night"] .bm-sep { background: #455c75; }
+html[data-theme="night"] .bm-cap { color: #9fb4cc; }
+html[data-theme="night"] .bm-sub { color: #a8bcd2; }
+html[data-theme="night"] .toast {
+  background: #3a526e; color: #eaf0f8;
+  box-shadow: 0 14px 34px rgba(8, 16, 28, .42), inset 0 0 0 1px #51698a;
+}
+
+/* ── Панель кампуса: каталог, карточка корпуса, поиск, маршрут ───── */
+html[data-theme="night"] .campus-card { border-color: #455c75; background: linear-gradient(180deg, #2a3e55, #24374d); }
+html[data-theme="night"] .campus-card.is-archive { background: linear-gradient(180deg, #333b48, #2c333e); border-color: #4a5566; }
+html[data-theme="night"] .cc-code { background: #2860d8; color: #fff; box-shadow: 0 6px 14px rgba(8, 16, 28, .32); }
+html[data-theme="night"] .cc-code.is-archive, html[data-theme="night"] .ci-code.is-archive, html[data-theme="night"] .campus-item.is-archive .ci-code { background: #3d4654; color: #e0c69c; }
+html[data-theme="night"] .campus-item.is-active .ci-code.is-archive, html[data-theme="night"] .campus-item.is-archive.is-active .ci-code { background: #2860d8; color: #fff; }
+html[data-theme="night"] .cc-full, html[data-theme="night"] .cc-note { color: #a8bcd2; }
+html[data-theme="night"] .cc-row { color: #c6d4e3; }
+html[data-theme="night"] .cc-row .ic { color: #9dbfe6; }
+html[data-theme="night"] .cc-label, html[data-theme="night"] .campus-list-cap { color: #9fb4cc; }
+html[data-theme="night"] .cc-btn.primary { background: #2860d8; color: #fff; box-shadow: 0 6px 14px rgba(8, 16, 28, .32); }
+html[data-theme="night"] .cc-btn.soft { background: #2c415a; color: #eaf0f8; box-shadow: inset 0 0 0 1px #455c75; }
+html[data-theme="night"] .cc-btn.soft:hover { background: #3a526e; }
+html[data-theme="night"] .cc-btn.link { color: #85baff; }
+html[data-theme="night"] .cc-link { color: #85baff; }
+html[data-theme="night"] .campus-item:hover { background: #2e4a6b; }
+html[data-theme="night"] .campus-item.is-active { background: #294668; box-shadow: inset 0 0 0 1.5px rgba(133, 186, 255, .42); }
+html[data-theme="night"] .ci-code { background: #2b4a72; color: #a8ceff; }
+html[data-theme="night"] .campus-item.is-active .ci-code { background: #2860d8; color: #fff; }
+html[data-theme="night"] .ci-sub { color: #a8bcd2; }
+html[data-theme="night"] .offmap-chip { background: #2c415a; color: #c6d4e3; }
+html[data-theme="night"] .offmap-chip b { color: #85baff; }
+html[data-theme="night"] .campus-sub { color: #a8bcd2; }
+html[data-theme="night"] .cap-count { background: #2c415a; color: #c6d4e3; }
+html[data-theme="night"] .campus-group-cap { color: #b7c8dc; }
+html[data-theme="night"] .campus-group-cap span { color: #9db1c8; }
+html[data-theme="night"] .campus-intro { color: #c6d4e3; }
+
+/* поиск и поля маршрута кампуса: поля светлее фона панели, placeholder #adc0d6 (>4.5:1 на #2c415a) */
+html[data-theme="night"] .campus-search { background: #2c415a; border-color: #455c75; }
+html[data-theme="night"] .campus-search:focus-within { background: #344b66; box-shadow: 0 0 0 1.5px rgba(133, 186, 255, .62); }
+/* мобильный поиск корпусов раскрыт (панель = поле + список в потоке): поле-пилюля остаётся на месте */
+html[data-theme="night"] .panel-campus.is-search-open .campus-search:focus-within { background: transparent; box-shadow: none; border-color: transparent; }
+html[data-theme="night"] .panel-campus.is-search-open .campus-input { background: #2c415a; border-color: #455c75; }
+html[data-theme="night"] .panel-campus.is-search-open .campus-search:focus-within .campus-input {
+  background: #344b66; border-color: transparent; box-shadow: 0 0 0 1.5px rgba(133, 186, 255, .62);
+}
+html[data-theme="night"] .cs-ico { color: #a3b9d2; }
+html[data-theme="night"] .campus-input { color: #eaf0f8; }
+html[data-theme="night"] .campus-input::placeholder { color: #adc0d6; }
+html[data-theme="night"] .campus-route { border-bottom-color: #3a526e; }
+html[data-theme="night"] .campus-od-line { background: linear-gradient(180deg, rgba(133, 186, 255, .6), rgba(255, 157, 122, .5)); }
+html[data-theme="night"] .campus-route-field { background: #2c415a; border-color: #455c75; }
+html[data-theme="night"] .campus-route-field:hover { border-color: #5c7da3; }
+html[data-theme="night"] .campus-route-field:focus-within { border-color: #85baff; box-shadow: 0 0 0 1px #85baff; }
+html[data-theme="night"] .campus-route-field label { color: #a8bcd2; }
+html[data-theme="night"] .campus-od-input { color: #eaf0f8; }
+html[data-theme="night"] .campus-od-input::placeholder { color: #adc0d6; }
+html[data-theme="night"] .campus-route-clear { color: #c6d4e3; }
+html[data-theme="night"] .crc-ico { background: #3a526e; }
+html[data-theme="night"] .campus-route-clear:hover .crc-ico { background: #4a6482; color: #fff; }
+html[data-theme="night"] .campus-swap,
+html[data-theme="night"] .campus-selected-back,
+html[data-theme="night"] .campus-selected-route { background: #2c415a; border-color: #455c75; color: #85baff; }
+html[data-theme="night"] .campus-swap:hover,
+html[data-theme="night"] .campus-selected-back:hover,
+html[data-theme="night"] .campus-selected-route:hover { background: #294668; border-color: #5c7da3; }
+html[data-theme="night"] .campus-selected-name { color: #eaf0f8; }
+
+html[data-theme="night"] .level-chip { background: #2c415a; color: #eaf0f8; box-shadow: inset 0 0 0 1px #455c75; }
+html[data-theme="night"] .level-chip:hover { background: #294668; box-shadow: inset 0 0 0 1px rgba(133, 186, 255, .5); }
+html[data-theme="night"] .level-chip.is-active { background: #2860d8; color: #fff; box-shadow: 0 5px 12px rgba(8, 16, 28, .32); }
+html[data-theme="night"] .floor-status { background: #2a4463; color: #cfdcec; }
+html[data-theme="night"] .floor-restored-note, html[data-theme="night"] .floor-inline-note { background: #2b4059; color: #c6d4e3; }
+html[data-theme="night"] .floor-restored-note .ic, html[data-theme="night"] .floor-inline-note .ic { color: #9dbfe6; }
+
+/* карточка КПП: шапка, список радио, выбранный пункт */
+html[data-theme="night"] .gate-card { background: #23354a; border-color: #455c75; box-shadow: 0 2px 10px rgba(8, 16, 28, .3); }
+html[data-theme="night"] .gate-card.is-open { border-color: #5b7fa8; box-shadow: 0 6px 18px rgba(8, 16, 28, .36); }
+html[data-theme="night"] button.gate-row:hover { background: #2b3f58; }
+html[data-theme="night"] .gate-ico { background: #294668; color: #85baff; }
+html[data-theme="night"] .gate-kicker { color: #85baff; }
+html[data-theme="night"] .gate-chev { color: #a3b9d2; }
+html[data-theme="night"] .gate-card.is-open .gate-chev { color: #85baff; }
+html[data-theme="night"] .gate-list { border-top-color: #3a526e; }
+html[data-theme="night"] .gate-opt.is-checked { background: #2c4768; }
+html[data-theme="night"] .gate-radio-dot { border-color: #66809f; background: #2c415a; }
+html[data-theme="night"] .gate-radio:checked + .gate-radio-dot,
+html[data-theme="night"] .gate-opt.is-checked .gate-radio-dot { border-color: #85baff; background: #85baff; box-shadow: inset 0 0 0 4px #23354a; }
+html[data-theme="night"] .lb-ico.is-gate { background: #294668; color: #85baff; }
+
+/* «Через», опции маршрута, выбор номера на плане */
+html[data-theme="night"] .via-chip { background: #2c415a; border-color: #455c75; color: #eaf0f8; }
+html[data-theme="night"] .via-del { color: #c6d4e3; }
+html[data-theme="night"] .via-del:hover { background: #3a526e; color: #ff9d7a; }
+html[data-theme="night"] .via-add { background: transparent; border-color: #5c7da3; color: #85baff; }
+html[data-theme="night"] .via-add:hover { background: #294668; }
+html[data-theme="night"] .room-pick { background: #2c415a; border-color: #455c75; color: #eaf0f8; }
+
+/* нижний лист на телефоне */
+html[data-theme="night"] .sheet-grip span { background: #5b7696; }
+html[data-theme="night"] .sheet-toggle .chev { color: #a8bcd2; }
+html[data-theme="night"] #panel .panel-foot { background: #23354a; box-shadow: 0 -10px 14px -12px rgba(4, 10, 20, .55); }
+
+/* встроенные сообщения и плавающая нота этажа */
+html[data-theme="night"] .panel-toast { background: #2a4463; color: #d3e0f2; }
+html[data-theme="night"] #campus-toast { border-color: #3f6188; box-shadow: 0 2px 8px rgba(8, 16, 28, .36); }
+html[data-theme="night"] .floor-note { background: rgba(35, 53, 74, .95); color: #c6d4e3; }
+html[data-theme="night"] .floor-note.is-error { background: #442a24; color: #ffb9a6; box-shadow: 0 10px 26px rgba(8, 16, 28, .42); }
+html[data-theme="night"] .floor-note.is-info { background: #2a4463; color: #d3e0f2; }
+html[data-theme="night"] .floor-note.is-flooronly { background: #3b3624; border-color: #5f5130; color: #ffe2aa; }
+html[data-theme="night"] .floor-note.is-flooronly .ic { color: #ffc57e; }
+
+/* подложка 3D-сцены до первого кадра/без WebGL: синий час, без белой вспышки; сам WebGL не фильтруется */
+html[data-theme="night"] .campus3d-root { background: radial-gradient(120% 95% at 62% 42%, #2a3e55 0%, #1d2c40 58%, #18263a 100%); }
+
+/* Карта маршрута: чертёж/бумага плана остаются светлыми; темнеет только пустое поле .jmap за пределами листа
+   (у корня .jmap инлайновый светлый фон из journey-map.js — перекрываем цветом темы без правок самого чертежа) */
+html[data-theme="night"] .journey-root .jmap { background: #1d2c40 !important; }
+
+/* ── Переключение темы: 320 мс cubic-bezier(.2,.8,.2,1) для цветов оболочки ── */
+html.theme-switch .topbar,
+html.theme-switch .panel, html.theme-switch .panel-foot,
+html.theme-switch .popover, html.theme-switch .listbox,
+html.theme-switch .ctrl-pill, html.theme-switch .source-chip, html.theme-switch .ctrl-group,
+html.theme-switch .ctrl-group button, html.theme-switch .top-btn, html.theme-switch .tab,
+html.theme-switch .od, html.theme-switch .field, html.theme-switch .swap-btn,
+html.theme-switch .campus-search, html.theme-switch .campus-route, html.theme-switch .campus-route-field,
+html.theme-switch .campus-swap, html.theme-switch .campus-card,
+html.theme-switch .level-chip, html.theme-switch .campus-selected-back, html.theme-switch .campus-selected-route,
+html.theme-switch .gate-card, html.theme-switch .gate-row, html.theme-switch .step, html.theme-switch .step-ico,
+html.theme-switch .notice, html.theme-switch .overlap-note, html.theme-switch .btn-primary,
+html.theme-switch .nav-actions .btn, html.theme-switch .campus3d-root, html.theme-switch .floor-note,
+html.theme-switch .toast, html.theme-switch .loading, html.theme-switch .icon-btn,
+html.theme-switch .cc-btn, html.theme-switch .via-chip, html.theme-switch .via-add,
+html.theme-switch .panel-toast, html.theme-switch .source-line a, html.theme-switch .lb-item, html.theme-switch .lb-ico,
+html.theme-switch .campus-item, html.theme-switch .ci-code, html.theme-switch .cc-code {
+  transition: background-color 320ms cubic-bezier(.2, .8, .2, 1), color 320ms cubic-bezier(.2, .8, .2, 1),
+    border-color 320ms cubic-bezier(.2, .8, .2, 1), box-shadow 320ms cubic-bezier(.2, .8, .2, 1),
+    transform 140ms cubic-bezier(.2, .8, .2, 1);
+}

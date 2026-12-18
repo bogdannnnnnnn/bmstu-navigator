@@ -8,10 +8,10 @@ Usage: python update_index.py
 import json
 import os
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
-INT = os.path.join(ROOT, 'navigator', 'public', 'interiors')
-ATLAS = os.path.join(ROOT, 'navigator', 'public', 'atlas')
+HERE = os.path.dirname(os.path.abspath(__file__))          # <project>/tools/interiors
+PROJECT = os.path.abspath(os.path.join(HERE, '..', '..'))  # <project> (HERE=<project>/tools/interiors); clone dir name is arbitrary
+INT = os.path.join(PROJECT, 'public', 'interiors')
+ATLAS = os.path.join(PROJECT, 'public', 'atlas')
 
 
 def is_valid(fn):

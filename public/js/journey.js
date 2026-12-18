@@ -50,6 +50,16 @@ const TURN_SPLIT_DEG = 30;
 // если лифт уже неизбежен (лестница на старте недоступна/gap), остаёмся на нём до этажа назначения,
 // пока нет промежуточной остановки (новое плечо) и подтверждённый однорежимный вариант не хуже.
 const VERTICAL_SWITCH_PENALTY = 1200;
+// Внутренние маршруты ГУК: при наличии полноценного пути на том же отображаемом
+// этаже/сборке этаж ради среза не меняется. Если такого пути нет, добавка за
+// каждый вертикальный шаг склоняет выбор к ближайшему этажу, не запрещая
+// далёкий обход, когда он существенно короче.
+const FLOOR_HOP_PRIORITY_BIAS = 20;
+// Внутри ГУК guide — функциональная связь без линии, но не бесплатный срез:
+// при ранжировании (в т.ч. между разными этажами) учитывается её геометрическая
+// длина и небольшая добавка, чтобы при равноценной вертикали предпочесть
+// размеченный коридор. Базовое значение edgeCost('guide') не меняется.
+const FLOOR_GUIDE_PRIORITY_BIAS = 15;
 
 function isFiniteNum(v) {
   return typeof v === 'number' && Number.isFinite(v);
@@ -549,6 +559,13 @@ function normalizeEdge(raw, chunkIndex, byId, compositesBySheet, defects) {
   // Дворовый шаг: только street с zone:"yard" (направленный текст text/back).
   const zone = kind === 'street' && raw.zone === 'yard' ? 'yard' : '';
   const schematic = raw.schematic === true || raw.approximate === true;
+  //note — внутренняя пометка ребра (например, «Вход в 320.1ю через 320ю.»);
+  // through/viaRoom/enterVia — явная ссылка на комнату, через которую проходит вход.
+  const note = typeof raw.note === 'string' ? raw.note.trim() : '';
+  const extra = {};
+  for (const key of ['through', 'viaRoom', 'enterVia']) {
+    if (typeof raw[key] === 'string' && raw[key].trim()) extra[key] = raw[key].trim();
+  }
 
   return {
     a,
@@ -561,6 +578,8 @@ function normalizeEdge(raw, chunkIndex, byId, compositesBySheet, defects) {
     schematic,
     doorPoint,
     doorRoomId,
+    note,
+    ...extra,
     wayIds: [...wayIds],
     chunk: chunkIndex,
   };
@@ -836,6 +855,9 @@ export function buildJourneyIndex(chunks, atlasIndex, composites) {
     insideIds: new Set(),
     outsideIds: new Set(),
     hasGates: false,
+    selectableEntranceIds: new Set(),
+    selectableBuildingSids: new Set(),
+    selectableInteriorIds: new Set(),
   };
   index.yardNodes = computeYardNodes(index);
   for (const node of byId.values()) {
@@ -846,6 +868,20 @@ export function buildJourneyIndex(chunks, atlasIndex, composites) {
   }
   index.gates = [...byId.values()].filter(isGateNode);
   index.hasGates = index.gates.length > 0;
+  for (const node of byId.values()) {
+    if (!isSelectableEntrance(node) || node.sheet === 0) continue;
+    const sid = unambiguousStreetBuildingId(index, node);
+    if (sid == null) continue;
+    index.selectableEntranceIds.add(node.id);
+    index.selectableBuildingSids.add(sid);
+  }
+  if (index.selectableBuildingSids.size) {
+    for (const node of byId.values()) {
+      if (node.sheet === 0 || isGateNode(node) || index.selectableEntranceIds.has(node.id)) continue;
+      const sid = unambiguousStreetBuildingId(index, node);
+      if (sid != null && index.selectableBuildingSids.has(sid)) index.selectableInteriorIds.add(node.id);
+    }
+  }
   return index;
 }
 
@@ -1018,8 +1054,31 @@ function isUncertainNode(node) {
   return !!node && node.uncertain === true;
 }
 
+// Вход доступен поиску/маршрутизации как самостоятельная точка только при явном флаге
+// entranceSelectable:true (и это не КПП). Остальные entrance (служебные, дворовые, тоннели) не ищутся.
+function isSelectableEntrance(node) {
+  return !!node && node.kind === 'entrance' && node.entranceSelectable === true
+    && !isGateNode(node) && !isUncertainNode(node);
+}
+
+function isSearchableNode(node) {
+  return SEARCHABLE_KINDS.has(node.kind) || isSelectableEntrance(node);
+}
+
+function searchBuildingIdOfNode(index, node) {
+  const own = Number(node && node.building);
+  if (Number.isFinite(own)) return own;
+  const sb = sheetBuildingId(index, node ? node.sheet : NaN);
+  return Number.isFinite(sb) ? sb : null;
+}
+
 function nodeSearchFields(index, node) {
   const base = ownNodeSearchFields(node);
+  const selectableEntrance = isSelectableEntrance(node);
+  const addField = (text, norm) => {
+    if (!norm || base.fields.some((f) => f.norm === norm)) return;
+    base.fields.push({ text, norm, isLabel: false });
+  };
   if (node.kind === 'building') {
     const bid = Number(node.building);
     const extra = Number.isFinite(bid) && index.buildingTermsById instanceof Map
@@ -1031,6 +1090,30 @@ function nodeSearchFields(index, node) {
           base.fields.push({ text: phrase, norm: phrase, isLabel: false });
         }
       }
+    }
+  } else if (selectableEntrance) {
+    const bid = searchBuildingIdOfNode(index, node);
+    const extra = bid != null && index.buildingTermsById instanceof Map
+      ? index.buildingTermsById.get(bid)
+      : null;
+    if (extra) {
+      for (const phrase of extra) {
+        if (/\d/.test(phrase) || phrase.length < 2) continue;
+        addField(phrase, phrase);
+      }
+    }
+    // Естественные запросы «вход УЛК» / «УЛК вход» и одиночное «вход».
+    addField('вход', 'вход');
+    if (extra) {
+      for (const phrase of extra) {
+        if (/\d/.test(phrase) || phrase.length < 2) continue;
+        addField(`вход ${phrase}`, `вход ${phrase}`);
+      }
+    }
+    // Народный ориентир западного входа УЛК — памятник Королёву.
+    if (normText(node.label || '').includes('госпитальный')) {
+      addField('Королёв', 'королев');
+      addField('у памятника Королёву', 'у памятника королеву');
     }
   }
   return base;
@@ -1126,7 +1209,7 @@ function shownLabelOf(node) {
 function makeSearchResult(index, node, best) {
   const label = shownLabelOf(node);
   const aliases = Array.isArray(node.aliases) ? node.aliases : [];
-  const kindWeight = node.kind === 'room' ? 0 : node.kind === 'building' ? 1 : 2;
+  const kindWeight = node.kind === 'room' ? 0 : (node.kind === 'building' || isSelectableEntrance(node)) ? 1 : 2;
   const sheetRank = node.notation === 'sheet' ? 1 : 0;
   const gukRank = nodeIsGuk(index, node) ? 0 : 1;
   const labelLength = label ? label.length : 9999;
@@ -1157,7 +1240,7 @@ function compareSearchResults(x, y) {
 function searchCombined(index, split, lim) {
   const results = [];
   for (const node of index.byId.values()) {
-    if (!SEARCHABLE_KINDS.has(node.kind) || isUncertainNode(node)) continue;
+    if (!isSearchableNode(node) || isUncertainNode(node)) continue;
     const buildingIds = nodeBuildingIds(index, node);
     let related = false;
     for (const id of buildingIds) {
@@ -1243,7 +1326,7 @@ export function searchJourney(index, text, limit = 12) {
 
   const results = [];
   for (const node of index.byId.values()) {
-    if (!SEARCHABLE_KINDS.has(node.kind) || isUncertainNode(node)) continue;
+    if (!isSearchableNode(node) || isUncertainNode(node)) continue;
     const { fields } = nodeSearchFields(index, node);
     if (!fields.length) continue;
     let best = null;
@@ -1337,13 +1420,93 @@ function edgeCost(kind, preferLift, move) {
   }
 }
 
+// Отображаемый уровень листа: часть сборки показывается на уровне compositeId,
+// одиночный лист — на своём sheet. Нужен для правила «не менять этаж ради среза».
+function displayedLevelOfSheet(index, sheet) {
+  const s = Number(sheet);
+  if (!Number.isFinite(s)) return null;
+  if (index && index.composites instanceof Map) {
+    const comp = index.composites.get(s);
+    if (comp && comp.compositeId != null && Number.isFinite(Number(comp.compositeId))) {
+      return Number(comp.compositeId);
+    }
+  }
+  return s;
+}
+
+// Принадлежность листа ГУК — по sheetInfo и составу сборки, а не по необязательному
+// node.building (у части узлов его нет).
+function isGukSheetByInfo(index, sheet) {
+  const s = Number(sheet);
+  if (!Number.isFinite(s) || s <= 0) return false;
+  const bid = sheetBuildingId(index, s);
+  if (Number.isFinite(bid)) return GUK_BUILDINGS.has(bid);
+  const comp = index && index.composites instanceof Map ? index.composites.get(s) : null;
+  if (!comp || comp.compositeId == null) return false;
+  for (const [partSheet, part] of index.composites) {
+    if (!part || part.compositeId !== comp.compositeId) continue;
+    const pb = sheetBuildingId(index, partSheet);
+    if (Number.isFinite(pb) && GUK_BUILDINGS.has(pb)) return true;
+  }
+  return false;
+}
+
+function isGukInternalPair(index, fromId, toId) {
+  const a = index && index.byId instanceof Map ? index.byId.get(fromId) : null;
+  const b = index && index.byId instanceof Map ? index.byId.get(toId) : null;
+  if (!a || !b) return false;
+  return isGukSheetByInfo(index, a.sheet) && isGukSheetByInfo(index, b.sheet);
+}
+
+function gukSameDisplayLevel(index, fromId, toId) {
+  const a = index && index.byId instanceof Map ? index.byId.get(fromId) : null;
+  const b = index && index.byId instanceof Map ? index.byId.get(toId) : null;
+  if (!a || !b) return null;
+  if (!isGukSheetByInfo(index, a.sheet) || !isGukSheetByInfo(index, b.sheet)) return null;
+  const la = displayedLevelOfSheet(index, a.sheet);
+  const lb = displayedLevelOfSheet(index, b.sheet);
+  if (la == null || lb == null || la === 0 || la !== lb) return null;
+  return la;
+}
+
+// Геометрическая длина guide в координатах отображаемого уровня (метры).
+// Нужна только для ранжирования в floorPolicy: сам edgeCost('guide') остаётся 3,
+// guide не рисует линию, но и не становится бесплатным прыжком на другой конец.
+function guideGeometricMeters(index, edge) {
+  if (!edge || !index || !(index.byId instanceof Map)) return 0;
+  const a = index.byId.get(edge.a);
+  const b = index.byId.get(edge.b);
+  if (!a || !b) return 0;
+  const pa = transformPoint(index, a.sheet, a.point);
+  const pb = transformPoint(index, b.sheet, b.point);
+  if (!pa || !pb || pa.level !== pb.level) return 0;
+  if (!validPoint(pa.point) || !validPoint(pb.point)) return 0;
+  return Math.hypot(pa.point[0] - pb.point[0], pa.point[1] - pb.point[1]) / PX_PER_METER;
+}
+
 function searchPath(index, startId, goalId, opts = {}) {
   const preferLift = !!opts.preferLift;
   const allowExplicitGap = opts.allowExplicitGap !== false;
   const syntheticLinks = opts.syntheticLinks || null;
   const maxSynthetic = opts.maxSynthetic == null ? MAX_SYNTHETIC_GAPS : opts.maxSynthetic;
   const allowed = opts.allowed instanceof Set ? opts.allowed : null;
+  const floorPolicy = !!opts.floorPolicy;
+  const sameFloorOnly = !!opts.sameFloorOnly;
   const useSyn = !!syntheticLinks;
+  const guideMeters = new Map();
+  const floorExtraFor = (kind, move) => {
+    if (!floorPolicy) return 0;
+    if (kind === 'stairs' || kind === 'lift') return FLOOR_HOP_PRIORITY_BIAS;
+    if (kind === 'guide' && move && move.edge) {
+      let meters = guideMeters.get(move.edge);
+      if (meters === undefined) {
+        meters = guideGeometricMeters(index, move.edge);
+        guideMeters.set(move.edge, meters);
+      }
+      return meters + FLOOR_GUIDE_PRIORITY_BIAS;
+    }
+    return 0;
+  };
   const keyOf = (id, used, vm) => (useSyn ? `${id}\u0000${used}\u0000${vm}` : `${id}\u0000${vm}`);
   const nextVerticalMode = (vm, kind) => {
     if (kind === 'stairs') return 1;
@@ -1389,7 +1552,7 @@ function searchPath(index, startId, goalId, opts = {}) {
       let extra = 0;
       if (kind === 'stairs' && cur.vm === 2) extra = VERTICAL_SWITCH_PENALTY;
       else if (kind === 'lift' && cur.vm === 1) extra = VERTICAL_SWITCH_PENALTY;
-      const nc = cur.cost + edgeCost(kind, preferLift, move) + extra;
+      const nc = cur.cost + edgeCost(kind, preferLift, move) + extra + floorExtraFor(kind, move);
       const old = dist.get(nk);
       if (old === undefined || nc < old) {
         dist.set(nk, nc);
@@ -1401,6 +1564,10 @@ function searchPath(index, startId, goalId, opts = {}) {
     const list = index.adj.get(cur.id) || [];
     for (const rec of list) {
       if (rec.kind === 'gap' && !allowExplicitGap) continue;
+      if (sameFloorOnly && (
+        rec.kind === 'stairs' || rec.kind === 'lift' || rec.kind === 'street'
+        || rec.kind === 'exit' || rec.kind === 'gap'
+      )) continue;
       relax(rec.to, rec.kind, rec, cur.used);
     }
     if (useSyn && cur.used < maxSynthetic) {
@@ -1499,7 +1666,7 @@ function makeSyntheticLinks(index) {
         if (g.sid === sid) linkBoth(node.id, g.node.id, 'plan-gate');
       }
     }
-    if (node.kind === 'entrance') {
+    if (node.kind === 'entrance' && !isSelectableEntrance(node)) {
       for (const b of buildings) {
         if (b.sid === sid) linkBoth(node.id, b.node.id, 'entrance-building');
       }
@@ -1787,13 +1954,15 @@ function sanitizeStep(st) {
 const PART_PHRASES = {
   north: {
     name: 'Северное крыло', acc: 'северное крыло', gen: 'северного крыла', dat: 'северному крылу',
-    fromGen: 'из северного крыла', within: 'Вдоль северного циркуля', withinTitle: 'Пройдите вдоль северного циркуля',
-    adj: 'северного циркуля',
+    fromGen: 'из северного крыла', within: 'По северному крылу', withinTitle: 'Пройдите по северному крылу',
+    arcWithin: 'По северному циркулю', arcWithinTitle: 'Пройдите по северному циркулю',
+    adj: 'северного крыла', arcAdj: 'северному циркулю',
   },
   south: {
     name: 'Южное крыло', acc: 'южное крыло', gen: 'южного крыла', dat: 'южному крылу',
-    fromGen: 'из южного крыла', within: 'Вдоль южного циркуля', withinTitle: 'Пройдите вдоль южного циркуля',
-    adj: 'южного циркуля',
+    fromGen: 'из южного крыла', within: 'По южному крылу', withinTitle: 'Пройдите по южному крылу',
+    arcWithin: 'По южному циркулю', arcWithinTitle: 'Пройдите по южному циркулю',
+    adj: 'южного крыла', arcAdj: 'южному циркулю',
   },
   tower: {
     name: 'Высотка', acc: 'высотку', gen: 'высотки', dat: 'высотке',
@@ -1828,25 +1997,56 @@ function partInfoForSheet(index, sheet) {
   return { key, sheet, title: comp.title.trim() };
 }
 
-function partTransitionPhrase(fromKey, toKey) {
+// Семантическая дуга — только по реальным узлам-переходам сети (arc в id узла-стыка),
+// а не по любому коридору крыла. У лестниц с суффиксом arc (s:...:arc) это имя площадки,
+// поэтому сама лестница дугой не считается.
+function isArcSemanticNode(node) {
+  return !!node && node.kind === 'junction'
+    && /(?:^|[:._-])arc(?=$|[:._-]|\d)/i.test(String(node.id || ''));
+}
+
+function walkSegmentsUseArc(segs, startSeg, endSeg) {
+  for (let s = startSeg; s <= endSeg; s++) {
+    if (isArcSemanticNode(segs[s].fromNode) || isArcSemanticNode(segs[s].toNode)) return true;
+  }
+  return false;
+}
+
+function partWithin(curP, arc, title = false) {
+  if (!curP) return '';
+  if (arc && curP.arcWithin) return title ? curP.arcWithinTitle : curP.arcWithin;
+  return title ? curP.withinTitle : curP.within;
+}
+
+function partTransitionPhrase(fromKey, toKey, arc = false) {
   const f = PART_PHRASES[fromKey];
   const t = PART_PHRASES[toKey];
   if (!t) return '';
   if (fromKey === 'tower' && toKey === 'north') return 'Через холл высотки в северное крыло';
   if (fromKey === 'tower' && toKey === 'south') return 'Через холл высотки в южное крыло';
-  if (fromKey === 'north' && toKey === 'tower') return 'Вдоль северного циркуля к высотке';
-  if (fromKey === 'south' && toKey === 'tower') return 'Вдоль южного циркуля к высотке';
+  if (fromKey === 'north' && toKey === 'tower') {
+    return arc ? 'Вдоль северного циркуля к высотке' : 'Из северного крыла к высотке';
+  }
+  if (fromKey === 'south' && toKey === 'tower') {
+    return arc ? 'Вдоль южного циркуля к высотке' : 'Из южного крыла к высотке';
+  }
   if (fromKey === 'palace' && toKey === 'tower') return 'Из дворца к высотке';
   if (fromKey === 'tower' && toKey === 'palace') return 'Через высотку к дворцу';
   if (fromKey === 'club' && toKey === 'tower') return 'Из Дома физики к высотке';
   if (fromKey === 'tower' && toKey === 'club') return 'Через высотку к Дому физики';
   if (fromKey === 'palace' && toKey === 'club') return 'Из дворца к Дому физики';
   if (fromKey === 'club' && toKey === 'palace') return 'Из Дома физики во дворец';
+  if (fromKey === 'palace' && toKey === 'north') return 'Через переход у 219 в северное крыло';
+  if (fromKey === 'north' && toKey === 'palace') return 'По северному коридору во дворец';
+  if (fromKey === 'palace' && toKey === 'south') return 'Через переход у 247 в южное крыло';
+  if (fromKey === 'south' && toKey === 'palace') return 'По переходу у 247 во дворец';
   return `К ${t.dat}`;
 }
 
-// Текст walk-шага при переходе между частями склеенного этажа.
-function partWalkText(curInfo, nextInfo, firstNode, lastNode) {
+// Текст walk-шага при переходе между частями склеенного этажа/внутри части.
+// Дуга (циркуль) упоминается только если сегмент реально идёт по arc-узлам;
+// иначе — нейтральное «по южному/северному крылу».
+function partWalkText(curInfo, nextInfo, firstNode, lastNode, arc = false) {
   const curKey = curInfo ? curInfo.key : null;
   const nextKey = nextInfo ? nextInfo.key : null;
   const fromLabel = labelOf(firstNode);
@@ -1854,29 +2054,32 @@ function partWalkText(curInfo, nextInfo, firstNode, lastNode) {
   const curP = curKey ? PART_PHRASES[curKey] : null;
   const nextP = nextKey ? PART_PHRASES[nextKey] : null;
   const hasTransition = !!(curKey && nextKey && curKey !== nextKey);
-  const transition = hasTransition ? partTransitionPhrase(curKey, nextKey) : '';
+  const transition = hasTransition ? partTransitionPhrase(curKey, nextKey, arc) : '';
 
   if (firstNode.kind === 'room' && fromLabel) {
     let detail = 'Пройдите по этажу.';
     if (hasTransition) detail = `${transition}.`;
-    else if (curP) detail = `${curP.within}.`;
-    return { title: `Выйдите из «${fromLabel}»`, detail };
+    else if (curP) detail = `${partWithin(curP, arc)}.`;
+    return { title: roomExitTitle(firstNode), detail };
   }
   if (lastNode.kind === 'room' && toLabel) {
     let detail = 'Пройдите по этажу.';
-    if (curP) detail = `${curP.within}.`;
+    if (curP) detail = `${partWithin(curP, arc)}.`;
     else if (hasTransition) detail = `${transition}.`;
     return { title: roomTargetTitle(lastNode), detail };
   }
   if (hasTransition) {
     return {
       title: transition,
-      detail: `Переход ${curP.fromGen} в ${nextP.acc}.`,
+      detail: `Переход ${curP.fromGen} ${nextKey === 'palace' ? 'во дворец' : `в ${nextP.acc}`}.`,
     };
   }
   if (curP) {
-    const detail = toLabel ? `к «${toLabel}»` : (fromLabel ? `от «${fromLabel}»` : 'к следующему ориентиру');
-    return { title: curP.withinTitle, detail };
+    const stairTarget = toLabel ? /^Лестница\s+(.+)$/iu.exec(toLabel) : null;
+    const detail = toLabel
+      ? (stairTarget ? `к лестнице ${stairTarget[1]}` : `к «${toLabel}»`)
+      : (fromLabel ? `от «${fromLabel}»` : 'к следующему ориентиру');
+    return { title: partWithin(curP, arc, true), detail };
   }
   return walkStepText(firstNode, lastNode);
 }
@@ -1886,10 +2089,45 @@ function lowerFirstLetter(text) {
   return s ? s[0].toLowerCase() + s.slice(1) : s;
 }
 
+// Небольшие помещения без номера (столовая, женский санузел на листе 120):
+// понятные формулировки в шагах вместо «аудитория Столовая/Ж».
+function specialRoomKind(node) {
+  if (!node || node.kind !== 'room') return null;
+  const names = [labelOf(node), node.displayLabel, node.name]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .map((v) => v.trim().toLowerCase().replace(/ё/g, 'е'));
+  for (const s of names) {
+    if (s === 'столовая') return 'canteen';
+    if (s === 'ж' || s === 'женский санузел' || s === 'женский туалет' || s === 'санузел ж') return 'wc';
+  }
+  return null;
+}
+
+const SPECIAL_ROOM_PHRASES = {
+  canteen: { target: 'Идите к столовой', exit: 'Выйдите из столовой', approach: 'к столовой' },
+  wc: { target: 'Идите к женскому санузлу', exit: 'Выйдите из женского санузла', approach: 'к женскому санузлу' },
+};
+
 function roomTargetTitle(node) {
+  const sp = SPECIAL_ROOM_PHRASES[specialRoomKind(node)];
+  if (sp) return sp.target;
+  if (node && node.id === 'p:120:345') return 'Идите к читальному залу 345';
   const label = labelOf(node);
   if (/^\d/.test(label)) return `Идите к аудитории ${label}`;
   return `Идите к помещению «${label}»`;
+}
+
+function roomExitTitle(node) {
+  const sp = SPECIAL_ROOM_PHRASES[specialRoomKind(node)];
+  if (sp) return sp.exit;
+  return `Выйдите из «${labelOf(node)}»`;
+}
+
+// «к «272а»» для обычной аудитории, «к столовой» / «к женскому санузлу» для особых помещений.
+function roomApproachPhrase(node) {
+  const sp = SPECIAL_ROOM_PHRASES[specialRoomKind(node)];
+  if (sp) return sp.approach;
+  return `к «${labelOf(node)}»`;
 }
 
 function staircaseTargetTitle(label) {
@@ -1899,13 +2137,40 @@ function staircaseTargetTitle(label) {
   return name ? `Найдите лестницу ${name}` : null;
 }
 
+// УЛК, 1 этаж: короткие подписи только для walk-шага «отмеченный вход ↔ лев. лифты (холл 102)»
+// и «отмеченный вход ↔ отмеченный вход». Остальные walk используют общий текст ниже.
+const ULK_ENTRANCE_WALK_PHRASES = {
+  'e:89:main': { from: 'От входа с Рубцовской набережной', to: 'Идите к выходу на Рубцовскую набережную' },
+  'e:89:west': { from: 'От входа с Госпитального переулка', to: 'Идите к выходу в Госпитальный переулок' },
+};
+
+function ulkEntranceWalkText(fromNode, toNode) {
+  const phraseOf = (node) => (
+    node && node.sheet === 89 && isSelectableEntrance(node) ? ULK_ENTRANCE_WALK_PHRASES[node.id] || null : null
+  );
+  const fromP = phraseOf(fromNode);
+  const toP = phraseOf(toNode);
+  const fromLift = !!fromNode && fromNode.id === 'l:89:left';
+  const toLift = !!toNode && toNode.id === 'l:89:left';
+  if (fromP && toLift) return { title: 'Идите к лифтам в холле 102', detail: fromP.from };
+  if (fromLift && toP) return { title: toP.to, detail: 'От лифтов в холле 102' };
+  if (fromP && toP) return { title: toP.to, detail: fromP.from };
+  return null;
+}
+
 function walkStepText(fromNode, toNode) {
+  const ulkSpecial = ulkEntranceWalkText(fromNode, toNode);
+  if (ulkSpecial) return ulkSpecial;
   const fromLabel = labelOf(fromNode);
   const toLabel = labelOf(toNode);
   if (fromNode.kind === 'room' && fromLabel) {
+    const toNearJunction = toNode.kind === 'junction' && /^У\s+\S/u.test(toLabel);
+    const toPhrase = toNode.kind === 'room' && toLabel ? roomApproachPhrase(toNode) : `к «${toLabel}»`;
     return {
-      title: `Выйдите из «${fromLabel}»`,
-      detail: toLabel ? `и пройдите к «${toLabel}»` : 'и пройдите дальше по коридору',
+      title: roomExitTitle(fromNode),
+      detail: toLabel
+        ? (toNearJunction ? `и идите до ориентира «${toLabel}»` : `и пройдите ${toPhrase}`)
+        : 'и пройдите дальше по коридору',
     };
   }
   const orientation = fromLabel ? `Ориентир: ${lowerFirstLetter(fromLabel)}` : 'по этажу';
@@ -1935,6 +2200,154 @@ function walkStepText(fromNode, toNode) {
     title: 'Пройдите по коридору',
     detail: 'до следующего ориентира',
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Вход в комнату только через другую комнату (320.1ю через 320ю)             */
+/* -------------------------------------------------------------------------- */
+
+// Явный источник подсказки для комнаты, попасть в которую можно только через порог
+// другой комнаты того же листа (Map<roomId, outerRoomId>, лениво по индексу):
+// 1) поля узла или его инцидентного walk-ребра through/viaRoom/enterVia (id или обозначение);
+// 2) note узла «Доступ только через 320ю: …»;
+// 3) note инцидентного walk-ребра «Вход в X через Y.» (например, «Вход в 320.1ю через 320ю.»).
+// Геометрия и все рёбра индекса не сканируются: проверяются только сам узел и его рёбра.
+const NESTED_REF_FIELDS = ['viaRoom', 'through', 'enterVia'];
+const nestedAccessCache = new WeakMap();
+
+function roomByRef(index, ref) {
+  if (typeof ref !== 'string' || !ref.trim()) return null;
+  const s = ref.trim();
+  const direct = index.byId.get(s);
+  if (direct && direct.kind === 'room') return direct;
+  const norm = s.toLowerCase().replace(/ё/g, 'е');
+  for (const n of index.byId.values()) {
+    if (!n || n.kind !== 'room') continue;
+    const names = [n.label, n.displayLabel, n.name].filter((v) => typeof v === 'string');
+    if (names.some((v) => v.trim().toLowerCase().replace(/ё/g, 'е') === norm)) return n;
+  }
+  return null;
+}
+
+function nestedOuterRoom(index, room) {
+  if (!index || !room || room.kind !== 'room') return null;
+  let cache = nestedAccessCache.get(index);
+  if (!cache) {
+    cache = new Map();
+    nestedAccessCache.set(index, cache);
+  }
+  if (cache.has(room.id)) return cache.get(room.id);
+  const accept = (ref) => {
+    const outer = roomByRef(index, ref);
+    return outer && outer.id !== room.id && outer.sheet === room.sheet ? outer : null;
+  };
+  let outer = null;
+  for (const field of NESTED_REF_FIELDS) {
+    if (room[field] == null) continue;
+    outer = accept(room[field]);
+    if (outer) break;
+  }
+  if (!outer && typeof room.note === 'string') {
+    const m = /Доступ\s+только\s+через\s+([^\s:,;]+)/iu.exec(room.note);
+    if (m) outer = accept(m[1].replace(/\.+$/, ''));
+  }
+  if (!outer) {
+    for (const rec of index.adj.get(room.id) || []) {
+      const e = rec.edge;
+      if (!e || e.kind !== 'walk') continue;
+      for (const field of NESTED_REF_FIELDS) {
+        if (e[field] == null) continue;
+        outer = accept(e[field]);
+        if (outer) break;
+      }
+      if (outer) break;
+      if (typeof e.note === 'string') {
+        const m = /Вход\s+в\s+(.+?)\s+через\s+([^\s,;]+)/iu.exec(e.note);
+        if (m) {
+          const inner = roomByRef(index, m[1]);
+          if (inner && inner.id === room.id) {
+            outer = accept(m[2].replace(/\.+$/, ''));
+            if (outer) break;
+          }
+        }
+      }
+    }
+  }
+  cache.set(room.id, outer);
+  return outer;
+}
+
+// Явный источник «через тамбур» (312ю): note комнаты «…через тамбур…» или note её
+// инцидентного walk-ребра «Вход в 312ю … через тамбур…». Кэшируется по комнате.
+const tambourCache = new WeakMap();
+
+function roomViaTambour(index, room) {
+  if (!index || !room || room.kind !== 'room') return false;
+  let cache = tambourCache.get(index);
+  if (!cache) {
+    cache = new Map();
+    tambourCache.set(index, cache);
+  }
+  if (cache.has(room.id)) return cache.get(room.id);
+  let via = typeof room.note === 'string' && /через\s+тамбур/iu.test(room.note);
+  if (!via) {
+    for (const rec of index.adj.get(room.id) || []) {
+      const e = rec.edge;
+      if (!e || e.kind !== 'walk' || typeof e.note !== 'string' || !/через\s+тамбур/iu.test(e.note)) continue;
+      const m = /Вход\s+в\s+(.+?)\s+[^]*?через\s+тамбур/iu.exec(e.note);
+      if (!m) continue;
+      const inner = roomByRef(index, m[1]);
+      if (inner && inner.id === room.id) { via = true; break; }
+    }
+  }
+  cache.set(room.id, via);
+  return via;
+}
+
+// Приписка к деталям walk-шага: «Вход в 320.1ю — через 320ю.» при прибытии и
+// «Выход из 320.1ю — через 320ю.» при выходе (в обе стороны), «Вход в 312ю — через тамбур.» /
+// «Выход из 312ю — через тамбур.». Для прямого шага между внешней и внутренней комнатой
+// (320ю ↔ 320.1ю) — отдельные заголовок и деталь без выхода в коридор.
+function nestedAccessSentence(index, fromNode, toNode) {
+  const exitOuter = fromNode && fromNode.kind === 'room' ? nestedOuterRoom(index, fromNode) : null;
+  const entryOuter = toNode && toNode.kind === 'room' ? nestedOuterRoom(index, toNode) : null;
+  const exitTambour = !exitOuter && fromNode && fromNode.kind === 'room' && roomViaTambour(index, fromNode);
+  const entryTambour = !entryOuter && toNode && toNode.kind === 'room' && roomViaTambour(index, toNode);
+  if (!exitOuter && !entryOuter && !exitTambour && !entryTambour) return '';
+  const nameOf = (n) => labelOf(n) || n.id;
+  const parts = [];
+  if (exitOuter) parts.push(`Выход из ${nameOf(fromNode)} — через ${nameOf(exitOuter)}.`);
+  else if (exitTambour) parts.push(`Выход из ${nameOf(fromNode)} — через тамбур.`);
+  if (entryOuter) parts.push(`Вход в ${nameOf(toNode)} — через ${nameOf(entryOuter)}.`);
+  else if (entryTambour) parts.push(`Вход в ${nameOf(toNode)} — через тамбур.`);
+  return parts.join(' ');
+}
+
+function withNestedAccessHint(index, text, fromNode, toNode) {
+  const nameOf = (n) => labelOf(n) || n.id;
+  const exitOuter = fromNode && fromNode.kind === 'room' ? nestedOuterRoom(index, fromNode) : null;
+  const entryOuter = toNode && toNode.kind === 'room' ? nestedOuterRoom(index, toNode) : null;
+  // Прямой шаг внутренняя → внешняя (320.1ю → 320ю): внутренний выход, не в коридор.
+  if (exitOuter && toNode && toNode.id === exitOuter.id) {
+    return {
+      ...text,
+      title: `Выйдите в ${nameOf(toNode)}`,
+      detail: `Выход из ${nameOf(fromNode)} — через ${nameOf(exitOuter)}. В коридор выходить не нужно.`,
+    };
+  }
+  // Прямой шаг внешняя → внутренняя (320ю → 320.1ю): к внутренней двери, не в коридор.
+  if (entryOuter && fromNode && fromNode.id === entryOuter.id) {
+    return {
+      ...text,
+      title: `Пройдите к внутренней двери ${nameOf(toNode)}`,
+      detail: `Вход в ${nameOf(toNode)} — через ${nameOf(entryOuter)}. В коридор выходить не нужно.`,
+    };
+  }
+  const tail = nestedAccessSentence(index, fromNode, toNode);
+  if (!tail) return text;
+  const detail = text && typeof text.detail === 'string' ? text.detail.trim() : '';
+  const sep = !detail || /[.!?…]$/.test(detail) ? ' ' : '. ';
+  return { ...text, detail: `${detail}${sep}${tail}`.trim() };
 }
 
 function streetStepText(fromNode, toNode, useTunnel, movesCount = 0) {
@@ -2230,7 +2643,7 @@ function buildSteps(index, path) {
         const pts = [];
         pushPoint(pts, fromDisp.point);
         pushPoint(pts, toDisp.point);
-        const { title, detail } = walkStepText(fromNode, toNode);
+        const { title, detail } = withNestedAccessHint(index, walkStepText(fromNode, toNode), fromNode, toNode);
         steps.push({
           kind: 'walk',
           title,
@@ -2296,23 +2709,27 @@ function buildSteps(index, path) {
           points.push([endDisp.point[0], endDisp.point[1]]);
         }
         let text;
+        const arcSegment = walkSegmentsUseArc(segs, startSeg, endSeg - 1);
         if (partSplitActive) {
           const curSheet = first.fromNode.sheet;
           const curInfo = partInfoForSheet(index, curSheet);
           const endSheet = last.toNode.sheet;
           const nextInfo = endSheet !== curSheet ? partInfoForSheet(index, endSheet) : null;
-          text = partWalkText(curInfo, nextInfo, first.fromNode, last.toNode);
+          text = partWalkText(curInfo, nextInfo, first.fromNode, last.toNode, arcSegment);
         } else {
           const firstSheet = first.fromNode.sheet;
           const sameSheet = segs.slice(startSeg, endSeg).every((sg) => sg.fromNode.sheet === firstSheet && sg.toNode.sheet === firstSheet);
           const curInfo = sameSheet ? partInfoForSheet(index, firstSheet) : null;
           const lastLabel = labelOf(last.toNode);
-          if (curInfo && first.fromNode.kind !== 'room' && last.toNode.kind !== 'room' && !lastLabel) {
-            text = partWalkText(curInfo, null, first.fromNode, last.toNode);
+          if (curInfo && first.fromNode.kind !== 'room' && last.toNode.kind !== 'room'
+            && (!lastLabel || arcSegment)) {
+            text = partWalkText(curInfo, null, first.fromNode, last.toNode, arcSegment);
           } else {
             text = walkStepText(first.fromNode, last.toNode);
           }
         }
+        // Приписка о входе/выходе через другую комнату (320.1ю через 320ю) — на видимом walk-шаге.
+        text = withNestedAccessHint(index, text, first.fromNode, last.toNode);
         steps.push({
           kind: 'walk',
           title: text.title,
@@ -2499,10 +2916,39 @@ function hasAdjacentSyntheticGaps(path) {
 }
 
 // Лестница резервных вариантов: без gap → с явными gap → с синтетическими gap (не более 2).
+// Для внутренних точек ГУК на одном отображаемом этаже/сборке сначала ищем полноценный
+// путь без вертикали, улицы и gap и не меняем этаж ради более дешёвого среза.
 function findProfilePath(index, fromId, toId, allowed, preferLift, syntheticLinks) {
-  let path = searchPath(index, fromId, toId, { preferLift, allowExplicitGap: false, syntheticLinks: null, allowed });
+  const sameLevel = gukSameDisplayLevel(index, fromId, toId);
+  let floorPolicy = isGukInternalPair(index, fromId, toId);
+  if (floorPolicy && sameLevel != null) {
+    const levelAllowed = new Set();
+    for (const n of index.byId.values()) {
+      if (displayedLevelOfSheet(index, n.sheet) !== sameLevel) continue;
+      if (allowed && !allowed.has(n.id)) continue;
+      levelAllowed.add(n.id);
+    }
+    if (levelAllowed.has(fromId) && levelAllowed.has(toId)) {
+      const sameFloorPath = searchPath(index, fromId, toId, {
+        preferLift,
+        allowExplicitGap: false,
+        syntheticLinks: null,
+        allowed: levelAllowed,
+        floorPolicy: true,
+        sameFloorOnly: true,
+      });
+      if (sameFloorPath) return sameFloorPath;
+    } else {
+      floorPolicy = false;
+    }
+  }
+  let path = searchPath(index, fromId, toId, {
+    preferLift, allowExplicitGap: false, syntheticLinks: null, allowed, floorPolicy,
+  });
   if (!path) {
-    path = searchPath(index, fromId, toId, { preferLift, allowExplicitGap: true, syntheticLinks: null, allowed });
+    path = searchPath(index, fromId, toId, {
+      preferLift, allowExplicitGap: true, syntheticLinks: null, allowed, floorPolicy,
+    });
   }
   if (!path && syntheticLinks && !sameBuildingPointPair(index, fromId, toId)) {
     const candidate = searchPath(index, fromId, toId, {
@@ -2511,6 +2957,7 @@ function findProfilePath(index, fromId, toId, allowed, preferLift, syntheticLink
       syntheticLinks,
       maxSynthetic: MAX_SYNTHETIC_GAPS,
       allowed,
+      floorPolicy,
     });
     // Два пустых синтетических gap подряд через один и тот же якорь не предлагаем.
     if (candidate && !hasAdjacentSyntheticGaps(candidate)) {
@@ -2651,8 +3098,14 @@ function planBoundaryLeg(index, fromId, toId, fromIsGuk, preferLift, syntheticLi
     const gid = gateNode.id;
     const allowedInside = new Set(index.insideIds);
     allowedInside.add(gid);
-    const allowedOutside = new Set(index.outsideIds);
-    allowedOutside.add(gid);
+    const allowedOutsideBase = new Set(index.outsideIds);
+    allowedOutsideBase.add(gid);
+    const allowedOutside = selectableAllowedForPair(
+      index,
+      allowedOutsideBase,
+      fromIsGuk ? gid : fromId,
+      fromIsGuk ? outsideId : gid,
+    );
     // Сторона памятника важна только для КПП №1/2; Портал ведёт в высотку напрямую.
     const prefYard = (gid === 'gate:1' || gid === 'gate:2') ? sideYardPref : null;
     let pIn = null;
@@ -2719,6 +3172,45 @@ function planBoundaryLeg(index, fromId, toId, fromIsGuk, preferLift, syntheticLi
   return { path: best.path, gateId: best.gateId, fallbackNote, failReason: '' };
 }
 
+function hasSelectableEntrances(index) {
+  return !!(index && index.selectableBuildingSids instanceof Set && index.selectableBuildingSids.size);
+}
+
+// Ограничения для зданий с отмеченными входами (УЛК):
+// - уличные маршруты не проходят сквозь здание как shortcut между уличными точками;
+// - явный вход с улицы подходит только со своей стороны (через свой guide-ориентир),
+//   без прохода через второй вход;
+// - маршруты между узлами одного здания (в т.ч. west↔main) остаются внутри, без улицы.
+function selectableAllowedForPair(index, allowed, fromId, toId) {
+  if (!hasSelectableEntrances(index) || !(allowed instanceof Set)) return allowed;
+  const interior = index.selectableInteriorIds;
+  const entrances = index.selectableEntranceIds;
+  const fromEntrance = entrances.has(fromId);
+  const toEntrance = entrances.has(toId);
+  const fromInterior = interior.has(fromId);
+  const toInterior = interior.has(toId);
+  const fromGroup = fromEntrance || fromInterior;
+  const toGroup = toEntrance || toInterior;
+  const out = new Set(allowed);
+  if (!fromGroup && !toGroup) {
+    for (const id of interior) out.delete(id);
+    for (const id of entrances) out.delete(id);
+    return out;
+  }
+  if (fromGroup && toGroup) {
+    const keep = new Set([...interior, ...entrances, fromId, toId]);
+    for (const id of [...out]) if (!keep.has(id)) out.delete(id);
+    return out;
+  }
+  if (fromEntrance || toEntrance) {
+    const entranceId = fromEntrance ? fromId : toId;
+    for (const id of interior) out.delete(id);
+    for (const id of entrances) if (id !== entranceId) out.delete(id);
+    return out;
+  }
+  return out;
+}
+
 function findLegPath(index, fromId, toId, opts) {
   const { preferLift, syntheticLinks, gateId } = opts;
   const fromNode = index.byId.get(fromId);
@@ -2731,7 +3223,12 @@ function findLegPath(index, fromId, toId, opts) {
   let failReason = '';
   if (!index.hasGates) {
     // Старые данные без слоя КПП: прежнее поведение (резервный путь без зон).
-    path = findProfilePath(index, fromId, toId, null, preferLift, syntheticLinks);
+    if (hasSelectableEntrances(index)) {
+      const allAllowed = selectableAllowedForPair(index, new Set(index.byId.keys()), fromId, toId);
+      path = findProfilePath(index, fromId, toId, allAllowed, preferLift, syntheticLinks);
+    } else {
+      path = findProfilePath(index, fromId, toId, null, preferLift, syntheticLinks);
+    }
     if (gateId && isBoundary) {
       if (path) note = 'В данных нет размеченных КПП — выбранный КПП не учтён.';
       else failReason = 'В данных нет размеченных КПП, поэтому выбранный КПП учесть нельзя.';
@@ -2741,13 +3238,15 @@ function findLegPath(index, fromId, toId, opts) {
     path = findProfilePath(index, fromId, toId, index.insideIds, preferLift, syntheticLinks);
   } else if (zFrom === 'outside' && zTo === 'outside') {
     // Внешняя → внешняя: без ГУК/двора/КПП; переданный gateId на такой маршрут не влияет.
-    path = findProfilePath(index, fromId, toId, index.outsideIds, preferLift, syntheticLinks);
+    const allowed = selectableAllowedForPair(index, new Set(index.outsideIds), fromId, toId);
+    path = findProfilePath(index, fromId, toId, allowed, preferLift, syntheticLinks);
   } else if (zFrom === 'gate' || zTo === 'gate') {
     // КПП как старт/финиш равноправен; ведём в соответствующую зону без второго КПП.
     const base = (zFrom === 'guk' || zTo === 'guk') ? index.insideIds : index.outsideIds;
-    const allowed = new Set(base);
-    if (zFrom === 'gate') allowed.add(fromId);
-    if (zTo === 'gate') allowed.add(toId);
+    const allowedBase = new Set(base);
+    if (zFrom === 'gate') allowedBase.add(fromId);
+    if (zTo === 'gate') allowedBase.add(toId);
+    const allowed = selectableAllowedForPair(index, allowedBase, fromId, toId);
     const gateEndId = zFrom === 'gate' ? fromId : toId;
     const otherNode = zFrom === 'gate' ? toNode : fromNode;
     const prefYard = (gateEndId === 'gate:1' || gateEndId === 'gate:2')
@@ -3218,6 +3717,11 @@ export function planJourney(index, refs, options = {}) {
   if (!steps.length) {
     if ((gukFloorPhrases.length || floorNotes.length) && waypoints.length > 1) {
       return result('partial', [], `Маршрут к аудитории не проверен.${floorTail}`);
+    }
+    // Резерв мог подставить обе разные точки к одному ориентиру листа: проверенной
+    // линии между ними нет, поэтому это не «вы на месте», а непроверенный отрезок.
+    if (landingNotes.length > 0) {
+      return result('partial', [], `Проверенного маршрута к двери аудитории нет: проход не проверен.${landingTail}${noteTail}${floorTail}`);
     }
     return result('same', [], `Начальная и конечная точки совпадают.${noteTail}${floorTail}`);
   }

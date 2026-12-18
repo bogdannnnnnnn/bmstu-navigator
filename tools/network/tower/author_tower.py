@@ -13,20 +13,39 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, 'tower.source.json')
 
 # sheet -> (axis_y, upper_wall_y, lower_wall_y, corridor_stations)
-# stations: list of (x, role) where role in liftL/liftR/main/left/right/center
+# stations: list of (x, role) where role in liftL/liftR/main/left/right/center.
+# Side stairs (left = Б, right = В) enter the gallery through the visible door
+# tick on the corridor wall (y=651):
+#   sheets 79-83: x=784 left / 2535..2537 right (crop x=380; raw 1164 / 2916)
+#   sheets 84-85: x=423 / 2175 (crop x=741; raw 1164 / 2916)
+#   sheet 86:     x=395 / 2172 (crop x=741; ticks shifted on the 12th-floor plan)
+# Sheet 86 (12th floor) has no lift shafts: no lift nodes/stations there; lifts stop at 85.
 FLOORS = {
     75: (789, 651, 937, [(1644, 'main'), (1157, 'liftL'), (2133, 'liftR')]),
     76: (789, 651, 937, [(1644, 'main'), (1157, 'liftL'), (2133, 'liftR')]),
     77: (789, 651, 937, [(1644, 'main'), (1157, 'liftL'), (2133, 'liftR')]),
-    79: (789, 651, 937, [(1644, 'main'), (1157, 'liftL'), (2133, 'liftR'), (873, 'left'), (2440, 'right')]),
-    80: (789, 651, 937, [(1157, 'liftL'), (2133, 'liftR'), (700, 'left'), (2440, 'right')]),
-    81: (789, 651, 937, [(1157, 'liftL'), (2133, 'liftR'), (873, 'left'), (2440, 'right')]),
-    82: (786, 651, 935, [(1157, 'liftL'), (2133, 'liftR'), (873, 'left'), (2440, 'right')]),
-    83: (786, 651, 935, [(1157, 'liftL'), (2133, 'liftR'), (873, 'left'), (2440, 'right')]),
-    84: (786, 651, 935, [(796, 'liftL'), (1772, 'liftR'), (610, 'left'), (1955, 'right'), (1279, 'center')]),
-    85: (786, 651, 935, [(796, 'liftL'), (1772, 'liftR'), (610, 'left'), (1955, 'right'), (1279, 'center')]),
-    86: (786, 651, 935, [(796, 'liftL'), (1772, 'liftR'), (610, 'left'), (1955, 'right'), (1279, 'center')]),
+    79: (789, 651, 937, [(1644, 'main'), (1157, 'liftL'), (2133, 'liftR'), (784, 'left'), (2537, 'right')]),
+    80: (789, 651, 937, [(1157, 'liftL'), (2133, 'liftR'), (784, 'left'), (2536, 'right')]),
+    81: (789, 651, 937, [(1157, 'liftL'), (2133, 'liftR'), (784, 'left'), (2536, 'right')]),
+    82: (786, 651, 935, [(1157, 'liftL'), (2133, 'liftR'), (784, 'left'), (2536, 'right')]),
+    83: (786, 651, 935, [(1157, 'liftL'), (2133, 'liftR'), (784, 'left'), (2535, 'right')]),
+    84: (786, 651, 935, [(796, 'liftL'), (1772, 'liftR'), (423, 'left'), (2175, 'right'), (1279, 'center')]),
+    85: (786, 651, 935, [(796, 'liftL'), (1772, 'liftR'), (423, 'left'), (2175, 'right'), (1279, 'center')]),
+    86: (786, 651, 935, [(395, 'left'), (2172, 'right'), (1279, 'center')]),
 }
+
+# Floor numbers of the tower side stairs (sheets 79..86) and side metadata.
+SIDE_FLOOR = {79: 5, 80: 6, 81: 7, 82: 8, 83: 9, 84: 10, 85: 11, 86: 12}
+SIDE_LETTER = {'left': 'Б', 'right': 'В'}
+SIDE_ADJ = {'left': 'левой', 'right': 'правой'}
+SIDE_WORD = {'left': 'левая', 'right': 'правая'}
+
+
+def _side_threshold(sh, role):
+    for x, r in FLOORS[sh][3]:
+        if r == role:
+            return x
+    raise KeyError((sh, role))
 
 ROOMS = {
     75: [
@@ -174,47 +193,46 @@ def build_source():
         text, back = STAIR_TEXT[(lo, hi)]
         edge(f's:{lo}:main', f's:{hi}:main', kind='stairs', text=text, back=back)
 
-    # ---- side stairs
-    side_label = {'left': 'Лестница Б (левая)', 'right': 'Лестница В (правая)'}
-    for sh in (79, 80, 81, 82, 83):
-        add({'id': f's:{sh}:left', 'sheet': sh, 'point': [750, 560], 'kind': 'stairs', 'label': side_label['left']})
-        add({'id': f's:{sh}:right', 'sheet': sh, 'point': [2550, 560], 'kind': 'stairs', 'label': side_label['right']})
-    for a, b in [(79, 80), (80, 81), (81, 82), (82, 83)]:
-        edge(f's:{a}:left', f's:{b}:left', kind='stairs',
-             text='Поднимитесь на следующий этаж по левой лестнице (Б).',
-             back='Спуститесь на предыдущий этаж по левой лестнице (Б).')
-        edge(f's:{a}:right', f's:{b}:right', kind='stairs',
-             text='Поднимитесь на следующий этаж по правой лестнице (В).',
-             back='Спуститесь на предыдущий этаж по правой лестнице (В).')
-    for sh in (84, 85, 86):
-        add({'id': f's:{sh}:left', 'sheet': sh, 'point': [430, 540], 'kind': 'stairs', 'label': side_label['left']})
-        add({'id': f's:{sh}:right', 'sheet': sh, 'point': [2180, 540], 'kind': 'stairs', 'label': side_label['right']})
+    # ---- side stairs (Б left / В right), floors 5..12 (sheets 79..86)
+    for sh in range(79, 87):
+        y = 560 if sh <= 83 else 540
+        for role in ('left', 'right'):
+            x = _side_threshold(sh, role)
+            add({'id': f's:{sh}:{role}', 'sheet': sh, 'point': [x, y], 'kind': 'stairs',
+                 'label': f'Лестница {SIDE_LETTER[role]} ({SIDE_WORD[role]})'})
+    for role in ('left', 'right'):
+        letter, adj = SIDE_LETTER[role], SIDE_ADJ[role]
+        for lo in range(79, 86):
+            hi = lo + 1
+            edge(f's:{lo}:{role}', f's:{hi}:{role}', kind='stairs',
+                 text=f'Поднимитесь с {SIDE_FLOOR[lo]} на {SIDE_FLOOR[hi]} этаж по {adj} лестнице ({letter}).',
+                 back=f'Спуститесь с {SIDE_FLOOR[hi]} на {SIDE_FLOOR[lo]} этаж по {adj} лестнице ({letter}).')
     add({'id': 's:87:left', 'sheet': 87, 'point': [430, 650], 'kind': 'stairs', 'label': 'Лестница Б (техэтаж)'})
 
-    # ---- lifts (two shafts on wide floors 75-83, same shafts in raw coords on narrow 84-86)
+    # ---- lifts (two shafts on wide floors 75-83, same shafts in raw coords on narrow 84-85; no shafts on 86)
     for sh in (75, 76, 77, 79, 80, 81, 82, 83):
         add({'id': f'l:{sh}:left', 'sheet': sh, 'point': [1157, 720], 'kind': 'lift', 'label': 'Лифт, левая шахта'})
         add({'id': f'l:{sh}:right', 'sheet': sh, 'point': [2133, 720], 'kind': 'lift', 'label': 'Лифт, правая шахта'})
-    for sh in (84, 85, 86):
+    for sh in (84, 85):
         add({'id': f'l:{sh}:left', 'sheet': sh, 'point': [796, 720], 'kind': 'lift', 'label': 'Лифт, левая шахта'})
         add({'id': f'l:{sh}:right', 'sheet': sh, 'point': [1772, 720], 'kind': 'lift', 'label': 'Лифт, правая шахта'})
-    chains = [((75, 76, 77), 'chain 75-77'), ((79, 80, 81, 82, 83, 84, 85, 86), 'chain 79-86')]
-    for chain, note in chains:
-        for side, name in (('left', 'левая'), ('right', 'правая')):
+    # Lift chains: 1-3 floors (75-77) and 5-11 floors (79-85); 12th floor (86) has no lift shafts.
+    for chain in ((75, 76, 77), (79, 80, 81, 82, 83, 84, 85)):
+        for side, adj in (('left', 'левой'), ('right', 'правой')):
             for a, b in zip(chain, chain[1:]):
                 edge(f'l:{a}:{side}', f'l:{b}:{side}', kind='lift',
-                     text=f'Лифт: поднимитесь на следующий этаж по {name} шахте (по планам это та же шахта; работа лифта не проверялась, {note}).',
-                     back=f'Лифт: спуститесь на предыдущий этаж по {name} шахте (по планам это та же шахта; работа лифта не проверялась, {note}).')
+                     text=f'Лифт: поднимитесь на следующий этаж по {adj} шахте (по планам это та же шахта; работа лифта не проверялась).',
+                     back=f'Лифт: спуститесь на предыдущий этаж по {adj} шахте (по планам это та же шахта; работа лифта не проверялась).')
     # 4th floor (sheet 78) lift halls are owned by guk: l:78:lift_w (left, 1151.0/693.9) and l:78:lift_e (right, 2132.7/693.9).
     # Our l:77/l:79 points (1157/2133, 720) coincide with those shafts (same corridor wall, same x within 6 px).
-    for side, ext, hall in (('left', 'l:78:lift_w', 'у 438а/440'), ('right', 'l:78:lift_e', 'у 436')):
-        name = 'левая' if side == 'left' else 'правая'
+    for side, ext, hall, adj in (('left', 'l:78:lift_w', 'у 438а/440', 'левой'),
+                                 ('right', 'l:78:lift_e', 'у 436', 'правой')):
         edge(f'l:77:{side}', ext, kind='lift',
-             text=f'Лифт: поднимитесь на 4 этаж к холлу {hall} по {name} шахте (лист 78 группы guk; по планам та же шахта; работа лифта не проверялась).',
-             back=f'Лифт: спуститесь на 3 этаж по {name} шахте (лист 78 группы guk; по планам та же шахта; работа лифта не проверялась).')
+             text=f'Лифт: поднимитесь на 4 этаж к холлу {hall} по {adj} шахте (по планам это та же шахта; работа лифта не проверялась).',
+             back=f'Лифт: спуститесь на 3 этаж по {adj} шахте (по планам это та же шахта; работа лифта не проверялась).')
         edge(ext, f'l:79:{side}', kind='lift',
-             text=f'Лифт: поднимитесь на 5 этаж по {name} шахте (от холла {hall} на листе 78; по планам та же шахта; работа лифта не проверялась).',
-             back=f'Лифт: спуститесь на 4 этаж к холлу {hall} по {name} шахте (по планам та же шахта; работа лифта не проверялась).')
+             text=f'Лифт: поднимитесь на 5 этаж по {adj} шахте (по планам это та же шахта; работа лифта не проверялась).',
+             back=f'Лифт: спуститесь на 4 этаж к холлу {hall} по {adj} шахте (по планам это та же шахта; работа лифта не проверялась).')
 
     # ---- corridor chains, stations and rooms
     for sh, (axis, yU, yL, stations) in FLOORS.items():
@@ -249,13 +267,8 @@ def build_source():
             if role == 'main':
                 edge(sid, corr[x], 'walk', via=[[1644, 650]])
             elif role in ('left', 'right'):
-                if sh >= 84:
-                    vx = 612 if role == 'left' else 1955
-                    edge(sid, corr[x], 'walk', via=[[vx, 625]])
-                elif sh == 80:
-                    edge(sid, corr[x], 'walk')
-                else:
-                    edge(sid, corr[x], 'walk', via=[[x, 605]])
+                # cross the corridor wall only at the visible door tick (y=651)
+                edge(sid, corr[x], 'walk', via=[[x, 651]])
             elif role in ('liftL', 'liftR'):
                 edge(sid, corr[x], 'walk')
         # rooms

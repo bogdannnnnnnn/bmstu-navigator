@@ -44,29 +44,74 @@ def walk(a, b, via=None):
     EDGES.append({'a': a, 'b': b, 'kind': 'walk', 'via': [[int(round(x)), int(round(y))] for x, y in (via or [])]})
 
 
+def gap(a, b, text, back):
+    EDGES.append({'a': a, 'b': b, 'kind': 'gap', 'text': text, 'back': back})
+
+
 # ---------------------------------------------------------------------------
 # 106 · 2 этаж северного крыла (building 21)
-# ---------------------------------------------------------------------------
-# s:106:G -> hall 59 (opening in stair G left wall at y~1652..1680) -> door tick
-# x=383 in hall bottom wall (y~1890..1920) -> corridor cg0.
-walk('s:106:G', 'j:106:cg0',
-     [[620, 1663], [555, 1665], [495, 1712], [482, 1840], [405, 1882], [383, 1908], [383, 1975]])
+# Г: площадка s:106:G [525,1745] (патч точки), общая развилка j:106:ex-gfork [345,1745]:
+# от шва высотки (links) и нового северного перехода дворца (x=193) путь приходит в ту же
+# развилку [345,1745] без петли; отсюда направо к s:106:G либо вниз через x345 (середина
+# проёма 305..385) при y=1907 к j:106:cg0, обходя пилон x430–463 y1773–1827 сверху, не у косяка x383.
+j106_gfork = junc(106, 'gfork', 345, 1745)
+walk(j106_gfork, 's:106:G', [])
+walk(j106_gfork, 'j:106:cg0', [[345, 1907], [345, 1950], [398, 1950], [398, 1992]])
 
-# arc end cg5 -> turn around stair V -> bottom corridor lowA (turn at the start of far corridors)
-walk('j:106:cg5', 'j:106:lowA',
+# Дуга под 284 -> cg5 -> вокруг В к lowA: ось y=3268; В [1743,3156] через [1743,3207] к оси [1743,3268].
+j106_vbase = junc(106, 'vbase', 1743, 3268)
+walk('j:106:cg5', j106_vbase,
      [[1508, 3010], [1513, 3090], [1516, 3170], [1520, 3222], [1585, 3268], [1700, 3268]])
+walk(j106_vbase, 'j:106:lowA', [])
+walk('s:106:V', j106_vbase, [[1743, 3207]])
 
-# right wing: lowE -> junction with vertical corridor 275 -> through lift hall 45 -> 275c
+# Правый коридор: lowE -> [3515,3268] (272а) -> rjunc [3652,3268] -> ось x3652 (281, 279, 277) -> 275c.
 j106_rj = junc(106, 'rjunc', 3652, 3268)
-walk('j:106:lowE', j106_rj, [[3420, 3268], [3560, 3268]])
-walk(j106_rj, 'j:106:275c',
-     [[3652, 3180], [3650, 3080], [3650, 3010], [3652, 2950], [3655, 2880], [3658, 2780], [3660, 2700], [3662, 2620]])
+j106_ax272a = junc(106, 'ax272a', 3515, 3268)
+j106_ax281 = junc(106, 'ax281', 3652, 3254)
+j106_ax279 = junc(106, 'ax279', 3652, 3042)
+j106_ax277 = junc(106, 'ax277', 3652, 2829)
+walk('j:106:lowE', j106_ax272a, [[3420, 3268]])
+walk(j106_ax272a, j106_rj, [])
+walk(j106_rj, j106_ax281, [])
+walk(j106_ax281, j106_ax279, [])
+walk(j106_ax279, j106_ax277, [])
+walk(j106_ax277, 'j:106:275c', [[3660, 2700], [3662, 2620]])
+
+# Ось y=3268 между lowA..lowD: вставки под пороги 282 [2018,3213], 280 [2155,3213], 278 [2612,3213].
+j106_ax282 = junc(106, 'ax282', 2018, 3268)
+j106_ax280 = junc(106, 'ax280', 2155, 3268)
+j106_ax278 = junc(106, 'ax278', 2612, 3268)
+walk('j:106:lowA', j106_ax282, [])
+walk(j106_ax282, j106_ax280, [])
+walk(j106_ax280, 'j:106:lowB', [])
+walk('j:106:lowC', j106_ax278, [])
+walk(j106_ax278, 'j:106:lowD', [])
+
+# Подтверждённые пороги 279/281/277/272а/282/280/278 (281.1 не трогаем — план без двери).
+for _rid, _pt, _jn in (
+    ('p:106:279', [3716, 3042], j106_ax279),
+    ('p:106:281', [3716, 3254], j106_ax281),
+    ('p:106:277', [3729, 2829], j106_ax277),
+    ('p:106:272а', [3515, 3213], j106_ax272a),
+    ('p:106:282', [2018, 3213], j106_ax282),
+    ('p:106:280', [2155, 3213], j106_ax280),
+    ('p:106:278', [2612, 3213], j106_ax278),
+):
+    PATCHES.append({'id': _rid, 'access': 'door', 'point': _pt})
+    walk(_rid, _jn, [])
+
+# Б [3540,2828] между пилонами y2778 и 2880: соединить с осью x3652 (через ax277 [3652,2829]).
+walk('s:106:B', j106_ax277, [])
 
 # confirmed thresholds 294 / 292 (on the arc corridor wall), 290 stays as in tower
 PATCHES += [
     {'id': 'p:106:294', 'access': 'door', 'point': [858, 1920]},
     {'id': 'p:106:292', 'access': 'door', 'point': [1165, 2048]},
     {'id': 'p:106:290', 'access': 'door', 'point': [1297, 2163]},
+    {'id': 's:106:G', 'point': [525, 1745]},
+    {'id': 's:106:B', 'point': [3540, 2828]},
+    {'id': 's:106:V', 'point': [1743, 3156]},
 ]
 j106_294 = junc(106, 'd294', 860, 2010)   # on cg0-cg1 axis
 j106_292 = junc(106, 'd292', 1097, 2119)  # perpendicular foot on corridor axis
@@ -107,6 +152,10 @@ PATCHES += [
 # NO cut through 227ю: the corridor stays in the band and enters the stair
 # through its bottom-left corner opening (x~3288..3310, y~1694..1720).
 j119_turn = junc(119, 'turn', 2372, 3078)
+j119_tamb = junc(119, 'tamb', 2380, 2855)  # тамбур В на узле дуги ex-turn -> ex-d221
+NODES.append({'id': 's:119:bar', 'sheet': 119, 'kind': 'stairs', 'point': [2250, 2855],
+              'label': 'Лестница у 225аю (нижняя галерея)'})
+PATCHES.append({'id': 's:119:arc', 'point': [3570, 1525]})  # правая площадка I между пилонами
 j119_221 = junc(119, 'd221', 2535, 2550)   # corridor axis near 221аю door
 j119_215 = junc(119, 'd215', 2695, 2250)   # corridor axis near 215ю door
 j119_217 = junc(119, 'd217', 2816, 2100)   # corridor axis near 217ю door
@@ -114,9 +163,12 @@ j119_219 = junc(119, 'd219', 2912, 2000)   # corridor axis near 219ю door
 j119_227 = junc(119, 'd227', 3200, 1873)   # corridor axis near 227ю door
 j119_223 = junc(119, 'd223', 3260, 1854)   # corridor axis near 223ю door
 walk('j:119:c5', j119_turn, [[2200, 3086], [2320, 3084]])
-walk(j119_turn, j119_221,
-     [[2372, 3000], [2372, 2900], [2372, 2820], [2378, 2760], [2390, 2700], [2392, 2630],
-      [2418, 2596], [2478, 2574]])
+# В: правая площадка [2250,2855] -> проём [2305,2855] -> тамбур [2380,2855] на дуге;
+# вниз по x2380 через отметку [2380,2948] к ex-turn.
+walk('s:119:bar', j119_tamb, [[2305, 2855]])
+walk(j119_turn, j119_tamb, [[2378, 3000], [2380, 2948], [2380, 2900]])
+walk(j119_tamb, j119_221,
+     [[2380, 2820], [2378, 2760], [2390, 2700], [2392, 2630], [2418, 2596], [2478, 2574]])
 walk(j119_221, j119_215,
      [[2565, 2525], [2579, 2500], [2596, 2450], [2615, 2400], [2637, 2350], [2664, 2300]])
 walk(j119_215, j119_217, [[2732, 2200], [2768, 2150]])
@@ -124,9 +176,11 @@ walk(j119_217, j119_219, [[2876, 2050]])
 walk(j119_219, j119_227,
      [[2962, 1975], [3018, 1955], [3070, 1932], [3140, 1898]])
 walk(j119_227, j119_223, [[3255, 1855]])
-walk(j119_223, 's:119:arc',
-     [[3290, 1845], [3298, 1815], [3300, 1785], [3300, 1750], [3306, 1724], [3318, 1698],
-      [3340, 1665], [3360, 1630], [3380, 1580], [3392, 1545]])
+# Подход из циркуля к правой площадке I [3570,1525] закрыт стеной/витриной у лестницы:
+# линию через марши не рисуем, только честный gap.
+gap(j119_223, 's:119:arc',
+    'У лестницы I уточните проход из южного циркуля на площадку: участок у лестницы не проверен.',
+    'У лестницы I уточните проход с площадки в южный циркуль: участок у лестницы не проверен.')
 
 # thresholds on the room-side corridor wall (confirmed door ticks)
 PATCHES += [
@@ -150,21 +204,28 @@ walk('p:119:227ю', j119_227, [])
 # s:122:corner -> main corridor 506ю (stair block bottom open into corridor)
 walk('s:122:corner', 'j:122:c1a', [[720, 2740], [735, 2860], [745, 2935], [700, 2955]])
 
-# s:122:bar -> lobby -> main corridor 522ю (opening in top wall x~2031..2483)
-j122_bar = junc(122, 'bar', 2160, 2958)
-walk('s:122:bar', j122_bar, [[2150, 2740], [2165, 2790], [2170, 2870], [2168, 2925]])
-walk(j122_bar, 'j:122:c2b', [])
+# 506ю <-> 522ю: только через дверную отметку перегородки x1859 в [1859,2969];
+# прежнее прямое ребро tower (via 1800,2945) снимается через removeEdges.
+walk('j:122:c1d', 'j:122:c2a', [[1859, 2969]])
 
-# 513ю: the only entrance [2568,2413] — from the small tambour (x2560,y2500),
-# reached by 3 steps from the 522ю/bar side. NO transit through 513ю.
-j122_513f = junc(122, 'f513', 2558, 2958)   # on the 522ю corridor axis (foot)
-j122_513t = junc(122, 't513', 2560, 2505)   # tambour below 513ю
-walk(j122_bar, j122_513f, [[2300, 2958], [2400, 2958], [2500, 2960]])
-walk(j122_513f, 'j:122:c2c', [[2500, 2948], [2465, 2940]])
-walk(j122_513f, j122_513t,
-     [[2558, 2880], [2558, 2780], [2558, 2680], [2558, 2625], [2560, 2598], [2560, 2545]])
+# В: правая площадка s:122:bar [2270,2700] (патч точки), выход вправо через порог x2325,y2700
+# к развилке тамбура [2400,2700]; от развилки отдельный walk к порогу 511ю [2400,2603]
+# и спуск через [2400,2803] к [2400,2940] в коридор 522ю.
+j122_fork = junc(122, 'fork', 2400, 2700)
+j122_hall = junc(122, 'hall', 2400, 2940)
+walk('s:122:bar', j122_fork, [[2325, 2700]])
+walk(j122_fork, 'p:122:511ю', [])
+walk(j122_fork, j122_hall, [[2400, 2803]])
+walk(j122_hall, 'j:122:c2c', [])
+PATCHES += [
+    {'id': 's:122:bar', 'point': [2270, 2700]},
+    {'id': 'p:122:511ю', 'access': 'door', 'point': [2400, 2603]},
+]
+# 513ю: ложный проход через 520ю (ex-f513 -> ex-t513) снят; без других подтверждений — честный gap.
+gap(j122_fork, 'p:122:513ю',
+    'У 520ю уточните вход в 513ю: проход из коридора не подтверждён.',
+    'У 520ю уточните выход из 513ю: проход к коридору не подтверждён.')
 PATCHES.append({'id': 'p:122:513ю', 'access': 'door', 'point': [2568, 2413]})
-walk('p:122:513ю', j122_513t, [[2565, 2440]])
 
 # 515ю: the only entrance [3191,1548] — from the small tambour near 517ю / s:122:right.
 # From the stair along its own side (NOT through 517ю) to (3320,1569) and through
@@ -189,13 +250,17 @@ N5 = north5.build_north5()
 NODES += N5['nodes']
 EDGES += N5['edges']
 PATCHES += N5['patches']
-REMOVE = N5['removeEdges']
+REMOVE = N5['removeEdges'] + [
+    ['j:122:c1d', 'j:122:c2a'],
+    ['j:106:lowA', 'j:106:lowB'],
+    ['j:106:lowC', 'j:106:lowD'],
+]
 
 DOC = {'nodes': NODES, 'edges': EDGES, 'patches': PATCHES, 'removeEdges': REMOVE}
 
 # Door/tick crossing points allowed for the raster wall check (inside walls on the plan).
 DOOR_CROSS = {
-    ('s:106:G', 'j:106:cg0'): [(383, 1908)],
+    ('j:106:ex-gfork', 'j:106:cg0'): [(383, 1908)],
     ('s:104:G', 'j:104:cg0'): [(383, 1908)],
 }
 
@@ -213,12 +278,16 @@ def validate(doc):
     assert len(own) == len(doc['nodes']), 'duplicate node ids'
     assert not (own & tids), 'own ids collide with tower'
     for n in doc['nodes']:
-        ok_prefix = n['id'].startswith(f'j:{n["sheet"]}:ex-') or n['id'].startswith('j:102:n5-')
+        ok_prefix = (n['id'].startswith(f'j:{n["sheet"]}:ex-') or n['id'].startswith('j:102:n5-')
+                     or n['id'] == 's:119:bar')
         assert ok_prefix, n['id']
         w, h = sizes[n['sheet']]
         x, y = n['point']
         assert n['sheet'] in (SHEETS + (102,)) and 0 <= x <= w and 0 <= y <= h, n
-        assert n['kind'] == 'junction'
+        if n['id'] == 's:119:bar':
+            assert n['kind'] == 'stairs' and n.get('label'), n
+        else:
+            assert n['kind'] == 'junction', n
     for p in doc['patches']:
         assert p['id'] in tids, p
         sh = int(p['id'].split(':')[1])
@@ -241,12 +310,13 @@ def validate(doc):
         for p in e.get('via', []):
             assert 0 <= p[0] <= 4096, e
         if e['kind'] == 'gap':
-            assert sheet_of(e['a']) == 102 and sheet_of(e['b']) == 102, e
+            assert sheet_of(e['a']) == sheet_of(e['b']) and sheet_of(e['a']) in (102, 119, 122), e
             assert e.get('text') and e.get('back'), e
             assert not e.get('via'), e
         else:
             assert sheet_of(e['a']) == sheet_of(e['b']), e
-    assert doc['removeEdges'] == [['j:102:cg0', 'j:102:cg1']]
+    assert doc['removeEdges'] == [['j:102:cg0', 'j:102:cg1'], ['j:122:c1d', 'j:122:c2a'],
+                                  ['j:106:lowA', 'j:106:lowB'], ['j:106:lowC', 'j:106:lowD']]
     return sizes, tower
 
 
@@ -272,6 +342,8 @@ def diagnose():
     imgs = {}
     bad_total = 0
     for e in EDGES:
+        if e['kind'] != 'walk':
+            continue
         sa, pa = node_point(e['a'])
         sb, pb = node_point(e['b'])
         if sa == 102:

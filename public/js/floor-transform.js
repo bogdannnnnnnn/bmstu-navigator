@@ -20,6 +20,8 @@
  *      комнаты по совпадению букв с другими слоями — id + sheet задаёт app.js).
  *   center | point — [x, y] в пикселях исходного листа; поворачивается вместе с rp.rotate.
  *   id, sheet — идентичность узла сети (переносятся как есть; sheet числом или null).
+ *   aliases — необязательные варианты названия из сети (для сопоставления с комнатой
+ *      ручного макета, когда id сети не совпадает с техническим nodeId полигона).
  *   uncertain: true — номер не подтверждён: неинтерактивная серая «?»,
  *      доступный текст «Номер не подтверждён», маршрут не строится.
  *   inferred: true — гипотеза: приглушённый цвет и «≈» перед номером (честное отличие).
@@ -119,14 +121,19 @@ export function normalizeNetRooms(list, w, h, rot = 0) {
     if (!Number.isFinite(x0) || !Number.isFinite(y0)) continue;
     const p = rotatePoint(clampN(x0, 0, w), clampN(y0, 0, h), w, h, rot);
     const sheetN = raw.sheet != null && raw.sheet !== '' ? Number(raw.sheet) : NaN;
-    out.push({
+    const item = {
       id: raw.id != null && raw.id !== '' ? String(raw.id) : null,
       name,
       center: [clampN(p[0], 0, rw), clampN(p[1], 0, rh)],
       uncertain,
       inferred,
       sheet: Number.isFinite(sheetN) ? sheetN : null,
-    });
+    };
+    const aliases = Array.isArray(raw.aliases)
+      ? raw.aliases.filter((a) => typeof a === 'string' && a.trim()).map((a) => a.trim())
+      : [];
+    if (aliases.length) item.aliases = aliases;
+    out.push(item);
   }
   return out;
 }

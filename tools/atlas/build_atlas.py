@@ -29,6 +29,14 @@ QC_DIR = os.path.join(STUDIO, 'qc')
 PUBLIC = os.path.join(ROOT, 'navigator', 'public', 'atlas')
 EXC_PATH = os.path.join(HERE, 'exceptions.json')
 
+# Единственное исправление подписи плана против описи: лист 84 корпуса 19 (высотка ГУК)
+# на самом чертеже подписан «10 этаж», а не «-1». Сырьё plans_meta.json не редактируется.
+LEVEL_LABEL_FIXES = {(19, 84): '10'}
+
+
+def effective_level_label(meta):
+    return LEVEL_LABEL_FIXES.get((meta.get('building_id'), meta.get('level_id')), meta['level_name'])
+
 
 def load_exceptions():
     if os.path.exists(EXC_PATH):
@@ -171,7 +179,7 @@ def process_level(lid, meta, exc, write_public=True, qc=True):
     area_slabs = sum(abs(AL.poly_area(np.array(s))) for s in slabs)
     area_walls = sum(abs(AL.poly_area(np.array(p))) for p in walls)
     res = {
-        'id': lid, 'building_id': meta['building_id'], 'label': meta['level_name'],
+        'id': lid, 'building_id': meta['building_id'], 'label': effective_level_label(meta),
         'w': w, 'h': h, 'crop': crop, 'size': under['size'],
         'colored': colored, 'colored_frac': round(colored_frac, 3),
         'params': {'r': geom['info']['r'], 'w_lo': geom['info']['w_lo'], 'w_hi': geom['info']['w_hi']},
@@ -330,11 +338,11 @@ def write_index_and_shapes(meta_list, report):
             if not r or not r.get('ok'):
                 raise RuntimeError(f'missing build result for level {m["level_id"]}')
             levels.append({
-                'id': m['level_id'], 'label': m['level_name'],
+                'id': m['level_id'], 'label': effective_level_label(m),
                 'w': r['w'], 'h': r['h'],
                 'crop': r['crop'], 'size': r['size'],
             })
-            lv_for_pick.append({'id': m['level_id'], 'label': m['level_name'], 'w': r['w'], 'h': r['h'],
+            lv_for_pick.append({'id': m['level_id'], 'label': effective_level_label(m), 'w': r['w'], 'h': r['h'],
                                 '_slab_area': r.get('slab_area_px', 0), 'slab_area_pct': r['slab_area_pct']})
         pick = None
         if str(bid) in exp:

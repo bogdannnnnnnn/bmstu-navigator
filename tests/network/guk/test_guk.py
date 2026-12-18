@@ -448,6 +448,63 @@ class GukNetworkTest(unittest.TestCase):
             self.assertIn(nid, self.nodes)
             self.assertGreaterEqual(len(self.adj.get(nid, [])), 1, nid)
 
+    def _neighbors(self, nid):
+        return sorted({e['b'] if e['a'] == nid else e['a'] for e in self.adj.get(nid, [])})
+
+    def test_accepted_points_121_stair_B_and_lift(self):
+        # Б на 121: клетка [772.2,2585.2], единственный выход в коридор слева через порог [680,2584]
+        # к вкличенному в v745→v795 узлу [535,2584]; лифт [864,2615] через hall_sw [814,2615], без туалета.
+        self.assertEqual(self.nodes['s:121:sw']['point'], [772.2, 2585.2])
+        self.assertEqual(self.nodes['j:121:v770']['point'], [535.0, 2584.0])
+        self.assertEqual(self.nodes['j:121:hall_sw']['point'], [814.0, 2615.0])
+        self.assertEqual(self.nodes['l:121:lift']['point'], [864.0, 2615.0])
+        self.assertNotIn('j:121:hall_mid', self.nodes)
+        self.assertEqual(self._neighbors('j:121:v770'), ['j:121:v745', 'j:121:v795', 's:121:sw'])
+        self.assertEqual(self._neighbors('s:121:sw'), ['j:121:hall_sw', 'j:121:v770'])
+        self.assertEqual(self._neighbors('j:121:hall_sw'), ['l:121:lift', 's:121:sw'])
+        self.assertEqual(self._neighbors('l:121:lift'), ['j:121:hall_sw'])
+        eb = self.edge_between('s:121:sw', 'j:121:v770')
+        self.assertEqual(len(eb), 1)
+        self.assertEqual(eb[0]['kind'], 'walk')
+        self.assertEqual(eb[0]['via'], [[680.0, 2584.0]])
+        self.assertEqual(self.edge_between('j:121:v745', 'j:121:v795'), [], 'прямой v745→v795 снят')
+        self.assertEqual(self.edge_between('s:121:sw', 'j:121:hall_sw')[0]['kind'], 'walk')
+        self.assertEqual(self.edge_between('j:121:hall_sw', 'l:121:lift')[0]['kind'], 'walk')
+        # мнимые выходы сквозь южную стену/санузел и старые узлы удалены
+        for b in ('j:121:b235', 'j:121:b300', 'j:121:v795'):
+            for hall in ('j:121:hall_mid', 'j:121:hall_sw'):
+                if hall in self.nodes:
+                    self.assertEqual(self.edge_between(hall, b), [], (hall, b))
+        self.assertEqual(self.edge_between('j:121:v795', 'j:121:b175')[0]['kind'], 'walk')
+        # вертикалей лифта нет
+        self.assertFalse(any(e['kind'] == 'lift' for e in self.edges))
+        # путь от низа галереи к клетке идёт через v795→v770 и порог
+        p = self.path('j:121:b175', 's:121:sw', allow_rooms=False)
+        self.assertIsNotNone(p)
+        self.assertEqual(p, ['j:121:b175', 'j:121:v795', 'j:121:v770', 's:121:sw'])
+
+    def test_accepted_points_103_stair_V_section43(self):
+        # В на 103: площадка [1616,2770], порог [1616,2809], ось [1616,2870.6] в s452→s490 (сечение №43 открыто)
+        self.assertEqual(self.nodes['s:103:stairV']['point'], [1616.0, 2770.0])
+        self.assertEqual(self.nodes['j:103:s481']['point'], [1616.0, 2870.6])
+        self.assertEqual(self._neighbors('s:103:stairV'), ['j:103:s481'])
+        self.assertEqual(self._neighbors('j:103:s481'), ['j:103:s452', 'j:103:s490', 's:103:stairV'])
+        ev = self.edge_between('s:103:stairV', 'j:103:s481')
+        self.assertEqual(len(ev), 1)
+        self.assertEqual(ev[0]['kind'], 'walk')
+        self.assertEqual(ev[0]['via'], [[1616.0, 2809.0]])
+        self.assertEqual(self.edge_between('j:103:s452', 'j:103:s490'), [], 'прямое s452→s490 заменено вставкой s481')
+        self.assertEqual(self.edge_between('s:103:stairV', 'j:103:s490'), [], 'старый тупик мимо пути снят')
+        for a, b in (('j:103:s452', 'j:103:s481'), ('j:103:s481', 'j:103:s490')):
+            e = self.edge_between(a, b)
+            self.assertEqual(len(e), 1)
+            self.assertEqual(e[0]['kind'], 'walk')
+        # цепочка южной галереи и подход от дуги к лестнице В не разорваны
+        p = self.path('j:103:arc_exit', 's:103:stairV', allow_rooms=False)
+        self.assertIsNotNone(p)
+        self.assertEqual(p, ['j:103:arc_exit', 'j:103:s452', 'j:103:s481', 's:103:stairV'])
+        self.assertIsNotNone(self.path('s:103:stairV', 'j:103:s990', allow_rooms=False))
+
     def test_idempotent_rebuild(self):
         before = open(NET_PATH, 'rb').read()
         r = subprocess.run([sys.executable, BUILD], capture_output=True, text=True)

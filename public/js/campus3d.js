@@ -13,6 +13,14 @@ import {
   viewportInfo, projectPoint, groundPointAtScreen, zoomAtGround, panGround, pinchStep, fitViewToPoints,
   layoutLabels, leaderAnchor, isGatehouseContextPolygon, yardBlocksTree, PALACE_PORTICO, distPointSeg, yardUV,
 } from './campus-geometry.js';
+import {
+  ENTRANCE_COLORS, ENTRANCE_LABEL, ENTRANCE_C3D_CSS, isUlkAtlasId, readEntrances, entranceLabelSize,
+  entranceLayoutId, entranceGroundPoint, makeEntranceLayoutItem, entranceLeaderGeometry,
+} from './entrance-labels.js';
+import {
+  RIVER_FACADES, RIVER_ROOFS, ASTRA_PATH, ASTRA_TYPES, THEME_MS, THEME_MS_LOW, THEME_EASE, WINDOW_SEQ,
+  GLASS, NIGHT_TARGETS, THEME_TONE, smoothstep, cubicBezierEase, facadeRowLayout, parseAstraMesh,
+} from './campus-light.js';
 
 /** Свой CSS подписей КПП/Портала (подключается из JS, без правки app.css). */
 export function injectCampusStyles(href) {
@@ -63,6 +71,13 @@ const FALLBACK_STYLE = {
   brick:   { wall: '#B86A52', wall2: '#A85D47', glass: ['#6D98D8', '#A6C6EF'], frame: '#F3EEE6', floors: 4, bays: 4, brick: true },
   ulk:     { wall: '#E8EEF6', wall2: '#DDE6F1', glass: ['#5E8FD9', '#9FC3F0'], frame: '#FFFFFF', floors: 4, bays: 4, fins: true },
   copper:  { wall: '#C4875A', wall2: '#B3774C', glass: ['#8A5B3A', '#A96F45'], frame: '#D9A374', floors: 4, bays: 8, lamella: true },
+  // процедурные подложки для новых материалов river/*.webp (используются только при отказе картинки)
+  quantum: { wall: '#DDE6F2', wall2: '#D2DDEB', glass: ['#5B8CD6', '#9FC6F2'], frame: '#F4F8FD', floors: 4, bays: 4, curtain: true },
+  lab:     { wall: '#E7DCCB', wall2: '#DCCFB9', glass: ['#5E8FD5', '#A3C5F0'], frame: '#F7F3EA', floors: 4, bays: 4 },
+  stone:   { wall: '#D9D2C2', wall2: '#CEC6B4', glass: ['#4F7CC4', '#8FB4E8'], frame: '#EFEAE0', floors: 4, bays: 4 },
+  amber:   { wall: '#D8B27A', wall2: '#C9A268', glass: ['#5A86C8', '#A6C4EA'], frame: '#F3E3C6', floors: 4, bays: 4, curtain: true },
+  slab:    { wall: '#C9CED2', wall2: '#BFC5CA', glass: ['#5684C6', '#9DBFE9'], frame: '#E8ECEF', floors: 4, bays: 4, fins: true },
+  civic:   { wall: '#E9E0CE', wall2: '#DED2BC', glass: ['#5A86CC', '#9DBFE9'], frame: '#F8F4EC', floors: 4, bays: 4, bands: true },
 };
 
 function canvasTex(w, h, draw) {
@@ -208,6 +223,23 @@ function fallbackRoof(name) {
   });
 }
 
+/** Фасция из фальца: сплошная дымчато-серебристая полоса с вертикальными фальцами (своя процедурная текстура). */
+function fallbackFrieze() {
+  return canvasTex(512, 64, (g, W, H) => {
+    const bg = g.createLinearGradient(0, 0, 0, H);
+    bg.addColorStop(0, '#C3CBD5'); bg.addColorStop(0.35, '#AAB4C0'); bg.addColorStop(1, '#98A3B0');
+    g.fillStyle = bg; g.fillRect(0, 0, W, H);
+    for (let i = 0; i < 4; i++) {
+      const x = (i + 0.5) * (W / 4);
+      g.fillStyle = 'rgba(240,245,250,0.55)'; g.fillRect(x - 2.5, 0, 2.5, H);
+      g.fillStyle = 'rgba(58,70,86,0.42)'; g.fillRect(x, 0, 2, H);
+      g.fillStyle = 'rgba(255,255,255,0.14)'; g.fillRect(x + 2, 0, 10, H);
+    }
+    g.fillStyle = 'rgba(40,52,68,0.30)'; g.fillRect(0, H - 3, W, 3);
+    g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(0, 0, W, 2);
+  });
+}
+
 /* ------------------------------------------------------------------ */
 /* Геометрия                                                           */
 /* ------------------------------------------------------------------ */
@@ -275,28 +307,40 @@ class GeoBuilder {
       const u0 = s / TILE, u1 = (s + len) / TILE;
       const a = [p[0], y0, p[1]], b = [q[0], y0, q[1]], c = [q[0], y1, q[1]], d = [p[0], y1, p[1]];
       const n = [nx, 0, nz];
-      this.quad(a, b, c, d, n, n, n, n, [u0, v0], [u1, v0], [u1, v1], [u0, v1]);
+      // Обход треугольников согласован с наружной нормалью n: при ccw — (a,d,c,b), иначе (b,c,d,a).
+      // Прежний обход (a,b,c,d) давал геометрическую нормаль внутрь, и DoubleSide переворачивал свет на фасадах.
+      if (ccw) this.quad(a, d, c, b, n, n, n, n, [u0, v0], [u0, v1], [u1, v1], [u1, v0]);
+      else this.quad(b, c, d, a, n, n, n, n, [u1, v0], [u1, v1], [u0, v1], [u0, v0]);
       s += len;
     }
   }
-  build() {
+  build(seed = null) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nor, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
+    if (seed != null) g.setAttribute('aSeed', new THREE.BufferAttribute(new Float32Array(this.pos.length / 3).fill(seed), 1));
     g.computeBoundingSphere();
     return g;
   }
 }
 
-function wallsGeometry(parts, y0, y1, vBase = 0) {
+/**
+ * Стены по контурам. Для высоты, кратной этажу (3.5 м), вертикальные UV выравниваются по рядам
+ * (верх — на границе тайла, без резаных полуокон); иначе — прежняя раскладка от vBase.
+ * seed (0..1) — детерминированный номер здания для ночного шейдера (пролёты/этажи/полоса неба).
+ */
+function wallsGeometry(parts, y0, y1, vBase = 0, seed = null) {
   const b = new GeoBuilder();
-  const v0 = vBase / TILE, v1 = (vBase + (y1 - y0)) / TILE;
+  let v0, v1;
+  const layout = vBase === 0 ? facadeRowLayout(y1 - y0) : null;
+  if (layout) { v0 = layout.v0; v1 = layout.v1; }
+  else { v0 = vBase / TILE; v1 = (vBase + (y1 - y0)) / TILE; }
   parts.forEach((p) => {
     b.wallRing(p.outer, y0, y1, v0, v1);
     (p.holes || []).forEach((h) => b.wallRing(h, y0, y1, v0, v1));
   });
-  return b.build();
+  return b.build(seed);
 }
 
 /** Пояс-карниз/парапет: выступающий поясок по контуру. */
@@ -446,6 +490,11 @@ export function createCampus3D(root, opts) {
   const labelsEl = document.createElement('div');
   labelsEl.className = 'c3d-labels';
   root.appendChild(labelsEl);
+  // Компактные стили выносок входов УЛК — программно в root сцены, общий CSS не меняется.
+  const entranceStyle = document.createElement('style');
+  entranceStyle.dataset.entranceStyles = '1';
+  entranceStyle.textContent = ENTRANCE_C3D_CSS;
+  root.appendChild(entranceStyle);
   const attrib = document.createElement('a');
   attrib.className = 'c3d-attrib';
   attrib.href = OSM_URL; attrib.target = '_blank'; attrib.rel = 'noopener noreferrer';
@@ -456,104 +505,298 @@ export function createCampus3D(root, opts) {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(30, W / H, 12, 7000);
 
-  // --- свет: широкое мягкое солнце + прохладное небо ---
-  scene.add(new THREE.HemisphereLight(0xeef5ff, 0xb9cbe2, 1.02));
-  const sun = new THREE.DirectionalLight(0xfff4e2, 2.18);
-  sun.position.set(-330, 470, 260);
+  // --- свет: тёплый боковой ключ правее камеры + холодное заполнение (день) / лунный боковой ключ с тенью (ночь) ---
+  const toneDay = THEME_TONE.day, toneNight = THEME_TONE.night;
+  const hemi = new THREE.HemisphereLight(new THREE.Color(toneDay.hemiSky), new THREE.Color(toneDay.hemiGround), toneDay.hemiIntensity);
+  scene.add(hemi);
+  function configShadowLight(light) {
+    light.castShadow = true;
+    light.shadow.mapSize.set(2048, 2048);
+    const sc = light.shadow.camera;
+    sc.left = -720; sc.right = 720; sc.top = 680; sc.bottom = -680; sc.near = 40; sc.far = 1750;
+    sc.updateProjectionMatrix();
+    light.shadow.bias = -0.0005;
+    light.shadow.normalBias = 0.5;
+    light.shadow.radius = 5;
+  }
+  const sun = new THREE.DirectionalLight(new THREE.Color(toneDay.sunColor), toneDay.sunIntensity);
+  sun.position.set(620, 470, 90);            // правее камеры: светлый известняк и боковая тень
   sun.target.position.set(30, 0, -120);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -640; sun.shadow.camera.right = 640;
-  sun.shadow.camera.top = 560; sun.shadow.camera.bottom = -560;
-  sun.shadow.camera.near = 40; sun.shadow.camera.far = 1700;
-  sun.shadow.camera.updateProjectionMatrix();
-  sun.shadow.bias = -0.0005;
-  sun.shadow.normalBias = 0.5;
-  sun.shadow.radius = 5;
+  configShadowLight(sun);
   scene.add(sun, sun.target);
-  const fill = new THREE.DirectionalLight(0xd7e6ff, 0.32);
-  fill.position.set(320, 220, -260);
-  scene.add(fill);
+  const fill = new THREE.DirectionalLight(new THREE.Color(toneDay.fillColor), toneDay.fillIntensity);
+  fill.position.set(-280, 230, -140);        // днём — холодное заполнение, ночью — лунный ключ (с направленной тенью)
+  fill.target.position.set(30, 0, -120);
+  configShadowLight(fill);
+  scene.add(fill, fill.target);
+  // Тень неподвижной сцены: пересчёт только при изменении геометрии/света, не каждый кадр (autoUpdate=false).
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
 
   const world = new THREE.Group();
   scene.add(world);
   const disposables = [];
   const track = (x) => { if (x) disposables.push(x); return x; };
 
-  /* ---------- материалы ---------- */
-  const textures = {};           // name → texture (webp или процедурный)
-  const mats = {};               // name → MeshStandardMaterial
+  /* ---------- материалы: тема день/ночь, river/*.webp (alpha — маска стекла), шейдер фасадов ---------- */
+  const textures = {};           // name → texture (river webp или процедурная подложка)
+  const mats = {};              // name → материал
+  const riverNeed = new Map();  // name → [materials], которым нужна river-текстура
   const texLoader = new THREE.TextureLoader();
-  function makeMat(name) {
-    const isRoof = ['zinc', 'verdigris', 'gravel'].includes(name);
-    const isPlain = ['stone', 'roof_light', 'bronze', 'white', 'water', 'copper'].includes(name);
-    let tex;
-    if (name === 'stone') tex = fallbackRoof('stone');
-    else if (name === 'roof_light') tex = fallbackRoof('light');
-    else if (name === 'copper') tex = fallbackRoof('copper');
-    else tex = isRoof ? fallbackRoof(name) : fallbackFacade(name);
-    track(tex);
-    textures[name] = tex;
-    const m = new THREE.MeshStandardMaterial({
-      map: name === 'bronze' ? null : tex,
-      color: name === 'bronze' ? 0x7a5c3e : (name === 'white' ? 0xffffff : 0xffffff),
-      roughness: name === 'bronze' ? 0.55 : (name === 'glass' || name === 'ulk' ? 0.55 : 0.88),
-      metalness: name === 'bronze' ? 0.45 : 0.0,
-      side: THREE.DoubleSide,
-    });
-    if (name === 'bronze') { m.color.set('#7a5c3e'); m.roughness = 0.5; m.metalness = 0.5; }
-    mats[name] = track(m);
-    // подгружаем настоящий webp материала (если он есть) — заменяем map на лету
-    if (!isPlain) {
-      texLoader.load(`${MAT_BASE}${name}.webp`, (t) => {
-        t.colorSpace = THREE.SRGBColorSpace;
-        t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping;
-        t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-        if (name === 'copper') t.wrapS = THREE.RepeatWrapping;
-        m.map = t; m.needsUpdate = true;
-        textures[name] = t;
-        track(t);
-        requestRender();
-      }, undefined, () => { /* файла ещё нет — остаётся процедурный аналог */ });
-    }
+  const maxAniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const riverBase = `${MAT_BASE}river/`;
+  // 1×1 белая непрозрачная заглушка: до прихода webp alpha=255 → окна не светятся и не отражают.
+  const TEX_EMPTY = track(new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1));
+  TEX_EMPTY.needsUpdate = true;
+
+  // Цветовые регистры темы: { m, day, night } — material.color интерполируется по ночности кадра.
+  // themeEmissive: { m, day, night } — emissiveIntensity (тёплый поручень мостика и т.п.).
+  const themeCols = [];
+  const themeEmissive = [];
+  function themeColor(spec) {
+    const c = new THREE.Color();
+    if (spec == null) return c.set('#ffffff');
+    if (Array.isArray(spec)) return c.setRGB(spec[0], spec[1], spec[2]);
+    if (spec.isColor) return c.copy(spec);
+    return c.set(spec);
+  }
+  function registerTint(m, nightSpec, daySpec = null) {
+    const day = daySpec != null ? themeColor(daySpec) : m.color.clone();
+    const night = nightSpec != null ? themeColor(nightSpec) : day.clone();
+    themeCols.push({ m, day, night });
+    m.color.copy(day);
     return m;
   }
-  ['palace', 'tower', 'arcade', 'glass', 'brick', 'ulk', 'zinc', 'verdigris', 'gravel', 'copper', 'stone', 'roof_light', 'bronze'].forEach(makeMat);
-  const matStone = mats.stone;
-  const matBronze = mats.bronze;
-  // дополнительные плоские материалы (без внешних текстур): тёплый цоколь, охра моста, фальц, гранит, шалфей, стекло
+  const tints = THEME_TONE.tints;
+
+  /* --- шейдер фасадов: alpha текстуры — маска стекла (255 — не светить/не отражать);
+     коэффициент покрытия окна = clamp((1-alpha)*1.16, 0, 1); днём и ночью стекло отражает небо (френель),
+     ночью — приглушённые крупные полосы и каскад тёплых окон. Нормали согласованы с обходом стен. --- */
+  const U = {
+    uNight: { value: 0 }, uSeq: { value: 0 },
+    uNightLow: { value: new THREE.Color(GLASS.nightLow) }, uNightHigh: { value: new THREE.Color(GLASS.nightHigh) },
+    uNightStrip: { value: new THREE.Color(GLASS.nightStrip) }, uNightGain: { value: GLASS.nightGain },
+    uNightFresnel: { value: GLASS.nightFresnel }, uNightFresnelMin: { value: GLASS.nightFresnelMin },
+    uDayLow: { value: new THREE.Color(GLASS.dayLow) }, uDayHigh: { value: new THREE.Color(GLASS.dayHigh) },
+    uDayFresnel: { value: GLASS.dayFresnel },
+    uWinA: { value: new THREE.Color(GLASS.wins[0]) }, uWinB: { value: new THREE.Color(GLASS.wins[1]) },
+    uWinC: { value: new THREE.Color(GLASS.wins[2]) }, uWinGain: { value: GLASS.winGain },
+  };
+
+  const FACADE_VS_HEAD = 'attribute float aSeed;\nvarying vec3 vC3dWorld;\nvarying vec3 vC3dNormal;\nvarying float vC3dSeed;\n';
+  const FACADE_VS_BODY = '#include <begin_vertex>\n  vC3dWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;\n  vC3dNormal = normalize(mat3(modelMatrix) * objectNormal);\n  vC3dSeed = aSeed;';
+  const FACADE_FS_MAP = '#ifdef USE_MAP\n\tvec4 sampledDiffuseColor = texture2D( map, vMapUv );\n\tdiffuseColor.rgb *= sampledDiffuseColor.rgb;\n#endif';
+  const WS = WINDOW_SEQ;
+  const FACADE_FS_DECLS = `
+uniform float uNight;
+uniform float uSeq;
+uniform float uLit;
+uniform float uProb;
+uniform float uDayGain;
+uniform float uNightGloss;
+uniform vec3 uNightLow;
+uniform vec3 uNightHigh;
+uniform vec3 uNightStrip;
+uniform float uNightGain;
+uniform float uNightFresnel;
+uniform float uNightFresnelMin;
+uniform vec3 uDayLow;
+uniform vec3 uDayHigh;
+uniform float uDayFresnel;
+uniform vec3 uWinA;
+uniform vec3 uWinB;
+uniform vec3 uWinC;
+uniform float uWinGain;
+varying vec3 vC3dWorld;
+varying vec3 vC3dNormal;
+varying float vC3dSeed;
+float c3dHash1(float p) { p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float c3dHash2(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+void c3dGlass(inout vec4 diffuseColor, inout float roughnessFactor, inout float metalnessFactor, inout vec3 totalEmissiveRadiance) {
+#ifdef USE_MAP
+  float a = texture2D(map, vMapUv).a;
+#else
+  float a = 1.0;
+#endif
+  vec3 V = normalize(cameraPosition - vC3dWorld);
+  vec3 N = normalize(vC3dNormal);
+  if (!gl_FrontFacing) N = -N;
+  // Горизонтальные торцы (крышка цилиндра зала УЛК и т.п.) не светятся и не бликуют.
+  float flatMask = 1.0 - smoothstep(0.55, 0.80, abs(N.y));
+  float cov = clamp((1.0 - a) * 1.16, 0.0, 1.0) * flatMask;
+  roughnessFactor = mix(roughnessFactor, 0.22, cov);
+  metalnessFactor = mix(metalnessFactor, 0.14, cov);
+  float ndv = clamp(dot(N, V), 0.0, 1.0);
+  float seed = vC3dSeed;
+  float bx = vMapUv.x * 4.0;
+  float fy = vMapUv.y * 4.0;
+  float bay = floor(bx);
+  float flr = floor(fy);
+  float alongM = vMapUv.x * 14.0;   // длина вдоль фасада, м (тайл = 14 м)
+  float hgt = smoothstep(0.0, 55.0, vC3dWorld.y);
+  // Широкая нерегулярная вариация на масштабе 35–80+ м (не фиксированная полоска каждые 14–16 м).
+  float waveA = 0.5 + 0.5 * sin(alongM * 0.081 + seed * 6.2831);       // ~78 м
+  float waveB = 0.5 + 0.5 * sin(alongM * 0.163 + 2.1 + seed * 3.7);   // ~39 м
+  float waveC = 0.5 + 0.5 * sin(alongM * 0.047 + 4.3 + seed * 9.1);   // ~134 м
+  float floorVar = c3dHash2(vec2(bay + seed * 41.0, flr * 1.7 + 3.0));
+  // День: отражение неба — мягкий градиент по высоте/фасаду + френель по углу обзора (витражи ярче, стены спокойнее).
+  float fresD = pow(1.0 - ndv, uDayFresnel);
+  float softD = 0.80 + 0.20 * (waveA * 0.55 + waveC * 0.45);
+  float angleD = 0.55 + 0.85 * fresD + 0.12 * waveB;
+  vec3 reflD = mix(uDayLow, uDayHigh, hgt) * (softD * angleD * uDayGain);
+  totalEmissiveRadiance += reflD * cov * (1.0 - uNight);
+  if (uNight > 0.0005) {
+    // Ночь: глубокое синее стекло; полосы приглушены (~0.12–0.19 прежней яркости), в высотке ещё ниже.
+    float fresN = mix(uNightFresnelMin, 1.0, pow(1.0 - ndv, uNightFresnel));
+    float stripN = smoothstep(0.40, 0.95, waveA * 0.68 + waveB * 0.32);
+    vec3 reflN = mix(uNightLow, uNightHigh, hgt) + uNightStrip * stripN;
+    reflN *= fresN * (0.86 + 0.24 * floorVar) * (uNightGain * uNightGloss);
+    totalEmissiveRadiance += reflN * cov * uNight;
+    // Окна: детерминированные группы ${WS.groupMin}–${WS.groupMax} по этажу и номеру пролёта/здания; тёплый свет на фоне синего.
+    float ground = step(vC3dWorld.y, 3.6);
+    float gs = ${WS.groupMin}.0 + floor(c3dHash1(flr * 3.17 + seed * 41.3 + 1.3) * ${(WS.groupMax - WS.groupMin + 1).toFixed(1)});
+    float grp = floor(bay / gs);
+    float hg = c3dHash1(seed * 7.7 + flr * 13.1 + grp * 5.3 + 0.37);
+    float hStart = c3dHash1(seed * 3.9 + flr * 5.7 + grp * 9.1 + 0.73);
+    float start = mix(${WS.from.toFixed(2)}, ${(WS.to - WS.ramp).toFixed(2)}, hStart);
+    float prob = mix(${WS.pBase.toFixed(2)}, ${WS.pGround.toFixed(2)}, ground) * uProb;
+    float seq = smoothstep(start, start + ${WS.ramp.toFixed(2)}, uSeq) * step(hg, prob);
+    float hw = c3dHash2(vec2(grp + flr * 7.0 + seed * 13.0, bay * 0.37 + 2.0));
+    float hb = 0.82 + 0.30 * c3dHash2(vec2(bay + 3.0, flr + seed * 5.0));
+    vec3 winc = hw < 0.36 ? uWinA : (hw < 0.70 ? uWinB : uWinC);
+    float glow = seq * cov * hb * uWinGain * step(0.001, uLit);
+    totalEmissiveRadiance += winc * glow * uNight;
+    diffuseColor.rgb *= mix(1.0, 0.34, cov * uNight);
+  }
+}`;
+
+  function makeFacadeMat(name, { lit = true, prob = 1.0, glossDay = null, nightGloss = null } = {}) {
+    const isCurtain = GLASS.curtain.includes(name);
+    const gDay = glossDay != null ? glossDay : (isCurtain ? 1 : 0);
+    const gNight = nightGloss != null ? nightGloss : (name === 'tower' ? GLASS.towerNightGain : (isCurtain ? 1.15 : 0.95));
+    const m = new THREE.MeshStandardMaterial({ map: TEX_EMPTY, color: 0xffffff, roughness: 0.9, metalness: 0.0, side: THREE.DoubleSide, emissive: new THREE.Color(THEME_TONE.facadeEmissive), emissiveIntensity: 0 });
+    themeEmissive.push({ m, day: 0, night: 1 }); // мягкая ночная подсветка фасадов #192740 (0 днём → 1 ночью)
+    const uLit = { value: lit ? 1 : 0 };
+    const uProb = { value: prob };
+    const uDayGain = { value: lerp(GLASS.dayGainWall, GLASS.dayGainCurtain, gDay) };
+    const uNightGloss = { value: gNight };
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uNight = U.uNight; shader.uniforms.uSeq = U.uSeq; shader.uniforms.uLit = uLit;
+      shader.uniforms.uProb = uProb; shader.uniforms.uDayGain = uDayGain; shader.uniforms.uNightGloss = uNightGloss;
+      shader.uniforms.uNightLow = U.uNightLow; shader.uniforms.uNightHigh = U.uNightHigh;
+      shader.uniforms.uNightStrip = U.uNightStrip; shader.uniforms.uNightGain = U.uNightGain;
+      shader.uniforms.uNightFresnel = U.uNightFresnel; shader.uniforms.uNightFresnelMin = U.uNightFresnelMin;
+      shader.uniforms.uDayLow = U.uDayLow; shader.uniforms.uDayHigh = U.uDayHigh; shader.uniforms.uDayFresnel = U.uDayFresnel;
+      shader.uniforms.uWinA = U.uWinA; shader.uniforms.uWinB = U.uWinB; shader.uniforms.uWinC = U.uWinC;
+      shader.uniforms.uWinGain = U.uWinGain;
+      shader.vertexShader = FACADE_VS_HEAD + shader.vertexShader.replace('#include <begin_vertex>', FACADE_VS_BODY);
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <map_fragment>', FACADE_FS_MAP)
+        .replace('#include <clipping_planes_pars_fragment>', '#include <clipping_planes_pars_fragment>\n' + FACADE_FS_DECLS)
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\tc3dGlass(diffuseColor, roughnessFactor, metalnessFactor, totalEmissiveRadiance);');
+    };
+    m.customProgramCacheKey = () => 'c3d-facade-v2';
+    m.name = `facade:${name}${lit ? '' : ':unlit'}${prob < 0.999 ? ':sparse' : ''}`;
+    return track(m);
+  }
+  const wantRiver = (name, m) => { if (!riverNeed.has(name)) riverNeed.set(name, []); riverNeed.get(name).push(m); return m; };
+  function makeRoofMat(name) {
+    return track(new THREE.MeshStandardMaterial({ map: TEX_EMPTY, color: 0xffffff, roughness: 0.86, metalness: 0, side: THREE.DoubleSide }));
+  }
+
+  /* --- загрузка river/*.webp: одна попытка на имя, без старых корневых webp; при отказе — процедурная подложка --- */
+  function applyRiverTexture(name, t) {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = maxAniso;
+    t.premultiplyAlpha = false;
+    (riverNeed.get(name) || []).forEach((m) => { m.map = t; m.needsUpdate = true; });
+    textures[name] = t;
+    track(t);
+    requestRender();
+  }
+  function loadRiverTextures() {
+    const names = RIVER_FACADES.concat(RIVER_ROOFS);
+    names.forEach((name) => {
+      const list = riverNeed.get(name) || [];
+      if (!list.length) return;
+      texLoader.load(`${riverBase}${name}.webp`, (t) => { if (!destroyed) applyRiverTexture(name, t); else { try { t.dispose(); } catch (e) { /* noop */ } } },
+        undefined, () => {
+          if (destroyed) return;
+          // Отказ картинки: лёгкая процедурная подложка (alpha=255 → окна не светятся), сцена цела.
+          try { applyRiverTexture(name, RIVER_FACADES.includes(name) ? fallbackFacade(name) : fallbackRoof(name)); } catch (e) { /* остаётся заглушка */ }
+        });
+    });
+  }
+
+  /* --- фасады и кровли river/*.webp --- */
+  RIVER_FACADES.forEach((name) => {
+    const m = makeFacadeMat(name, { lit: true });
+    mats[name] = wantRiver(name, m);
+    registerTint(m, tints.facadeNight);
+  });
+  // 4 учебных стеклянных объёма у кольца: окна загораются реже (~20% групп); 2 общежития (stone) — контекст без свечения.
+  const ctxRingGlass = wantRiver('glass', makeFacadeMat('glass', { lit: true, prob: WINDOW_SEQ.ringProb }));
+  const ctxDormStone = wantRiver('stone', makeFacadeMat('stone', { lit: false }));
+  registerTint(ctxRingGlass, tints.facadeNight);
+  registerTint(ctxDormStone, tints.facadeNightCtx);
+  RIVER_ROOFS.forEach((name) => {
+    const m = makeRoofMat(name);
+    mats[name] = wantRiver(name, m);
+    registerTint(m, tints[name]);
+  });
+
+  // Фасция из фальца (дымчато-серебристая, утопленная в стену) и прежний светлый камень парапетов/портиков.
+  const matFrieze = track(new THREE.MeshStandardMaterial({ map: track(fallbackFrieze()), color: 0xffffff, roughness: 0.42, metalness: 0.35, side: THREE.DoubleSide }));
+  mats.frieze = matFrieze;
+  registerTint(matFrieze, tints.frieze);
+  const matStone = track(new THREE.MeshStandardMaterial({ map: track(fallbackRoof('stone')), color: 0xffffff, roughness: 0.9, metalness: 0, side: THREE.DoubleSide }));
+  mats.trim = matStone;
+  registerTint(matStone, tints.trim);
+
+  // дополнительные плоские материалы (без внешних текстур): день → ночь
   const plainMat = (name, color, o = {}) => {
     const m = track(new THREE.MeshStandardMaterial({ color, roughness: o.roughness != null ? o.roughness : 0.9, metalness: o.metalness || 0, side: THREE.DoubleSide }));
-    mats[name] = m; return m;
+    mats[name] = m;
+    registerTint(m, o.night != null ? o.night : (tints[o.tint] || null));
+    return m;
   };
-  plainMat('warm', '#D8C19A', { roughness: 0.93 });
-  plainMat('ochre', '#C8933F', { roughness: 0.86 });
-  plainMat('ochre_dark', '#A6782F', { roughness: 0.9 });
-  plainMat('falc', '#3C4654', { roughness: 0.8 });
-  plainMat('granite', '#B9B4AB', { roughness: 0.86 });
-  plainMat('granite_dark', '#8E8A84', { roughness: 0.86 });
-  plainMat('sage', '#7FA6B0', { roughness: 0.68 });
-  plainMat('door', '#3A3F49', { roughness: 0.7, metalness: 0.15 });
-  plainMat('glass_dark', '#6E93C8', { roughness: 0.25, metalness: 0.1 });
-  plainMat('roof_dark', '#3F4854', { roughness: 0.86 });
-  plainMat('white_light', '#F5F2EA', { roughness: 0.8 });
+  plainMat('warm', '#D8C19A', { roughness: 0.93, tint: 'warm' });
+  plainMat('ochre', '#C8933F', { roughness: 0.86, tint: 'ochre' });
+  plainMat('ochre_dark', '#A6782F', { roughness: 0.9, tint: 'ochreDark' });
+  plainMat('falc', '#7F8A97', { roughness: 0.85, tint: 'falc' }); // приглушённая окантовка кровель (было #3C4654)
+  plainMat('granite', '#B9B4AB', { roughness: 0.86, tint: 'granite' });
+  plainMat('granite_dark', '#8E8A84', { roughness: 0.86, tint: 'graniteDark' });
+  plainMat('sage', '#7FA6B0', { roughness: 0.68, tint: 'sage' });
+  plainMat('door', '#3A3F49', { roughness: 0.7, metalness: 0.15, tint: 'door' });
+  plainMat('glass_dark', '#6E93C8', { roughness: 0.25, metalness: 0.1, tint: 'glassDark' });
+  plainMat('roof_dark', '#3F4854', { roughness: 0.86, tint: 'roofDark' });
+  plainMat('white_light', '#F5F2EA', { roughness: 0.8, tint: 'whiteLight' });
+  plainMat('bronze', '#7a5c3e', { roughness: 0.5, metalness: 0.5, tint: 'bronze' });
+  // Тёплый поручень пешеходного мостика УЛК: днём тёплый тон, ночью — мягкое тёплое свечение (без ламп, в кадре ~#dcc292).
+  const matRailWarm = track(new THREE.MeshStandardMaterial({ color: '#E9CDA0', roughness: 0.7, metalness: 0.08, emissive: new THREE.Color('#dcc292'), emissiveIntensity: 0, side: THREE.DoubleSide }));
+  mats.railWarm = matRailWarm;
+  registerTint(matRailWarm, tints.railWarm, '#E9CDA0');
+  themeEmissive.push({ m: matRailWarm, day: 0, night: 0.82 });
+  const matBronze = mats.bronze;
+  loadRiverTextures();
 
   /* ---------- земля: большое мягкое основание (край не попадает в кадр) ---------- */
   {
     const gtex = canvasTex(1024, 1024, (g, Wc, Hc) => {
       const bg = g.createLinearGradient(0, 0, Wc, Hc);
-      bg.addColorStop(0, '#EEF4FA'); bg.addColorStop(0.5, '#E7EFF8'); bg.addColorStop(1, '#E0E9F4');
+      bg.addColorStop(0, '#F8F7F4'); bg.addColorStop(0.5, '#F4F3F0'); bg.addColorStop(1, '#F6F5F1');
       g.fillStyle = bg; g.fillRect(0, 0, Wc, Hc);
       const gl = g.createRadialGradient(Wc * 0.55, Hc * 0.45, 30, Wc * 0.55, Hc * 0.45, Wc * 0.62);
-      gl.addColorStop(0, 'rgba(255,255,255,0.62)'); gl.addColorStop(0.55, 'rgba(255,255,255,0.2)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
+      gl.addColorStop(0, 'rgba(255,255,255,0.42)'); gl.addColorStop(0.55, 'rgba(255,255,255,0.14)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
       g.fillStyle = gl; g.fillRect(0, 0, Wc, Hc);
       const gl2 = g.createRadialGradient(Wc * 0.12, Hc * 0.88, 30, Wc * 0.12, Hc * 0.88, Wc * 0.5);
-      gl2.addColorStop(0, 'rgba(205,222,240,0.42)'); gl2.addColorStop(1, 'rgba(205,222,240,0)');
+      gl2.addColorStop(0, 'rgba(214,222,234,0.30)'); gl2.addColorStop(1, 'rgba(214,222,234,0)');
       g.fillStyle = gl2; g.fillRect(0, 0, Wc, Hc);
     });
     gtex.wrapS = THREE.ClampToEdgeWrapping; gtex.wrapT = THREE.ClampToEdgeWrapping;
     track(gtex);
-    const gm = track(new THREE.MeshStandardMaterial({ map: gtex, roughness: 1, metalness: 0 }));
+    const gm = registerTint(track(new THREE.MeshStandardMaterial({ map: gtex, roughness: 1, metalness: 0 })), tints.ground, '#ffffff');
     const ground = new THREE.Mesh(track(new THREE.PlaneGeometry(11000, 11000)), gm);
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(60, 0, -230);
@@ -596,7 +839,7 @@ export function createCampus3D(root, opts) {
     });
     buckets.forEach((geoms, b) => {
       if (!geoms.length) return;
-      const m = new THREE.Mesh(track(mergeColored(geoms)), track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -(b + 1), polygonOffsetUnits: -(b + 1) })));
+      const m = new THREE.Mesh(track(mergeColored(geoms)), registerTint(track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -(b + 1), polygonOffsetUnits: -(b + 1) })), tints.park, '#ffffff'));
       m.receiveShadow = true;
       world.add(m);
     });
@@ -604,7 +847,7 @@ export function createCampus3D(root, opts) {
 
   /* ---------- дороги: белёсые улицы с тротуарами; слои разнесены по высоте + polygonOffset ---------- */
   {
-    const addLayer = (polylines, width, y, color, off) => {
+    const addLayer = (polylines, width, y, color, off, tintKey) => {
       const list = [];
       (polylines || []).forEach((r) => {
         const pts = r.points || r;
@@ -613,7 +856,7 @@ export function createCampus3D(root, opts) {
         if (g) { g.userData._col = rgbOf(color); list.push(g); }
       });
       if (!list.length) return;
-      const m = new THREE.Mesh(track(mergeColored(list)), track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -off, polygonOffsetUnits: -off })));
+      const m = new THREE.Mesh(track(mergeColored(list)), registerTint(track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -off, polygonOffsetUnits: -off })), tintKey ? tints[tintKey] : null, '#ffffff'));
       m.receiveShadow = true;
       world.add(m);
     };
@@ -633,10 +876,10 @@ export function createCampus3D(root, opts) {
     const rp = (r) => r.points || r;
     const minorRoads = (roads.minor || []).filter((r) => !dupOfBridge(rp(r)));
     const majorRoads = (roads.major || []).filter((r) => !dupOfBridge(rp(r)));
-    addLayer(minorRoads, 3.0, 0.70, '#F2F5FA', 6);
-    addLayer(majorRoads, 12.6, 0.76, '#DFE8F3', 7);   // тротуары/борт
-    addLayer(majorRoads, 8.6, 0.82, '#FFFFFF', 8);    // проезжая часть
-    addLayer(roads.rail, 2.0, 0.78, '#C4D0DF', 7);
+    addLayer(minorRoads, 3.0, 0.70, '#E6EBF2', 6, 'roadMinor');
+    addLayer(majorRoads, 12.6, 0.76, '#DCE2EA', 7, 'roadEdge');   // тротуары/борт
+    addLayer(majorRoads, 8.6, 0.82, '#F4F7FB', 8, 'road');        // проезжая часть (день — бело-серая)
+    addLayer(roads.rail, 2.0, 0.78, '#C9D0DA', 7, 'rail');
   }
 
   /* ---------- Яуза: светлая бирюза с тонким обрамлением берегов и набережными дорожками ---------- */
@@ -647,10 +890,10 @@ export function createCampus3D(root, opts) {
       const ext = (p0, p1) => { const dx = p0[0] - p1[0], dy = p0[1] - p1[1], l = Math.hypot(dx, dy) || 1; return [p0[0] + (dx / l) * 700, p0[1] + (dy / l) * 700]; };
       if (!sd) axis = [ext(axis[0], axis[1]), ...axis, ext(axis[axis.length - 1], axis[axis.length - 2])];
     }
-    const addRibbon = (pts, w, y, color, off = 2, shadow = true) => {
+    const addRibbon = (pts, w, y, color, off = 2, shadow = true, tintKey = null) => {
       const g = ribbonGeometry(pts, w, y);
       if (!g) return null;
-      const m = new THREE.Mesh(track(g), track(new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -off, polygonOffsetUnits: -off })));
+      const m = new THREE.Mesh(track(g), registerTint(track(new THREE.MeshStandardMaterial({ color, roughness: 0.72, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -off, polygonOffsetUnits: -off })), tintKey ? tints[tintKey] : null));
       if (shadow) m.receiveShadow = true;
       world.add(m); return m;
     };
@@ -658,26 +901,26 @@ export function createCampus3D(root, opts) {
     waterPolygons.forEach((poly) => {
       if (!poly || poly.length < 3) return;
       let cx = 0, cz = 0; poly.forEach((q) => { cx += q[0]; cz += q[1]; }); cx /= poly.length; cz /= poly.length;
-      const mk = (scale, y, color, off) => {
+      const mk = (scale, y, color, off, tintKey) => {
         const sh = new THREE.Shape();
         poly.forEach((q, i) => { const x = cx + (q[0] - cx) * scale, z = cz + (q[1] - cz) * scale; if (i) sh.lineTo(x, -z); else sh.moveTo(x, -z); });
         let g; try { g = new THREE.ShapeGeometry(sh); } catch (e) { return null; }
         g.rotateX(-Math.PI / 2); g.translate(0, y, 0);
-        const m = new THREE.Mesh(track(g), track(new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -off, polygonOffsetUnits: -off })));
+        const m = new THREE.Mesh(track(g), registerTint(track(new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -off, polygonOffsetUnits: -off })), tintKey ? tints[tintKey] : null));
         m.receiveShadow = true; world.add(m); return m;
       };
-      mk(1.0, 0.36, '#5CA3B3', 4);    // тёмная кромка берега
-      mk(0.972, 0.42, '#86D2D5', 5);  // вода — бирюза
+      mk(1.0, 0.36, '#3A86A2', 4, 'pondEdge');     // тёмная кромка берега
+      mk(0.972, 0.42, '#70BED6', 5, 'waterPond');  // вода — бирюза (день → #66aabd)
     });
     if (axis.length > 1) {
       // Одна непрерывная бирюзовая вода с тёмными кромками берега — без расходящихся слоёв и второго «русла»
-      addRibbon(axis, riverW, 0.46, '#86D2D5', 3, true);
-      [riverW / 2 + 0.25, -(riverW / 2 + 0.25)].forEach((off) => addRibbon(offsetLine(axis, off), 1.7, 0.53, '#4E96A8', 5, false));
+      addRibbon(axis, riverW, 0.46, '#70BED6', 3, true, 'water');
+      [riverW / 2 + 0.25, -(riverW / 2 + 0.25)].forEach((off) => addRibbon(offsetLine(axis, off), 1.7, 0.53, '#3E8AA6', 5, false, 'waterEdge'));
       // набережные пешеходные дорожки — по одной на берег, отдельно от воды (не сливаются с водой)
       [riverW / 2 + 4.9, -(riverW / 2 + 4.9)].forEach((off) => {
         const line = offsetLine(axis, off);
-        addRibbon(line, 3.2, 0.60, '#C9D8DC', 5, false);
-        addRibbon(line, 2.0, 0.63, '#FBF8EF', 6, false);
+        addRibbon(line, 3.2, 0.60, '#C9D8DC', 5, false, 'walkEdge');
+        addRibbon(line, 2.0, 0.63, '#FBF8EF', 6, false, 'walkCore');
       });
     }
     (embankments || []).forEach((em) => { /* линии набережных уже в дорогах; доп. подсветка не нужна */ });
@@ -690,7 +933,7 @@ export function createCampus3D(root, opts) {
       const yDeck = 2.0;
       const deck = ribbonGeometry(pts, w, yDeck);
       if (deck) {
-        const m = new THREE.Mesh(track(deck), track(new THREE.MeshStandardMaterial({ color: '#FCFAF5', roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 })));
+        const m = new THREE.Mesh(track(deck), registerTint(track(new THREE.MeshStandardMaterial({ color: '#FCFAF5', roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -10, polygonOffsetUnits: -10 })), tints.bridge));
         m.castShadow = true; m.receiveShadow = true; world.add(m);
       }
       // бортики/перила и лёгкая тень-подложка
@@ -699,25 +942,25 @@ export function createCampus3D(root, opts) {
       [w / 2 - 0.4, -(w / 2 - 0.4)].forEach((off) => {
         const rail = offsetLine(pts, off);
         const rg = ribbonGeometry(rail, 0.9, yDeck + 0.55);
-        if (rg) { const rm = new THREE.Mesh(track(rg), track(new THREE.MeshStandardMaterial({ color: '#EEF2F7', roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -11, polygonOffsetUnits: -11 }))); rm.castShadow = true; world.add(rm); }
+        if (rg) { const rm = new THREE.Mesh(track(rg), registerTint(track(new THREE.MeshStandardMaterial({ color: '#EEF2F7', roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -11, polygonOffsetUnits: -11 })), tints.bridgeRail)); rm.castShadow = true; world.add(rm); }
       });
       // опоры у берегов — от земли до настила
       [0, pts.length - 1].forEach((idx) => {
         const p = pts[idx];
-        const pier = new THREE.Mesh(track(new THREE.BoxGeometry(w * 0.8, yDeck, 2.2)), track(new THREE.MeshStandardMaterial({ color: '#DDE5EF', roughness: 0.9 })));
+        const pier = new THREE.Mesh(track(new THREE.BoxGeometry(w * 0.8, yDeck, 2.2)), registerTint(track(new THREE.MeshStandardMaterial({ color: '#DDE5EF', roughness: 0.9 })), tints.bridgePier));
         pier.position.set(p[0], yDeck / 2, p[1]); pier.rotation.y = Math.atan2(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1]);
         pier.castShadow = true; world.add(pier);
       });
     });
 
-    /* ---------- пешеходный мост у УЛК: way=1217994895 (.studio/nav-ref/osm.json) ----------
+    /* ---------- пешеходный мост у УЛК: way=1217994895 (данные OSM) ----------
        Профиль по спецификации: настил 4.9 м в центре (над водой и пересекающими набережными дорогами),
        плавные спуски к земле на участках за дорогами; светлые борта повторяют профиль; под настилом
        чистый пролёт над водой и проезжей частью; опоры — только на суше вне дорог. Охра. */
     {
       const w = ULK_BRIDGE.width;
       const prof = ULK_BRIDGE_PROFILE;
-      const deckMat = mats.ochre, underMat = mats.ochre_dark, edgeMat = mats.white_light, pierMat = mats.granite;
+      const deckMat = mats.ochre, underMat = mats.ochre_dark, edgeMat = mats.white_light, pierMat = mats.granite, railMat = mats.railWarm;
       const line = ulkBridgeResample(2.0); // [x, z, s, tx, tz]
       const n = line.length;
       const ys = line.map((p) => ulkBridgeDeckY(p[2]));
@@ -750,8 +993,8 @@ export function createCampus3D(root, opts) {
           wPos.push(x, y - 0.2, z, x, y + 0.58, z);
           if (i < n - 1) { const a = i * 2; tIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); wIdx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
         }
-        addStrip(tPos, tIdx, edgeMat, false);
-        addStrip(wPos, wIdx, edgeMat, false);
+        addStrip(tPos, tIdx, railMat, false);   // тёплый поручень (ночью ~#dcc292)
+        addStrip(wPos, wIdx, edgeMat, false);   // светлый борт
       });
       // 3) опоры: от земли (y=0) до низа настила; только на суше вне проезжей части; в воде и над дорогами — пролёт
       prof.pierS.forEach((s) => {
@@ -849,10 +1092,9 @@ export function createCampus3D(root, opts) {
     return { topY, baseY: y1, parapetTop: y1, plans, rise };
   }
 
-  /** Чердачный пояс из медных ламелей по контуру (под карнизом кровли). */
-  function lamellaBand(group, parts, y, h, key) {
-    const outer = parts.map((p) => ({ outer: offsetRing(normRing(p.outer), 0.55), holes: (p.holes || []).map((hh) => offsetRing(normRing(hh), 0.55)) }));
-    addMesh(group, track(wallsGeometry(outer, y, y + h, 0)), mats.copper, key, true);
+  /** Фасция под карнизом: сплошная утопленная полоса из фальца вровень со стеной (прежний вынос 0.55 убран). */
+  function friezeBand(group, parts, y, h, key, pick = true) {
+    addMesh(group, track(wallsGeometry(parts, y, y + h, 0)), matFrieze, key, pick);
   }
   /** Пропорциональное уменьшение контура (только для выпуклых контуров: ярусы Высотки). */
   function scaledPart(parts, ccx, ccz, f) {
@@ -867,15 +1109,16 @@ export function createCampus3D(root, opts) {
     const cx = (bb.x0 + bb.x1) / 2, cz = (bb.y0 + bb.y1) / 2;
     const id = b.atlasId;
     const parts = b._parts;
+    const facadeSeed = ((id * 37) % 101) / 101; // детерминированный номер здания для ночного шейдера
     let topY = 0;
     let labelY = 12;
     let roofInfo = null;
 
     const simple = ({ floors, mat, roof = 'gravel', roofOut = 0.45, ph = 0.75, rise = 0.85, band = null, labelH = null }) => {
       const Hh = floors * FLOOR_H;
-      addMesh(group, track(wallsGeometry(parts, 0, Hh, 0)), mats[mat], key);
+      addMesh(group, track(wallsGeometry(parts, 0, Hh, 0, facadeSeed)), mats[mat], key);
       let roofBase = Hh;
-      if (band) { lamellaBand(group, parts, Hh, band.h, key); roofBase = Hh + band.h; }
+      if (band) { friezeBand(group, parts, Hh, band.h, key); roofBase = Hh + band.h; }
       roofInfo = layRoof(group, parts, roofBase, { out: roofOut, ph, mat: roof, rise, key });
       topY = roofInfo.topY;
       labelY = labelH || topY + 2;
@@ -883,8 +1126,8 @@ export function createCampus3D(root, opts) {
 
     if (id === 15) {
       /* Слободской дворец: 3 этажа, кровля со внутриконтурным скосом, портик строго по фасаду к площади */
-      const Hh = 3 * FLOOR_H + 0.6;
-      addMesh(group, track(wallsGeometry(parts, 0, Hh, 0)), mats.palace, key);
+      const Hh = 3 * FLOOR_H; // ровно 3 ряда palace
+      addMesh(group, track(wallsGeometry(parts, 0, Hh, 0, facadeSeed)), mats.palace, key);
       roofInfo = layRoof(group, parts, Hh, { out: 0.55, ph: 0.9, mat: 'verdigris', rise: 1.0, key });
       topY = roofInfo.topY; labelY = topY + 2;
       const spec = porticoSpec(parts[0].outer);
@@ -941,14 +1184,14 @@ export function createCampus3D(root, opts) {
     } else if (id === 19) {
       /* Высотка: 1–8 этажи, терраса со скосом, 9–12 (74%), техуровень 13, фонарь; надстройки стоят на кровле */
       const lowH = 8 * FLOOR_H;
-      addMesh(group, track(wallsGeometry(parts, 0, lowH, 0)), mats.tower, key);
+      addMesh(group, track(wallsGeometry(parts, 0, lowH, 0, facadeSeed)), mats.tower, key);
       addMesh(group, track(parapetGeometry(parts, 5 * FLOOR_H, 5 * FLOOR_H + 0.6, 0.35)), matStone, key); // пояс на высоте крыльев
       const r1 = layRoof(group, parts, lowH, { out: 0.55, ph: 0.85, mat: 'gravel', rise: 0.7, key });
       const up = scaledPart(parts, cx, cz, 0.74);
-      const upH = 4 * FLOOR_H - 0.8;
+      const upH = 4 * FLOOR_H; // верхний ярус — ровно 4 ряда tower
       const upBase = r1.topY; // 9–12 этажи начинаются прямо с кровли террасы
       const upWallTop = upBase + upH;
-      addMesh(group, track(wallsGeometry(up, upBase, upWallTop, 0)), mats.tower, key);
+      addMesh(group, track(wallsGeometry(up, upBase, upWallTop, 0, (facadeSeed + 0.37) % 1)), mats.tower, key);
       const r2 = layRoof(group, up, upWallTop, { out: 0.65, ph: 0.9, mat: 'zinc', rise: 0.8, key });
       const tech = scaledPart(parts, cx, cz, 0.52);
       const techBase = r2.topY;
@@ -975,10 +1218,10 @@ export function createCampus3D(root, opts) {
         group.add(pg); pg.traverse((o) => { if (o.isMesh) { o.userData.key = key; pickables.push(o); } });
       }
     } else if (id === 20) {
-      /* УЛК: низ 3 этажа (контур OSM); выше — пластина вдоль оси (358,−554)→(525,−710), ширина ~17 м;
-         две трапециевидные лестничные башни, белая торцовая стена на опорах, низкий полукруглый зал */
+      /* УЛК: низ 3 ряда ulk (контур OSM); выше — пластина вдоль оси (358,−554)→(525,−710), ширина ~17 м, ровно 9 рядов;
+         фасция из фальца вровень со стеной; две лестничные башни, белая торцовая стена на опорах, низкий полукруглый зал */
       const lowH = 3 * FLOOR_H;
-      addMesh(group, track(wallsGeometry(parts, 0, lowH, 0)), mats.ulk, key);
+      addMesh(group, track(wallsGeometry(parts, 0, lowH, 0, facadeSeed)), mats.ulk, key);
       const lowRoof = layRoof(group, parts, lowH, { out: 0.5, ph: 0.8, mat: 'gravel', rise: 0.7, key });
       const A = [358, -554], B = [525, -710];
       const dx = B[0] - A[0], dz = B[1] - A[1];
@@ -991,10 +1234,10 @@ export function createCampus3D(root, opts) {
       const half = 8.5;
       const plateT0 = 0.012, plateT1 = 0.985;
       const platePart = lpoly([[plateT0, -half], [plateT1, -half], [plateT1, half], [plateT0, half]]);
-      const plateY0 = lowRoof.topY, plateWallH = 9 * FLOOR_H - 1.2; // пластина стоит на кровле низкого объёма
+      const plateY0 = lowRoof.topY, plateWallH = 9 * FLOOR_H; // пластина стоит на кровле низкого объёма: ровно 9 рядов
       const plateWallTop = plateY0 + plateWallH;
-      addMesh(group, track(wallsGeometry([platePart], plateY0, plateWallTop, 0)), mats.ulk, key);
-      lamellaBand(group, [platePart], plateWallTop, 1.5, key);
+      addMesh(group, track(wallsGeometry([platePart], plateY0, plateWallTop, 0, (facadeSeed + 0.21) % 1)), mats.ulk, key);
+      friezeBand(group, [platePart], plateWallTop, 1.5, key);
       const plateRoof = layRoof(group, [platePart], plateWallTop + 1.5, { out: 0.4, ph: 0.75, mat: 'zinc', rise: 0.8, key });
       topY = plateRoof.topY;
       labelY = topY + 2;
@@ -1006,8 +1249,8 @@ export function createCampus3D(root, opts) {
         const t0o = tc - wOut / (2 * L), t1o = tc + wOut / (2 * L);
         const sIn = -half - 0.05, sOut = -half - depth;
         const trap = lpoly([[t0, sIn], [t1, sIn], [t1o, sOut], [t0o, sOut]]);
-        const tTop = plateWallTop + 2.6;
-        addMesh(group, track(wallsGeometry([trap], 0, tTop, 0)), mats.ulk, key);
+        const tTop = Math.ceil((plateWallTop + 2.6) / FLOOR_H) * FLOOR_H; // целое число рядов (14) — без резаных окон
+        addMesh(group, track(wallsGeometry([trap], 0, tTop, 0, (facadeSeed + 0.53) % 1)), mats.ulk, key);
         layRoof(group, [trap], tTop, { out: 0.35, ph: 0.7, mat: 'zinc', rise: 0.7, key });
       });
       // белая торцовая стена на опорах со стороны Госпитального моста (юго-западный конец)
@@ -1020,18 +1263,24 @@ export function createCampus3D(root, opts) {
           addMesh(group, track(wallsGeometry([col], 0, plateY0, 0)), matStone, key);
         });
       }
-      // низкий полукруглый зрительный зал на юго-востоке (на земле)
+      // низкий полукруглый зрительный зал на юго-востоке (на земле): 2 целых ряда стекла (7 м)
       {
-        const hallR = 9.2, hallH = 7.4;
+        const hallR = 9.2, hallH = 2 * FLOOR_H;
         const [hx, hz] = LW(0.46, 38.6);
-        const hall = new THREE.Mesh(track(new THREE.CylinderGeometry(hallR, hallR, hallH, 26, 1, false, 0, Math.PI)), mats.glass);
+        const hallGeo = track(new THREE.CylinderGeometry(hallR, hallR, hallH, 26, 1, false, 0, Math.PI));
+        { const uv = hallGeo.attributes.uv; const arc = Math.PI * hallR;
+          for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (arc / TILE), 0.5 + 0.5 * uv.getY(i));
+          uv.needsUpdate = true; }
+        const hall = new THREE.Mesh(hallGeo, mats.glass);
         hall.position.set(hx, hallH / 2, hz); hall.rotation.y = yawP - Math.PI / 2;
         hall.castShadow = true; hall.receiveShadow = true; hall.userData.key = key; group.add(hall); pickables.push(hall);
       }
     } else if (id === 21) {
-      simple({ floors: 5, mat: 'arcade', roofOut: 0.5, roof: 'gravel', rise: 0.85 });
+      /* Северное крыло ГУК: arcade, 5 рядов (17.5 м), кровля zinc */
+      simple({ floors: 5, mat: 'arcade', roofOut: 0.5, roof: 'zinc', rise: 0.85 });
     } else if (id === 22) {
-      simple({ floors: 6, mat: 'arcade', roofOut: 0.5, roof: 'gravel', rise: 0.85 });
+      /* Южное крыло ГУК: arcade, 6 рядов (21 м), кровля zinc */
+      simple({ floors: 6, mat: 'arcade', roofOut: 0.5, roof: 'zinc', rise: 0.85 });
     } else if (id === 17) {
       /* Дом физики · Клубный корпус (стр. 2) — часть ГУК: отдельный объём не рисуем,
          при выборе показываем плоскую голубую подсветку по кровле Северного крыла. */
@@ -1048,39 +1297,41 @@ export function createCampus3D(root, opts) {
       const lInset = insetRing(parts[0].outer, 1.6);
       const lsc = lInset ? [{ outer: lInset, holes: [] }] : scaledPart(parts, cx, cz, 0.5);
       const lb = topY;
-      addMesh(group, track(wallsGeometry(lsc, lb, lb + 2.6, 0)), mats.glass, key);
+      addMesh(group, track(wallsGeometry(lsc, lb, lb + 2.6, 0, (facadeSeed + 0.71) % 1)), mats.glass, key);
       const lr = layRoof(group, lsc, lb + 2.6, { out: 0.22, ph: 0.35, mat: 'zinc', rise: 0.5, key });
       topY = lr.topY; labelY = topY + 2;
     } else if (id === 8) {
-      simple({ floors: 5, mat: 'palace', roofOut: 0.5, roof: 'gravel', rise: 0.9 });
+      simple({ floors: 5, mat: 'civic', roofOut: 0.5, roof: 'gravel', rise: 0.9 });
     } else if (id === 13) {
       simple({ floors: 2, mat: 'brick', roofOut: 0.35, roof: 'gravel' });
     } else if (id === 14) {
-      simple({ floors: 2, mat: 'arcade', roofOut: 0.35, roof: 'gravel' });
+      simple({ floors: 2, mat: 'civic', roofOut: 0.35, roof: 'gravel' });
     } else if (id === 12) {
-      simple({ floors: 6, mat: 'tower', roofOut: 0.5, roof: 'gravel' });
+      simple({ floors: 6, mat: 'arcade', roofOut: 0.5, roof: 'gravel' });
     } else if (id === 7) {
-      simple({ floors: 8, mat: 'arcade', roofOut: 0.5, roof: 'gravel', band: { h: 2.0 } });
+      /* 8 рядов stone (28 м); прежний пояс-решётка убран */
+      simple({ floors: 8, mat: 'stone', roofOut: 0.5, roof: 'gravel' });
     } else if (id === 18) {
-      simple({ floors: 3, mat: 'arcade', roofOut: 0.45, roof: 'gravel' });
+      simple({ floors: 3, mat: 'ulk', roofOut: 0.45, roof: 'gravel' });
     } else if (id === 45) {
       simple({ floors: 5, mat: 'glass', roofOut: 0.5, roof: 'zinc', band: { h: 2.2 } });
     } else if (id === 47) {
-      simple({ floors: 5, mat: 'tower', roofOut: 0.5, roof: 'zinc', band: { h: 2.4 } });
+      simple({ floors: 5, mat: 'quantum', roofOut: 0.5, roof: 'zinc', band: { h: 2.4 } });
     } else if (id === 38) {
-      simple({ floors: 4, mat: 'arcade', roofOut: 0.45, roof: 'gravel', band: { h: 2.4 } });
+      /* 3 ряда lab (10.5 м), кровля zinc; пояса нет */
+      simple({ floors: 3, mat: 'lab', roofOut: 0.45, roof: 'zinc' });
     } else if (id === 39) {
-      simple({ floors: 5, mat: 'glass', roofOut: 0.5, roof: 'zinc', band: { h: 2.0 } });
+      simple({ floors: 6, mat: 'slab', roofOut: 0.5, roof: 'zinc', band: { h: 2.0 } });
     } else if (id === 37) {
-      simple({ floors: 2, mat: 'brick', roofOut: 0.45, roof: 'verdigris', rise: 0.9 });
+      simple({ floors: 2, mat: 'civic', roofOut: 0.45, roof: 'verdigris', rise: 0.9 });
     } else if (id === 28) {
-      simple({ floors: 4, mat: 'glass', roofOut: 0.45, roof: 'zinc', band: { h: 2.0 } });
+      simple({ floors: 4, mat: 'amber', roofOut: 0.45, roof: 'zinc', band: { h: 2.0 } });
     } else if (id === 29) {
-      simple({ floors: 5, mat: 'arcade', roofOut: 0.45, roof: 'gravel', band: { h: 1.8 } });
+      simple({ floors: 5, mat: 'slab', roofOut: 0.45, roof: 'gravel', band: { h: 1.8 } });
     } else if (id === 11) {
-      simple({ floors: 5, mat: 'palace', roofOut: 0.45, roof: 'zinc' });
+      simple({ floors: 5, mat: 'civic', roofOut: 0.45, roof: 'zinc' });
     } else if (id === 10) {
-      simple({ floors: 3, mat: 'arcade', roofOut: 0.4, roof: 'gravel' });
+      simple({ floors: 3, mat: 'civic', roofOut: 0.4, roof: 'gravel' });
     } else {
       simple({ floors: Math.max(2, Math.round((b.height || 14) / FLOOR_H)), mat: 'arcade', roofOut: 0.4, roof: 'gravel' });
     }
@@ -1282,8 +1533,17 @@ export function createCampus3D(root, opts) {
     ULK_BRIDGE.points.forEach((p) => bridgePts.push(p));
     const nearBridge = (x, z, r) => bridgePts.some((p) => Math.hypot(x - p[0], z - p[1]) < r);
     const waterBlocked = (x, z) => waterPolygons.some((poly) => poly && poly.length >= 3 && inPoly(x, z, poly));
-    const okGround = (x, z, minRiver) => clearOfBuildings(x, z) && !waterBlocked(x, z) && !yardBlocksTree(x, z) && riverDist(x, z) > (minRiver != null ? minRiver : riverW / 2 + 8) && roadDist(x, z) > 6.5;
-    const list = trees.map((t) => ({ x: t.x, z: t.z, r: t.r || 4.6, tone: t.tone }));
+    // Исключения посадки: площадь перед порталом Высотки (вдоль фасада ±22 м от 51.9,27.15 и наружу до +21 м по нормали .926,.378)
+    // и двор под мембраной r<23 вокруг (−207,−94) — там остаётся только заданный дуб.
+    const portalForecourt = (x, z) => {
+      const dx = x - 51.9, dz = z - 27.15;
+      const along = dx * -0.378 + dz * 0.926;
+      const out = dx * 0.926 + dz * 0.378;
+      return Math.abs(along) <= 22 && out >= -2 && out <= 21;
+    };
+    const membraneCourt = (x, z) => Math.hypot(x + 207, z + 94) < 23;
+    const okGround = (x, z, minRiver) => clearOfBuildings(x, z) && !waterBlocked(x, z) && !yardBlocksTree(x, z) && !portalForecourt(x, z) && !membraneCourt(x, z) && riverDist(x, z) > (minRiver != null ? minRiver : riverW / 2 + 8) && roadDist(x, z) > 6.5;
+    const list = trees.filter((t) => { const z = t.y != null ? t.y : t.z; return !portalForecourt(t.x, z) && !membraneCourt(t.x, z); }).map((t) => ({ x: t.x, z: t.y != null ? t.y : t.z, r: t.r || 4.6, tone: t.tone }));
     const tooClose = (x, z, min) => { for (const t of list) if (Math.hypot(t.x - x, t.z - z) < (min || 5.2)) return true; return false; };
     const addT = (x, z, r, tone) => list.push({ x, z, r, tone });
     const pickTone = () => ['a', 'b', 'c', 'd'][Math.floor(rT() * 4)];
@@ -1338,9 +1598,9 @@ export function createCampus3D(root, opts) {
     if (list.length) {
       const blobsPer = 3;
       const trunkGeo = track(new THREE.CylinderGeometry(0.42, 0.62, 2.6, 6));
-      const trunkMat = track(new THREE.MeshStandardMaterial({ color: 0x9B8872, roughness: 0.95 }));
+      const trunkMat = registerTint(track(new THREE.MeshStandardMaterial({ color: 0x9B8872, roughness: 0.95 })), tints.trunk);
       const crownGeo = track(new THREE.IcosahedronGeometry(1, 1));
-      const crownMat = track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, flatShading: true }));
+      const crownMat = registerTint(track(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, metalness: 0, flatShading: true })), tints.crown, '#ffffff');
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
       const crowns = new THREE.InstancedMesh(crownGeo, crownMat, list.length * blobsPer);
       trunks.castShadow = true; crowns.castShadow = true; crowns.receiveShadow = true;
@@ -1375,67 +1635,66 @@ export function createCampus3D(root, opts) {
     }
   }
 
-  /* ---------- центральный кластер: белый мембранный купол над амфитеатром (центр ≈ (−211,−95), R ≈ 28 м) ---------- */
+  /* ---------- центральный кластер: амфитеатр и заданный дуб (центр −207,−94); старый полушар-купол со спицами не рендерим (декор — river/astra.bin) ---------- */
   {
-    const dx = -211, dz = -95, R = 28, baseY = 2.6, rise = 15.5;
-    const domeMat = track(new THREE.MeshStandardMaterial({ color: 0xFFFFFF, transparent: true, opacity: 0.66, roughness: 0.16, metalness: 0.0, emissive: 0x9fbfe6, emissiveIntensity: 0.22, side: THREE.DoubleSide, depthWrite: false }));
-    const dome = new THREE.Mesh(track(new THREE.SphereGeometry(R, 44, 20, 0, Math.PI * 2, 0, Math.PI / 2)), domeMat);
-    dome.scale.y = rise / R;
-    dome.position.set(dx, baseY, dz);
-    dome.renderOrder = 2;
-    world.add(dome);
-    // радиальные рёбра + кольца (чуть темнее мембраны, рисуются поверх купола)
-    const ribMat = track(new THREE.MeshBasicMaterial({ color: 0x6F92BE, transparent: true, opacity: 0.92, depthWrite: false }));
-    const ribGeo = track(new THREE.CylinderGeometry(1, 1, 1, 5));
-    const apex = new THREE.Vector3(dx, baseY + rise, dz);
-    for (let k = 0; k < 20; k++) {
-      const a = (k / 20) * Math.PI * 2;
-      const rim = new THREE.Vector3(dx + Math.cos(a) * (R + 0.12), baseY, dz + Math.sin(a) * (R + 0.12));
-      const mid = new THREE.Vector3(dx + Math.cos(a) * R * 0.72, baseY + rise * Math.sqrt(1 - 0.72 * 0.72) + 0.05, dz + Math.sin(a) * R * 0.72);
-      [[apex, mid], [mid, rim]].forEach(([p0, p1]) => {
-        const len = p0.distanceTo(p1);
-        const rib = new THREE.Mesh(ribGeo, ribMat);
-        rib.scale.set(0.22, len, 0.22);
-        rib.position.copy(p0).add(p1).multiplyScalar(0.5);
-        rib.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), p1.clone().sub(p0).normalize());
-        rib.renderOrder = 3;
-        world.add(rib);
-      });
-    }
-    [0.5, 0.8].forEach((f) => {
-      const ring = new THREE.Mesh(track(new THREE.TorusGeometry(R * f, 0.24, 6, 44)), ribMat);
-      ring.rotation.x = Math.PI / 2; ring.position.set(dx, baseY + rise * Math.sqrt(1 - f * f), dz);
-      ring.renderOrder = 3;
-      world.add(ring);
-    });
-    const baseRing = new THREE.Mesh(track(new THREE.TorusGeometry(R, 0.34, 6, 48)), track(new THREE.MeshStandardMaterial({ color: 0xF2F7FD, roughness: 0.5, metalness: 0.1 })));
-    baseRing.rotation.x = Math.PI / 2; baseRing.position.set(dx, baseY, dz); baseRing.castShadow = true; world.add(baseRing);
-    // амфитеатр под куполом (низкие кольца) + дерево
+    const dx = -207, dz = -94;
+    // амфитеатр (низкие кольца)
     [[17, 1.6], [11, 2.6], [5.5, 3.4]].forEach(([rr, hh]) => {
       const st = new THREE.Mesh(track(new THREE.CylinderGeometry(rr, rr + 0.6, 1.0, 28)), matStone);
       st.position.set(dx, hh - 0.5, dz); st.receiveShadow = true; st.castShadow = true; world.add(st);
     });
+    // дуб: крона диаметром ≈10 м (радиус ≈5 м), ствол из чаши амфитеатра
     {
-      const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.7, 0.9, 5, 7)), track(new THREE.MeshStandardMaterial({ color: 0x9B8872, roughness: 0.95 })));
-      trunk.position.set(dx, 4.2 + 2.5, dz); world.add(trunk);
-      const cMat = track(new THREE.MeshStandardMaterial({ color: 0x6FAE7E, roughness: 0.95, flatShading: true }));
-      const cGeo = track(new THREE.IcosahedronGeometry(4.6, 1));
-      [[0, 11.6, 0, 1], [3.1, 10.6, 1.6, 0.62], [-2.8, 10.7, -1.9, 0.6]].forEach(([ox, oy, oz, sc]) => {
-        const c = new THREE.Mesh(cGeo, cMat); c.position.set(dx + ox, oy, dz + oz); c.scale.setScalar(sc); c.castShadow = true; world.add(c);
+      const oakTrunkMat = registerTint(track(new THREE.MeshStandardMaterial({ color: 0x9B8872, roughness: 0.95 })), tints.trunk);
+      const trunk = new THREE.Mesh(track(new THREE.CylinderGeometry(0.7, 0.9, 5, 7)), oakTrunkMat);
+      trunk.position.set(dx, 4.2 + 2.5, dz); trunk.castShadow = true; world.add(trunk);
+      const cMat = registerTint(track(new THREE.MeshStandardMaterial({ color: 0x6FAE7E, roughness: 0.95, flatShading: true })), tints.oak);
+      const cGeo = track(new THREE.IcosahedronGeometry(1, 1));
+      [[0, 10.3, 0, 4.4], [2.6, 9.4, 1.4, 2.5], [-2.4, 9.5, -1.5, 2.4], [0.3, 11.8, -0.6, 2.3]].forEach(([ox, oy, oz, rr]) => {
+        const c = new THREE.Mesh(cGeo, cMat); c.position.set(dx + ox, oy, dz + oz); c.scale.set(rr, rr * 0.88, rr); c.castShadow = true; world.add(c);
       });
     }
   }
 
-  /* ---------- контекстные кварталы OSM: почти белые, разные высоты ---------- */
+  /* ---------- контекстные кварталы OSM: тише кампуса; 4 соседних корпуса (glass+zinc) и 2 общежития (stone+zinc) — по ТЗ ---------- */
   {
     const wallCols = ['#F6F7FA', '#F1F3F7', '#F8F8F6', '#F3F5F9', '#F7F6F3', '#EEF1F6'];
     const wallGeoms = [];
     const roofGeoms = [];
     const r = rng(4242);
+    const ctxGroup = new THREE.Group();
+    ctxGroup.name = 'context-special';
+    world.add(ctxGroup);
+    // Особые объёмы контекста (не pickable, без подписей): 4 объёма у кольца — учебные (glass, редкий свет ~20%), общежития — без свечения (stone).
+    const SPECIAL_CTX = {
+      'Bauman Digital World': { kind: 'ring', floors: 5, frieze: 2.2 },
+      'Цифровое материаловедение': { kind: 'ring', floors: 5, frieze: 2.2 },
+      'Зелёные технологии': { kind: 'ring', floors: 5, frieze: 2.2 },
+      'Федеральный испытательный центр': { kind: 'ring', floors: 5, frieze: 2.2 },
+    };
+    const nearXZ = (pt, x, z, eps = 0.25) => Math.abs(pt[0] - x) <= eps && Math.abs(pt[1] - z) <= eps;
+    const isFalseYard = (poly) => nearXZ(poly[0], -241.3, -97.2);          // ложное здание OSM: внутренний двор под кольцом
+    const isOldDorm = (poly) => nearXZ(poly[0], 127.2, -494.7) || nearXZ(poly[0], 192.3, -476.2); // башни старых общежитий у 18
+    const specialCtxStats = { built: 0, dorms: 0, skippedYard: 0 };
+    const buildSpecialCtx = (poly, holes, spec) => {
+      const partsC = [{ outer: poly, holes: holes || [] }];
+      const Hh = spec.floors * FLOOR_H;
+      const mat = spec.kind === 'ring' ? ctxRingGlass : ctxDormStone;   // кольцо: учебные (свет редко); общежития: контекст без свечения
+      const seed = (((poly[0][0] * 0.713 + poly[0][1] * 0.291) % 1) + 1) % 1;
+      addMesh(ctxGroup, track(wallsGeometry(partsC, 0, Hh, 0, seed)), mat, null, false);
+      let roofBase = Hh;
+      if (spec.frieze) { friezeBand(ctxGroup, partsC, Hh, spec.frieze, null, false); roofBase += spec.frieze; }
+      // Кровля как у 45: парапет + плоская zinc со скосом (ph 0.75 + rise 0.80 = 1.55 м).
+      layRoof(ctxGroup, partsC, roofBase, { out: 0.5, ph: 0.75, mat: 'zinc', rise: 0.8, key: null, pick: false });
+    };
     (osm.buildings || []).forEach((b, idx) => {
       const poly = (b.poly || b.outer || []).map((p) => [p[0], p[1]]);
       if (poly.length < 3) return;
       if (isGatehouseContextPolygon(poly)) return; // домики проходных строим отдельно, окружением не дублируем
+      if (isFalseYard(poly)) { specialCtxStats.skippedYard++; return; } // фильтр ложного здания OSM
+      const nm = b.name || '';
+      if (SPECIAL_CTX[nm]) { buildSpecialCtx(poly, b.holes, SPECIAL_CTX[nm]); specialCtxStats.built++; return; }
+      if (isOldDorm(poly)) { buildSpecialCtx(poly, b.holes, { kind: 'dorm', floors: 16, frieze: 0 }); specialCtxStats.dorms++; return; }
       const levels = b.levels || 0;
       const h = clamp(b.height || (levels ? levels * 3.1 : 8 + r() * 7.5), 5, 30);
       const part = { outer: poly, holes: b.holes || [] };
@@ -1444,23 +1703,98 @@ export function createCampus3D(root, opts) {
         wg.userData._col = rgbOf(wallCols[idx % wallCols.length]);
         wallGeoms.push(wg);
         const rg = roofGeometry([part], h + 0.02);
-        if (rg) { rg.userData._col = rgbOf('#FCFCFA'); roofGeoms.push(rg); }
+        if (rg) { rg.userData._col = rgbOf('#E9F3FC'); roofGeoms.push(rg); }   // день → ~#d5dadf, не белый
       } catch (e) { /* noop */ }
     });
     if (wallGeoms.length) {
-      const wm = new THREE.Mesh(track(mergeColored(wallGeoms)), track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })));
+      const ctxWallMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide, emissive: new THREE.Color(THEME_TONE.contextWallEmissive), emissiveIntensity: 0 }));
+      themeEmissive.push({ m: ctxWallMat, day: 0, night: 1 }); // фоновые стены: мягкая ночная подсветка #19293c
+      const wm = new THREE.Mesh(track(mergeColored(wallGeoms)), registerTint(ctxWallMat, tints.contextWall, '#ffffff'));
       wm.castShadow = true; wm.receiveShadow = true; world.add(wm);
-      const rm = new THREE.Mesh(track(mergeColored(roofGeoms)), track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })));
+      const rm = new THREE.Mesh(track(mergeColored(roofGeoms)), registerTint(track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, side: THREE.DoubleSide })), tints.contextRoof, '#ffffff'));
       rm.receiveShadow = true; world.add(rm);
     }
+    world.userData.contextSpecial = specialCtxStats;
   }
+
+  /* ---------- декор river/astra.bin: статичные буферы по типам, без кликов, BVH и пересборки в кадрах ---------- */
+  const decor = { group: null, abort: null, loaded: false, error: null, parsed: null };
+  const DECOR_T = THEME_TONE.decor;
+  function decorEmissiveCode(type) {
+    if (type === 0) return `\ttotalEmissiveRadiance += vColor.rgb * vec3(1.06, 1.0, 0.92) * (${DECOR_T.matte.toFixed(2)} * uNight);`;
+    if (type === 1) return `\ttotalEmissiveRadiance += vColor.rgb * vec3(1.10, 1.0, 0.86) * (${DECOR_T.metal.toFixed(2)} * uNight);`;
+    if (type === 2) return '\ttotalEmissiveRadiance += vColor.rgb * (0.06 * uNight);';
+    if (type === 3) return `\t{ vec3 gc = mix(vColor.rgb, vec3(1.0, 0.86, 0.62), 0.22); totalEmissiveRadiance += mix(gc, vColor.rgb, uNight) * mix(${DECOR_T.glowDay.toFixed(2)}, ${DECOR_T.glowNight.toFixed(2)}, uNight); }`;
+    // тип 4: перламутровая мембрана — складки дифференцированы по мировой нормали, ночью холодное белое в меру
+    return `\t{ float fold = smoothstep(-0.55, 0.90, dot(normalize(vC3dNW), normalize(vec3(0.35, 0.85, 0.40)))); totalEmissiveRadiance += vec3(${DECOR_T.membraneCol.map((v) => v.toFixed(2)).join(', ')}) * mix(${DECOR_T.membraneDay.toFixed(2)}, ${DECOR_T.membraneNight.toFixed(2)}, uNight) * (0.50 + 0.85 * fold); }`;
+  }
+  function makeDecorMat(type) {
+    const P = type === 4 ? { roughness: 0.34, metalness: 0.04 }
+      : type === 3 ? { roughness: 0.62, metalness: 0.0 }
+      : type === 1 ? { roughness: 0.36, metalness: 0.72 }
+      : type === 2 ? { roughness: 0.15, metalness: 0.34 }
+      : { roughness: 0.92, metalness: 0.0 };
+    const m = track(new THREE.MeshStandardMaterial({ vertexColors: true, color: 0xffffff, roughness: P.roughness, metalness: P.metalness, side: THREE.DoubleSide }));
+    const code = decorEmissiveCode(type);
+    m.onBeforeCompile = (shader) => {
+      shader.uniforms.uNight = U.uNight;
+      shader.vertexShader = 'varying vec3 vC3dNW;\n' + shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n  vC3dNW = normalize(mat3(modelMatrix) * objectNormal);');
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform float uNight;\nvarying vec3 vC3dNW;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n' + code);
+    };
+    m.customProgramCacheKey = () => `c3d-decor-v2-${type}`;
+    m.name = `decor:${ASTRA_TYPES[type] || 'matte'}`;
+    if (type <= 2) registerTint(m, tints.decor, '#ffffff');
+    return m;
+  }
+  function buildAstraDecor(parsed) {
+    const group = new THREE.Group();
+    group.name = 'astra-decor';
+    parsed.groups.forEach((g) => {
+      if (!g.vertices) return;
+      const geo = track(new THREE.BufferGeometry());
+      geo.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(g.colors, 3));
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, makeDecorMat(g.type));
+      mesh.castShadow = g.type <= 2;
+      mesh.receiveShadow = true;
+      mesh.userData.decor = true;     // в pickables не добавляется: декор не перехватывает клики
+      group.add(mesh);
+    });
+    return group;
+  }
+  function loadAstraDecor() {
+    if (typeof fetch !== 'function' || typeof AbortController === 'undefined') { decor.error = 'no-fetch'; return; }
+    const ctrl = new AbortController();
+    decor.abort = ctrl;
+    fetch(`${MAT_BASE}${ASTRA_PATH}`, { signal: ctrl.signal })
+      .then((res) => { if (!res.ok) throw new Error('HTTP ' + res.status); return res.arrayBuffer(); })
+      .then((buf) => {
+        if (destroyed) return;
+        const parsed = parseAstraMesh(buf);
+        const group = buildAstraDecor(parsed);
+        decor.group = group; decor.loaded = true; decor.error = null;
+        decor.parsed = { quads: parsed.count, triangles: parsed.triangles, skipped: parsed.skipped, unknown: parsed.unknown, bounds: parsed.bounds, types: parsed.groups.map((g) => g.vertices / 6) };
+        world.add(group);
+        renderer.shadowMap.needsUpdate = true;   // новый кастер — один пересчёт тени
+        requestRender();
+      })
+      .catch((err) => {
+        if (destroyed) return;
+        decor.error = err && err.name === 'AbortError' ? 'aborted' : String((err && err.message) || err);
+      });
+  }
+  loadAstraDecor();
 
   /* ---------- выделение: мягкая подложка под корпусом; Дом физики — подсветка по кровле крыла ---------- */
   let selectedKey = null;
   let selectedGate = null;
   let selGroup = null;
   function markGateLabels() {
-    labelsEl.querySelectorAll('.c3d-gate').forEach((b) => b.classList.toggle('is-selected', b.dataset.gate === selectedGate));
+    labelsEl.querySelectorAll('.c3d-gate[data-gate]').forEach((b) => b.classList.toggle('is-selected', b.dataset.gate === selectedGate));
   }
   function selectGate(id) {
     const k = id && GATES[id] ? id : null;
@@ -1578,6 +1912,7 @@ export function createCampus3D(root, opts) {
   const _ray = new THREE.Raycaster();
   const _rd = new THREE.Vector3();
   function anchorFor(def) {
+    if (def.entrance) return entranceGroundPoint(def.entrance.campusPoint, GROUND_Y);
     if (def.group) {
       // ГУК: якорь ВЫШЕ башни Высотки (над фонарём), чтобы метка не пряталась за объёмом
       const tower = byKey.get('atlas:19') || buildings[0];
@@ -1600,7 +1935,14 @@ export function createCampus3D(root, opts) {
       if (!anchor) return;
       const btn = document.createElement('button');
       btn.type = 'button';
-      if (def.gate) {
+      if (def.entrance) {
+        // Существующий класс кнопки + data-entrance (не gate): стили заданы программно в ENTRANCE_C3D_CSS.
+        btn.className = 'c3d-gate';
+        btn.dataset.entrance = def.entrance.id;
+        btn.textContent = def.text;
+        btn.setAttribute('aria-label', def.text);
+        btn.addEventListener('click', (e) => { e.stopPropagation(); if (opts.onEntrance) opts.onEntrance(def.entrance.id); });
+      } else if (def.gate) {
         btn.className = 'c3d-gate' + (def.sub ? ' c3d-gate--two' : '');
         btn.dataset.gate = def.gate;
         if (def.sub) {
@@ -1619,12 +1961,20 @@ export function createCampus3D(root, opts) {
       }
       btn.style.display = 'inline-flex'; btn.style.visibility = 'hidden'; btn.style.left = '-9999px'; btn.style.top = '0px';
       labelsEl.appendChild(btn);
-      const w = btn.offsetWidth || 60, h = btn.offsetHeight || 24;
+      const fallback = def.entrance ? entranceLabelSize(def.text) : { w: 60, h: 24 };
+      const w = btn.offsetWidth || fallback.w, h = btn.offsetHeight || fallback.h;
       btn.style.display = 'none'; btn.style.visibility = '';
       labelNodes.push({ def, el: btn, anchor, w, h });
     };
     GATE_LABELS.forEach((g) => add({ gate: g.id, text: g.text, sub: g.id === 'gate:portal' ? 'со стороны Яузы' : null }));
     LABELS.forEach((def) => add(def));
+    // Входы УЛК: только при выбранном корпусе atlasId 20; в других состояниях узлов нет вовсе.
+    const selRec = selectedKey && selectedKey !== 'group:guk' ? byKey.get(selectedKey) : null;
+    if (selRec && isUlkAtlasId(selRec.atlasId)) {
+      readEntrances(opts.getEntrances).forEach((ent, i) => add({
+        entrance: ent, id: entranceLayoutId(ent.id), idx: i, text: ent.text,
+      }));
+    }
   }
   function updateLabels() {
     if (!labelNodes.length) return;
@@ -1639,6 +1989,14 @@ export function createCampus3D(root, opts) {
     const items = [];
     for (const ln of labelNodes) {
       const { def, anchor, el, w, h } = ln;
+      if (def.entrance) {
+        const pr = projectPoint(cur, vp, FOV, anchor);
+        if (!pr.ok || pr.x < vp.x0 - 36 || pr.x > vp.x1 + 36 || pr.y < vp.y0 - 36 || pr.y > vp.y1 + 36) { el.style.display = 'none'; continue; }
+        const item = makeEntranceLayoutItem(def.entrance, def.idx, pr.x, pr.y);
+        item.w = w; item.h = h;
+        items.push({ ...item, ln });
+        continue;
+      }
       if (def.gate) {
         const pr = projectPoint(cur, vp, FOV, anchor);
         let show = false;
@@ -1703,12 +2061,14 @@ export function createCampus3D(root, opts) {
       const ln = it.ln, def = ln.def;
       const pos = placed.get(it.id);
       if (!pos) { ln.el.style.display = 'none'; continue; }
-      ln.el.style.display = def.gate ? 'inline-flex' : 'block';
-      ln.el.style.left = `${Math.round(pos.x)}px`;
-      ln.el.style.top = `${Math.round(pos.y)}px`;
+      ln.el.style.display = (def.gate || def.entrance) ? 'inline-flex' : 'block';
+      const left = Math.round(pos.x), top = Math.round(pos.y);
+      ln.el.style.left = `${left}px`;
+      ln.el.style.top = `${top}px`;
       if (def.gate) ln.el.classList.toggle('is-selected', selectedGate === def.gate);
       const ax = it.ax, ay = it.ay;
-      const [px, py] = leaderAnchor({ x: pos.x, y: pos.y, w: pos.w, h: pos.h }, ax, ay);
+      const geomRect = def.entrance ? { x: left, y: top, w: pos.w, h: pos.h } : { x: pos.x, y: pos.y, w: pos.w, h: pos.h };
+      const [px, py] = leaderAnchor(geomRect, ax, ay);
       const dist = Math.hypot(ax - px, ay - py);
       const ux = dist > 0.001 ? (ax - px) / dist : 0, uy = dist > 0.001 ? (ay - py) / dist : 0;
       if (def.gate) {
@@ -1718,6 +2078,16 @@ export function createCampus3D(root, opts) {
         svg('circle', { cx: ax.toFixed(1), cy: ay.toFixed(1), r: 5.2, fill: '#fff', stroke: '#255ff5', 'stroke-width': 2 });
         svg('circle', { cx: ax.toFixed(1), cy: ay.toFixed(1), r: 1.6, fill: '#255ff5' });
         if (dist > 8) svg('circle', { cx: px.toFixed(1), cy: py.toFixed(1), r: 2.4, fill: '#255ff5', stroke: '#fff', 'stroke-width': 1.1 });
+      } else if (def.entrance) {
+        // выноска входа УЛК: короткий указатель от плашки, тонкая линия к основанию, синяя точка с белым ободком
+        const geo = entranceLeaderGeometry(geomRect, ax, ay);
+        if (geo.hasLine) {
+          svg('line', { x1: geo.lineX1.toFixed(1), y1: geo.lineY1.toFixed(1), x2: geo.lineX2.toFixed(1), y2: geo.lineY2.toFixed(1), stroke: ENTRANCE_COLORS.white, 'stroke-width': 3, 'stroke-linecap': 'round', opacity: 0.86 });
+          svg('line', { x1: geo.lineX1.toFixed(1), y1: geo.lineY1.toFixed(1), x2: geo.lineX2.toFixed(1), y2: geo.lineY2.toFixed(1), stroke: ENTRANCE_COLORS.blue, 'stroke-width': ENTRANCE_LABEL.lineWidth, 'stroke-linecap': 'round' });
+        }
+        if (geo.hasLeader) svg('polygon', { points: geo.pointerPoints, fill: ENTRANCE_COLORS.blue });
+        svg('circle', { cx: ax.toFixed(1), cy: ay.toFixed(1), r: ENTRANCE_LABEL.haloR, fill: ENTRANCE_COLORS.white, stroke: ENTRANCE_COLORS.haloStroke, 'stroke-width': 0.7 });
+        svg('circle', { cx: ax.toFixed(1), cy: ay.toFixed(1), r: ENTRANCE_LABEL.dotR, fill: ENTRANCE_COLORS.blue });
       } else {
         const sel = def.key === selectedKey || (def.gukPart && !gukFocus);
         const col = sel ? '#255ff5' : (def.gukPart ? '#255ff5' : (def.group ? '#255ff5' : '#7C93B3'));
@@ -1728,8 +2098,10 @@ export function createCampus3D(root, opts) {
   }
 
   /* ---------- камера: hero (ГУК крупно) / overview / фокус ГУК (сверху со стороны 2-й Бауманской) ---------- */
-  const view = { x: -8, y: TARGET_Y, z: -25, az: 38, el: 38, dist: 1000, refDist: 1000, kind: 'hero' };
-  const HERO = { x: -8, z: -25, width: 458 };
+  const view = { x: -9, y: TARGET_Y, z: -16, az: 42, el: 33, dist: 1000, refDist: 1000, kind: 'hero' };
+  // Стартовый hero по арт-ТЗ: 3/4 со стороны Яузы, x=−9, z=−16, az=42°, el=33°, свободный кадр 408 м (узкий экран — 420 м).
+  const HERO = { x: -9, z: -16, az: 42, el: 33, width: 408, widthNarrow: 420 };
+  const heroWidth = () => (vpInfo().aw < 600 ? HERO.widthNarrow : HERO.width);
   const FOV = 30;
   const overviewPts = (() => {
     const pts = [];
@@ -1765,6 +2137,92 @@ export function createCampus3D(root, opts) {
   })();
   let anim = null, rafId = null, destroyed = false, userMoved = false;
 
+  /* ---------- тема день/ночь: единственная новая анимация кадра — 920 мс (слабое устройство — 420 мс) ---------- */
+  const rootEl = document.documentElement;
+  const theme = { target: 'day', night: 0, seq: 0, anim: null, dirty: false, contextLost: false, lastDuration: THEME_MS };
+  let lowPowerOverride = null;
+  function lowPower() {
+    if (lowPowerOverride != null) return lowPowerOverride;
+    if (opts.lowPower != null) return !!opts.lowPower;
+    const nav = typeof navigator !== 'undefined' ? navigator : {};
+    return !!((nav.hardwareConcurrency && nav.hardwareConcurrency <= 2) || (nav.deviceMemory != null && nav.deviceMemory <= 2));
+  }
+  function normTheme(v) { return v === 'night' ? 'night' : 'day'; }
+  function htmlTheme() { return rootEl && rootEl.getAttribute('data-theme') === 'night' ? 'night' : 'day'; }
+  const _themeColTmp = new THREE.Color();
+  const _themeClearTmp = new THREE.Color();
+  const _themeClear = new THREE.Color("#e6e5e0");
+  /** Единый кадр темы: свет (ключ гаснет → синее заполнение), альбедо материалов и uniform-ы окон/стекла. */
+  function applyTheme(night, seq) {
+    U.uNight.value = night; U.uSeq.value = seq;
+    theme.night = night; theme.seq = seq;
+    const k = 1 - smoothstep(THEME_TONE.keyFade[0], THEME_TONE.keyFade[1], night); // 1 — день, 0 — ключ погас
+    sun.intensity = lerp(toneNight.sunIntensity, toneDay.sunIntensity, k);
+    sun.color.set(toneDay.sunColor).lerp(_themeColTmp.set(toneNight.sunColor), 1 - k);
+    const a = smoothstep(THEME_TONE.ambFade[0], THEME_TONE.ambFade[1], night);
+    hemi.color.set(toneDay.hemiSky).lerp(_themeColTmp.set(toneNight.hemiSky), a);
+    hemi.groundColor.set(toneDay.hemiGround).lerp(_themeColTmp.set(toneNight.hemiGround), a);
+    hemi.intensity = lerp(toneDay.hemiIntensity, toneNight.hemiIntensity, a);
+    fill.color.set(toneDay.fillColor).lerp(_themeColTmp.set(toneNight.fillColor), a);
+    fill.intensity = lerp(toneDay.fillIntensity, toneNight.fillIntensity, a);
+    // Фон/clear в тон земли (день #e6e5e0, ночь — синие сумерки) — без шва по краю сцены.
+    _themeClear.set(toneDay.clear).lerp(_themeClearTmp.set(toneNight.clear), a);
+    renderer.setClearColor(_themeClear, 1);
+    for (let i = 0; i < themeCols.length; i++) {
+      const r = themeCols[i];
+      r.m.color.copy(r.day).lerp(r.night, night);
+    }
+    for (let i = 0; i < themeEmissive.length; i++) {
+      const r = themeEmissive[i];
+      r.m.emissiveIntensity = lerp(r.day, r.night, night);
+    }
+  }
+  const canvasHidden = () => destroyed || document.hidden || !dom.isConnected || dom.getClientRects().length === 0;
+  /** Немедленно привести кадр к целевому состоянию (reduced motion, скрытая вкладка/канвас, потеря контекста, dispose). */
+  function finishThemeNow(renderNow = true) {
+    if (theme.anim) { cancelAnimationFrame(theme.anim.raf); theme.anim = null; }
+    const to = theme.target === 'night' ? 1 : 0;
+    applyTheme(to, to);
+    if (!renderNow || theme.contextLost || canvasHidden()) { theme.dirty = true; return; }
+    theme.dirty = false;
+    render();
+  }
+  /**
+   * Публичный переключатель темы: c3d.setTheme('night'|'day', { instant = false }).
+   * Обратим с текущего значения (без очереди): новый вызов отменяет текущий rAF и стартует с текущих night/seq.
+   */
+  function setTheme(name, { instant = false } = {}) {
+    const tgt = normTheme(name);
+    if (destroyed) return theme.target;
+    theme.target = tgt;
+    const to = tgt === 'night' ? 1 : 0;
+    if (theme.anim) { cancelAnimationFrame(theme.anim.raf); theme.anim = null; }
+    if (instant || reduced() || theme.contextLost) { finishThemeNow(); return tgt; }
+    const fromN = theme.night, fromS = theme.seq;
+    if (Math.abs(fromN - to) < 1e-4 && Math.abs(fromS - to) < 1e-4) { applyTheme(to, to); requestRender(); return tgt; }
+    const dur = lowPower() ? THEME_MS_LOW : THEME_MS;
+    theme.lastDuration = dur;
+    const dir = tgt === 'night' ? 1 : -1;
+    const t0 = performance.now();
+    const rec = { raf: 0 };
+    theme.anim = rec;
+    const step = (now) => {
+      if (theme.anim !== rec) return;
+      if (destroyed) { theme.anim = null; return; }
+      if (theme.contextLost || canvasHidden()) { finishThemeNow(false); return; } // скрытая вкладка/канвас/потеря контекста — стоп на конечном кадре
+      const raw = clamp((now - t0) / dur, 0, 1);
+      const eased = cubicBezierEase(raw, THEME_EASE[0], THEME_EASE[1], THEME_EASE[2], THEME_EASE[3]);
+      const night = dir > 0 ? lerp(fromN, 1, eased) : lerp(fromN, 0, eased);
+      const seq = dir > 0 ? lerp(fromS, 1, raw) : lerp(fromS, 0, raw);
+      applyTheme(night, seq);
+      render();
+      if (raw < 1) rec.raf = requestAnimationFrame(step);
+      else { theme.anim = null; applyTheme(to, to); render(); theme.dirty = false; }
+    };
+    rec.raf = requestAnimationFrame(step);
+    return tgt;
+  }
+
   function vpInfo() { return viewportInfo(W, H, insets); }
   function curView() { return { x: view.x, y: view.y, z: view.z, az: view.az, el: view.el, dist: view.dist }; }
   function setCam(v) { view.x = v.x; view.y = TARGET_Y; view.z = v.z; view.az = v.az; view.el = v.el; view.dist = v.dist; }
@@ -1784,7 +2242,7 @@ export function createCampus3D(root, opts) {
     const tan = Math.tan((FOV * Math.PI) / 360);
     return clamp((widthMeters * H) / (2 * tan * vp.aw), 80, 4200);
   }
-  function heroCam() { return { x: HERO.x, y: TARGET_Y, z: HERO.z, az: 38, el: 38, dist: distForWidth(HERO.width) }; }
+  function heroCam() { return { x: HERO.x, y: TARGET_Y, z: HERO.z, az: HERO.az, el: HERO.el, dist: distForWidth(heroWidth()) }; }
   function computeOverview() { return fitViewToPoints(overviewPts, { az: 38, el: 40, fov: FOV, vp: vpInfo(), pad: 0.94, y: TARGET_Y }); }
   function computeGuk() { return fitViewToPoints(gukPts, { az: GUK_FOCUS.az, el: GUK_FOCUS.el, fov: FOV, vp: vpInfo(), pad: GUK_FOCUS.pad, y: TARGET_Y }); }
   function computeFocus(rec) {
@@ -1867,10 +2325,15 @@ export function createCampus3D(root, opts) {
     if (!userMoved) setInsets(insets); else { applyCamera(); render(); updateLabels(); }
   }
 
-  function render() { if (!destroyed) renderer.render(scene, camera); }
+  function render() { if (!destroyed && !theme.contextLost) renderer.render(scene, camera); }
   function requestRender() {
-    if (rafId != null) return;
-    rafId = requestAnimationFrame(() => { rafId = null; render(); updateLabels(); });
+    if (destroyed || rafId != null) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = null;
+      if (destroyed) return;
+      if (theme.contextLost) { theme.dirty = true; return; }
+      theme.dirty = false; render(); updateLabels();
+    });
   }
 
   /* ---------- взаимодействие: привязка к земле, постоянная высота цели, точка под курсором не двигается ---------- */
@@ -1960,6 +2423,20 @@ export function createCampus3D(root, opts) {
   dom.addEventListener('pointerleave', () => { if (!pointers.size) { hoverKey = null; dom.style.cursor = 'grab'; } });
   dom.addEventListener('wheel', onWheel, { passive: false });
   dom.addEventListener('contextmenu', (e) => e.preventDefault());
+  // Скрытая вкладка/канвас и потеря контекста останавливают анимацию темы на конечном кадре; восстановление — один кадр.
+  const onVisibility = () => {
+    if (document.hidden) { if (theme.anim) finishThemeNow(false); }
+    else if (theme.dirty && !destroyed && !theme.contextLost) { theme.dirty = false; requestRender(); }
+  };
+  document.addEventListener('visibilitychange', onVisibility);
+  dom.addEventListener('webglcontextlost', (e) => { e.preventDefault(); theme.contextLost = true; if (theme.anim) finishThemeNow(false); }, false);
+  dom.addEventListener('webglcontextrestored', () => { theme.contextLost = false; renderer.shadowMap.needsUpdate = true; requestRender(); }, false);
+  // html[data-theme] может менять UI (другой lead) без вызова setTheme — следим и синхронизируемся без повторного запуска.
+  let themeObserver = null;
+  if (typeof MutationObserver !== 'undefined' && rootEl) {
+    themeObserver = new MutationObserver(() => { const want = htmlTheme(); if (want !== theme.target) setTheme(want); });
+    themeObserver.observe(rootEl, { attributes: true, attributeFilter: ['data-theme'] });
+  }
   const ro = new ResizeObserver(() => {
     const nw = root.clientWidth, nh = root.clientHeight;
     if (nw && nh && (nw !== W || nh !== H)) resize();
@@ -1974,20 +2451,42 @@ export function createCampus3D(root, opts) {
     if (typeof v.d === 'number' && v.d > 0) view.dist = clamp(v.d, CAMERA_LIMITS.minDist, CAMERA_LIMITS.maxDist);
     else if (typeof v.zoom === 'number' && v.zoom > 0) {
       // zoom трактуем относительно текущей опорной дистанции (hero для hero-вида)
-      if (view.kind === 'hero') view.refDist = distForWidth(HERO.width);
+      if (view.kind === 'hero') view.refDist = distForWidth(heroWidth());
       view.dist = clamp(view.refDist / v.zoom, CAMERA_LIMITS.minDist, CAMERA_LIMITS.maxDist);
     }
     userMoved = true; view.kind = 'free'; view.y = TARGET_Y;
     applyCamera(); render(); updateLabels();
   }
 
+  // --- тема при создании: opts.theme → html[data-theme] → день; без анимации на старте ---
+  {
+    const initT = normTheme(opts.theme != null ? opts.theme : htmlTheme());
+    theme.target = initT;
+    const v = initT === 'night' ? 1 : 0;
+    applyTheme(v, v);
+    renderer.shadowMap.needsUpdate = true;
+  }
   // --- старт: hero (как раньше) ---
   { const h = heroCam(); setCam(h); view.refDist = h.dist; }
   applyCamera(); render(); rebuildLabels(); updateLabels();
 
+  const themeApi = {
+    get target() { return theme.target; },
+    get night() { return theme.night; },
+    get seq() { return theme.seq; },
+    get animating() { return !!theme.anim; },
+    get duration() { return lowPower() ? THEME_MS_LOW : THEME_MS; },
+    uniforms: U,          // общие uniform-ы стекла/окон (для замеров и точечной отладки)
+    tone: THEME_TONE,     // свет, clear, ночные множители материалов
+    targets: NIGHT_TARGETS,
+    setLowPower(v) { lowPowerOverride = v == null ? null : !!v; return lowPower(); },
+    setTheme, // то же, что c3d.setTheme — для проб
+  };
   const api = {
     setSelected,
     selectGate,
+    setTheme,
+    getTheme: () => theme.target,
     focusBuilding,
     focusGuk,
     overview,
@@ -1996,7 +2495,8 @@ export function createCampus3D(root, opts) {
     zoomBy, orbitBy, setInsets, setView, getView, resize, render,
     getDom: () => dom,
     _three: {
-      renderer, scene, camera, sun, world, view, buildings, pickables, mats, textures,
+      renderer, scene, camera, sun, fill, hemi, world, view, buildings, pickables, mats, textures,
+      theme: themeApi, decor, themeCols,
       get W() { return W; }, get H() { return H; }, get insets() { return insets; },
       vpInfo, curView, projectPoint: (P) => projectPoint(curView(), vpInfo(), FOV, P), fitGuk: computeGuk,
       groundAt: (x, y) => groundPointAtScreen(curView(), vpInfo(), FOV, x, y, GROUND_Y),
@@ -2005,7 +2505,11 @@ export function createCampus3D(root, opts) {
     dispose() {
       destroyed = true;
       if (anim) cancelAnimationFrame(anim.raf);
+      if (theme.anim) { cancelAnimationFrame(theme.anim.raf); theme.anim = null; }
       if (rafId != null) cancelAnimationFrame(rafId);
+      if (themeObserver) { try { themeObserver.disconnect(); } catch (e) { /* noop */ } themeObserver = null; }
+      document.removeEventListener('visibilitychange', onVisibility);
+      if (decor.abort) { try { decor.abort.abort(); } catch (e) { /* noop */ } decor.abort = null; }
       ro.disconnect();
       dom.removeEventListener('pointerdown', onDown); dom.removeEventListener('pointermove', onMove);
       dom.removeEventListener('pointerup', onUp); dom.removeEventListener('pointercancel', onUp);

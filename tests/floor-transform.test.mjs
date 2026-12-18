@@ -17,7 +17,8 @@ import {
   normalizeNetRooms,
   roomDisplay,
 } from '../public/js/floor-transform.js';
-import { normalizeLevel, sheetMaskPolicy } from '../public/js/floor3d.js';
+import { normalizeLevel, sheetMaskPolicy, collectLabels } from '../public/js/floor3d.js';
+import { scheme120FootprintCommon, SCHEME120_FOOTPRINT } from '../public/js/atlas-api.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -25,6 +26,19 @@ const readJson = (rel) => JSON.parse(fs.readFileSync(path.join(root, rel), 'utf8
 
 const approx = (a, b, eps = 1e-9) => Math.abs(a - b) <= eps;
 const approxPt = (p, q, eps = 1e-9) => approx(p[0], q[0], eps) && approx(p[1], q[1], eps);
+function pointInPoly(pt, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+    if (((yi > pt[1]) !== (yj > pt[1])) && pt[0] < ((xj - xi) * (pt[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+function polyArea(poly) {
+  let s = 0;
+  for (let i = 0; i < poly.length; i++) { const a = poly[i], b = poly[(i + 1) % poly.length]; s += a[0] * b[1] - b[0] * a[1]; }
+  return Math.abs(s) / 2;
+}
 
 function rect(w, h) {
   // прямоугольник по часовой в осях X→, Y↓ (как cleanPolys)
@@ -206,6 +220,99 @@ test('roomDisplay: «?» с доступным текстом «Номер не 
   assert.equal(roomDisplay({ name: '≈431а', inferred: true }).text, '≈431а');
   assert.equal(roomDisplay(null), null);
   assert.equal(roomDisplay({ name: '   ' }), null);
+});
+
+test('normalizeNetRooms: алиасы сохраняются только непустые (для сопоставления с комнатой по имени)', () => {
+  const rooms = normalizeNetRooms([
+    { id: 'l:22:330аю', name: '330юа', center: [10, 20], aliases: ['330аю', ' 330юа ', '', 5, null] },
+    { id: 'p:120:345', name: '345', center: [10, 20], aliases: [] },
+    { id: 'p:120:300', name: '300', center: [10, 20] },
+  ], 100, 50, 0);
+  assert.equal(rooms.length, 3);
+  assert.deepEqual(rooms[0].aliases, ['330аю', '330юа']);
+  assert.equal('aliases' in rooms[1], false, 'пустые алиасы не добавляют поле');
+  assert.equal('aliases' in rooms[2], false);
+  assert.deepEqual({ ...rooms[0], aliases: undefined }, { id: 'l:22:330аю', name: '330юа', center: [10, 20], uncertain: false, inferred: false, sheet: null, aliases: undefined });
+});
+
+test('collectLabels: id сети ≠ nodeId полигона — сопоставление по имени, похожие номера не путаются, алиасы — второй проход', () => {
+  const mkRoom = (nodeId, name, x, y, half = 20) => ({
+    nodeId, name, center: [x, y],
+    polygon: [[x - half, y - half], [x + half, y - half], [x + half, y + half], [x - half, y + half]],
+  });
+  const interior = {
+    id: 120, w: 2000, h: 1000, unit: 40,
+    slabs: [[[0, 0], [2000, 0], [2000, 1000], [0, 1000]]], walls: [], doors: [], windows: [], stairs: [],
+    rooms: [
+      mkRoom('u:120:3', '300аю', 300, 300),
+      mkRoom('u:120:32', '319ю', 600, 300),
+      mkRoom('u:120:42', '330ю', 900, 300),
+      mkRoom('u:120:43', '330юа', 1200, 300),
+      mkRoom('u:120:56', '339ю', 300, 700),
+      mkRoom('u:120:58', '339аю', 600, 700),
+      mkRoom('u:120:59', '345', 900, 700),
+      mkRoom('u:120:48', '325ю', 1200, 700),
+      mkRoom('u:120:49', '325юв', 1500, 700, 12),
+      mkRoom('u:120:62', 'Ж', 1700, 300, 10),
+    ],
+  };
+  const netRooms = [
+    { id: 'l:22:300аю', name: '300аю', center: [1, 1], sheet: 120 },
+    { id: 'p:120:319', name: '319', center: [1, 1], sheet: 120 },          // дворцовый 319 — не 319ю
+    { id: 'p:120:330', name: '330', center: [1, 1], sheet: 120 },          // дворцовый 330 — не 330ю
+    { id: 'l:22:330аю', name: '330юа', center: [1, 1], sheet: 120, aliases: ['330аю', '330юа'] },
+    { id: 'poi:120:339ю', name: '339ю', center: [1, 1], sheet: 120, aliases: ['Студенческий совет'] },
+    { id: 'p:120:339аю', name: '339юа', center: [1, 1], sheet: 120, aliases: ['339аю'] }, // алиас → 339аю
+    { id: 'p:120:345', name: '345', center: [1, 1], sheet: 120, aliases: ['345 ГУК', '345ю', 'читальный зал'] },
+    { id: 'p:120:345э', name: '345э', center: [1, 1], sheet: 120 },        // 345э — не 345
+    { id: 'p:120:325ю', name: '325ю', center: [1, 1], sheet: 120 },
+    { id: 'p:120:325юв', name: '325юв', center: [1, 1], sheet: 120, aliases: ['325вю'] },
+    { id: 'p:120:wc', name: 'Ж', center: [1, 1], sheet: 120, aliases: ['женский туалет', 'санузел Ж'] },
+    { id: 'p:120:stol', name: 'Столовая', center: [1, 1], sheet: 120, aliases: ['столовая южного крыла'] },
+  ];
+  const res = normalizeLevel({
+    id: 120, label: '3', w: 2000, h: 1000, walls: [],
+    slabs: [[[0, 0], [2000, 0], [2000, 1000], [0, 1000]]], imageUrl: 'plans/120.svg',
+    interior, netRooms,
+  });
+  assert.ok(res.norm, JSON.stringify(res.error));
+  const labels = collectLabels(res.norm);
+  const byId = new Map(labels.map((l) => [l.id, l]));
+  const [U, cx, cy] = [res.norm.U, 1000, 500];
+  const at = (x, y) => [(x - cx) / U, (y - cy) / U];
+  const expectHit = (id, nodeId, match, x, y) => {
+    const l = byId.get(id);
+    assert.ok(l, `метка ${id}`);
+    assert.equal(l.uncertain, false);
+    assert.equal(l.scheme120, true);
+    assert.equal(l.nodeId, nodeId, `${id} → ${nodeId}`);
+    assert.equal(l.match, match, `${id}: способ ${match}`);
+    const [wx, wz] = at(x, y);
+    assert.ok(approx(l.x, wx, 1e-9) && approx(l.z, wz, 1e-9), `${id}: центр комнаты (${x},${y})`);
+  };
+  expectHit('l:22:300аю', 'u:120:3', 'name', 300, 300);
+  expectHit('l:22:330аю', 'u:120:43', 'name', 1200, 300);     // 330юа, не 330ю
+  expectHit('poi:120:339ю', 'u:120:56', 'name', 300, 700);    // 339ю, не 339аю
+  expectHit('p:120:339аю', 'u:120:58', 'alias', 600, 700);    // по алиасу, не по чужому имени
+  expectHit('p:120:345', 'u:120:59', 'name', 900, 700);
+  expectHit('p:120:325ю', 'u:120:48', 'name', 1200, 700);
+  expectHit('p:120:325юв', 'u:120:49', 'name', 1500, 700);
+  expectHit('p:120:wc', 'u:120:62', 'name', 1700, 300);
+  // Номера, которых нет на листе 120 (319, 330, 345э), и «Столовая» без полигона остаются без комнаты:
+  // метка берёт center сети, а не чужой полигон.
+  for (const id of ['p:120:319', 'p:120:330', 'p:120:345э', 'p:120:stol']) {
+    const l = byId.get(id);
+    assert.ok(l, `метка ${id}`);
+    assert.equal(l.nodeId, null, `${id}: не привязана к чужому полигону`);
+    assert.equal(l.match, null);
+    const [wx, wz] = at(1, 1);
+    assert.ok(approx(l.x, wx, 1e-9) && approx(l.z, wz, 1e-9), `${id}: запасной center сети`);
+  }
+  // Каждая комната использована не более одного раза; 319ю и 330ю не получили меток-двойников.
+  const used = labels.map((l) => l.nodeId).filter(Boolean);
+  assert.equal(new Set(used).size, used.length, 'полигоны не переиспользуются');
+  assert.ok(!labels.some((l) => l.name === '319' && l.nodeId === 'u:120:32'), '319 не подменяет 319ю');
+  assert.ok(!labels.some((l) => l.name === '330' && l.nodeId === 'u:120:42'), '330 не подменяет 330ю');
 });
 
 /* ─────────────────────────── normalizeLevel: составной план с rotate ─────────────────────────── */
@@ -441,6 +548,195 @@ test('normalizeLevel 9104: ручные 3D-части 78+103+121 сохраня�
   });
   const res2 = normalizeLevel({ id: comp.id, label: comp.label, w: comp.w, h: comp.h, parts: partsNoRot });
   assert.ok(res2.norm && res2.manual && res2.counts.manualParts === 3 && res2.counts.rasterParts === 1);
+});
+
+test('9103/120: ручное крыло сохраняет clip-шов X=6944.56, у дворца 111 вычитаются только 3 занятых прямоугольника 120', () => {
+  // Локальные прямоугольники 120 (x0,y0,x1,y1): тело, узел Д до шва и узкая полоса
+  // выступа x=3954..3995 / y=0..950; верх слева пуст.
+  assert.deepEqual(SCHEME120_FOOTPRINT.map((r) => [...r]), [[0, 380, 3954, 3512], [3180, 0, 3954, 380], [3954, 0, 3995, 950]]);
+  const rect4096 = [[0, 0], [4096, 0], [4096, 3512], [0, 3512]];
+  const interior120 = {
+    id: 120, w: 4096, h: 3512, unit: 40.3,
+    slabs: [rect4096],
+    walls: [],
+    rooms: [{ name: '', nodeId: 'u:120:1', center: [500, 900], polygon: [[450, 850], [550, 850], [550, 950], [450, 950]] }],
+    doors: [], windows: [], stairs: [],
+  };
+  const XL = 6944.56;
+  const mk = (over) => ({
+    w: over.w, h: over.h, slabs: [rect(over.w, over.h)], walls: [],
+    imageUrl: `atlas/${over.level}.webp`, ...over,
+  });
+  const partsSynthetic = [
+    mk({ level: 120, w: 4096, h: 3512, rotate: 0, offset: [460, 6471.42], scale: 1.64, clip: { x1: XL }, interior: interior120, imageUrl: 'plans/120.svg', netRooms: [{ id: 'u:120:1', uncertain: true, center: [3900, 100], sheet: 120 }] }),
+    mk({ level: 77, w: 3281, h: 2107, rotate: 0, offset: [6842.56, 8261.22], scale: 1, clip: { x0: XL, x1: 10026.56 } }),
+    mk({ level: 111, w: 4096, h: 1629, rotate: 180, offset: [47.56, 0], scale: 4.12 }),
+  ];
+  const res = normalizeLevel({ id: 9103, label: '3 этаж · 5 частей', w: 16924, h: 12232, parts: partsSynthetic });
+  assert.ok(res.norm, JSON.stringify(res.error));
+  assert.equal(res.manual, true);
+  assert.equal(res.counts.manualParts, 1);
+  assert.equal(res.counts.rasterParts, 2);
+  const [south, tower, palace] = res.norm.parts;
+  // Шов с 77 — строго X=6944.56 и у ручной части .clip (не только .rasterClip), и у растра башни.
+  assert.equal(south.rot, 0);
+  assert.ok(south.clip && south.clip.x1 === XL, 'у ручной 120 .clip.x1 = 6944.56');
+  assert.ok(approx(south.ox + 3954 * south.s, XL, 1e-9), 'локальный шов 3954·1.64+460 = 6944.56');
+  assert.ok(approx(tower.ox + 102 * tower.s, XL, 1e-9), 'шов башни 102+6842.56 = 6944.56');
+  assert.ok(tower.clip && tower.clip.x0 === XL);
+  const boxOf = (poly) => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of poly) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    return { x0, y0, x1, y1 };
+  };
+  // Ручная часть обрезана по шву: rasterClip и interior.slabs не правее 3954 (локально).
+  const sBox = boxOf(south.rasterClip);
+  assert.ok(approx(sBox.x1, 3954, 1e-6) && approx(sBox.x0, 0, 1e-6), 'rasterClip 120 обрезан по 3954');
+  // Геометрия 120 в сборке: ниже y=950 — прежний шов 3954, выше — край сохраняется до 3995.
+  let maxTop = -Infinity, maxBottom = -Infinity;
+  for (const poly of south.interior.slabs) for (const [x, y] of poly) {
+    if (y > 950 + 1e-6) maxBottom = Math.max(maxBottom, x);
+    if (y <= 950 + 1e-6) maxTop = Math.max(maxTop, x);
+  }
+  assert.ok(maxBottom <= 3954 + 1e-6, `interior.slabs 120 ниже y=950 ≤ 3954 (${maxBottom})`);
+  assert.ok(maxTop <= 3995 + 1e-6, `interior.slabs 120 выше y=950 ≤ 3995 (${maxTop})`);
+  const slabCovers = (x, y) => south.interior.slabs.some((poly) => pointInPoly([x, y], poly));
+  assert.ok(slabCovers(3971, 125), 'плита 120 сохраняет выступ X3971, Y=125');
+  assert.ok(slabCovers(3953.9, 1570), 'плита 120 доходит до замка шва X=3954, Y=1570');
+  assert.ok(!slabCovers(3954.1, 1570), 'плита 120 не заходит за шов X=3954, Y=1570');
+  assert.ok(!slabCovers(3960, 1200), 'плита 120 обрезана по шву 3954 ниже y=950');
+  // nodeId комнаты сохраняется после applyPartClip.
+  assert.equal(south.interior.rooms[0].nodeId, 'u:120:1');
+  // Белый растр 120 в 9103 (2D/fallback) режется по трём занятым прямоугольникам:
+  // верхний левый угол пуст и не перекрывает стену 313 дворца 111.
+  assert.ok(Array.isArray(south.rasterClips) && south.rasterClips.length === 3, 'растр 120 в сборке — 3 занятых прямоугольника');
+  const southBoxes = south.rasterClips.map((poly) => boxOf(poly.map(([lx, ly]) => [south.ox + lx * south.s, south.oy + ly * south.s])));
+  const southCovers = (x, y) => southBoxes.some((r) => x >= r.x0 - 1e-6 && x <= r.x1 + 1e-6 && y >= r.y0 - 1e-6 && y <= r.y1 + 1e-6);
+  assert.ok(!southCovers(1000, 6600), 'верхний левый угол 120 не в белом растре сборки');
+  assert.ok(southCovers(1000, 8000) && southCovers(6000, 6600), 'тело и узел Д 120 в растре сохранены');
+  assert.ok(southCovers(6975, 6600), 'полоса выступа 120 (x 3954..3995, y 0..950) в растре сохранена');
+  const stripBox = southBoxes.find((r) => r.x0 >= XL - 1e-6);
+  assert.ok(stripBox && approx(stripBox.x1, 460 + 3995 * 1.64, 1e-6) && approx(stripBox.y1, 6471.42 + 950 * 1.64, 1e-6), 'границы полосы выступа в общих координатах');
+  for (const r of southBoxes.filter((b) => b !== stripBox)) assert.ok(r.x1 <= XL + 1e-6, `тело/верх 120 не правее шва ${XL} (${r.x1})`);
+  // Башня 77 не пересекает 120: единственный кусок растра — прежний полный (x 102..3184).
+  assert.equal(tower.rasterClips.length, 1);
+  const tBox = boxOf(tower.rasterClips[0]);
+  assert.ok(approx(tBox.x0, 102, 1e-6) && approx(tBox.x1, 3184, 1e-6) && approx(tBox.y0, 0, 1e-6) && approx(tBox.y1, 2107, 1e-6));
+  // Дворец 111: вычтены ровно три прямоугольника 120 в общих координатах, не весь bbox.
+  assert.ok(palace.rasterClips.length >= 2, 'у дворца несколько кусков после вычитания');
+  const holes = scheme120FootprintCommon({ ox: 460, oy: 6471.42, scale: 1.64 });
+  assert.equal(holes.length, 3);
+  const commonRects = palace.rasterClips.map((poly) => boxOf(poly.map(([lx, ly]) => [palace.ox + lx * palace.s, palace.oy + ly * palace.s])));
+  const area = (r) => Math.max(0, r.x1 - r.x0) * Math.max(0, r.y1 - r.y0);
+  const overlapArea = (a, b) => area({ x0: Math.max(a.x0, b.x0), x1: Math.min(a.x1, b.x1), y0: Math.max(a.y0, b.y0), y1: Math.min(a.y1, b.y1) });
+  for (const cr of commonRects) for (const h of holes) assert.ok(overlapArea(cr, h) < 1e-4, 'кусок дворца не пересекает занятые прямоугольники 120');
+  const fullPalace = { x0: 47.56, x1: 47.56 + 4096 * 4.12, y0: 0, y1: 1629 * 4.12 };
+  const removed = holes.reduce((s, h) => s + overlapArea(fullPalace, h), 0);
+  const sum = commonRects.reduce((s, r) => s + area(r), 0);
+  assert.ok(approx(sum, area(fullPalace) - removed, 1e-3), `площадь дворца сохраняется без лишней обрезки: ${sum} vs ${area(fullPalace) - removed}`);
+  // Точка стены 313 слева вверху (x≈1000, y≈6600) НЕ вычтена; точка узла Д (x≈6000, y≈6600) — вычтена.
+  const covers = (r, x, y) => x >= r.x0 - 1e-6 && x <= r.x1 + 1e-6 && y >= r.y0 - 1e-6 && y <= r.y1 + 1e-6;
+  assert.ok(commonRects.some((r) => covers(r, 1000, 6600)), 'верхняя левая часть дворца (стена 313) остаётся');
+  assert.ok(!commonRects.some((r) => covers(r, 6000, 6600)), 'узел Д 120 вычтен из дворца');
+  assert.ok(!commonRects.some((r) => covers(r, 6975, 6600)), 'полоса выступа 120 (x 3954..3995) вычтена из дворца');
+  // collectLabels: «?» u:120:1 берёт центр из комнаты по nodeId, а не из сети.
+  const lab = collectLabels(res.norm).find((l) => l.id === 'u:120:1');
+  const U = res.norm.U;
+  const wx = ((south.ox + 500 * south.s) - res.norm.W / 2) / U;
+  const wz = ((south.oy + 900 * south.s) - res.norm.H / 2) / U;
+  assert.ok(lab && approx(lab.x, wx, 1e-9) && approx(lab.z, wz, 1e-9), 'метка u:120:1 привязана к комнате по nodeId, а не к center сети');
+  assert.equal(lab.uncertain, true, 'флаг uncertain сохраняется');
+  assert.equal(lab.scheme120, true, 'метка ручной части 120 помечена scheme120 (щадящий режим «?»)');
+  // Чужой лист (без ручной части 120): метка не получает scheme120.
+  const res224 = normalizeLevel({
+    id: 224, label: '2', w: 100, h: 100, walls: [], slabs: [rect(100, 100)], imageUrl: 'atlas/224.webp',
+    netRooms: [{ id: 'u:224:1', uncertain: true, center: [50, 50] }],
+  });
+  assert.ok(res224.norm);
+  const l224 = collectLabels(res224.norm).find((l) => l.id === 'u:224:1');
+  assert.ok(l224 && l224.uncertain === true && l224.scheme120 === false, 'чужой лист не помечается scheme120');
+  // 9104 не меняется: у клуба 69 rasterClips не появляется.
+  const comps = readJson('public/data/composites.json');
+  const atlas = readJson('public/atlas/index.json');
+  const dims = new Map();
+  for (const b of atlas.buildings) for (const l of b.levels) dims.set(l.id, [l.w, l.h]);
+  const comp4 = comps.composites.find((c) => c.id === 9104);
+  const tower4 = comp4.parts.find((p) => p.role === 'tower');
+  const XL4 = tower4.offset[0] + comps.anchors.left[0];
+  const XR4 = tower4.offset[0] + comps.anchors.right[0];
+  const inter4 = new Map([121, 78, 103].map((id) => [id, readJson(`public/interiors/${id}.json`)]));
+  const clip4 = (role) => (role === 'south' ? { x1: XL4 } : role === 'tower' ? { x0: XL4, x1: XR4 } : role === 'north' ? { x0: XR4 } : undefined);
+  const parts4 = comp4.parts.map((p) => {
+    const [w, h] = dims.get(p.level);
+    return part({ level: p.level, w, h, offset: p.offset, scale: p.scale, rotate: Number.isFinite(Number(p.rotate)) ? Number(p.rotate) : 0, clip: clip4(p.role), interior: inter4.get(p.level) });
+  });
+  const res4 = normalizeLevel({ id: 9104, label: comp4.label, w: comp4.w, h: comp4.h, parts: parts4 });
+  assert.ok(res4.norm);
+  for (const p of res4.norm.parts) assert.equal(p.rasterClips, undefined, '9104: rasterClips не добавляется');
+});
+
+test('9103/120: L-срез геометрии — верхние вершины X>3954 сохранены, шов 3954 ниже y=950, замок (3954,1570) держит', () => {
+  const XL = 6944.56;
+  const topWall = [[3900, 100], [3980, 100], [3980, 300], [3900, 300]];
+  const stripWall = [[3960, 400], [3985, 400], [3985, 900], [3960, 900]];
+  const lowWall = [[3930, 1100], [3970, 1100], [3970, 1200], [3930, 1200]];
+  const slab = [[0, 0], [3990, 0], [3990, 3512], [0, 3512]];
+  const interior120 = {
+    id: 120, w: 4096, h: 3512, unit: 40.3,
+    slabs: [slab], walls: [topWall, stripWall, lowWall],
+    rooms: [{ name: '', nodeId: 'u:120:1', center: [3900, 1300], polygon: [[3850, 1250], [3940, 1250], [3940, 1350], [3850, 1350]] }],
+    doors: [[3940, 1500, 3980, 1500]], windows: [[3956, 500, 3990, 500]],
+    stairs: [],
+  };
+  const mk = (over) => ({ w: over.w, h: over.h, slabs: [rect(over.w, over.h)], walls: [], imageUrl: `atlas/${over.level}.webp`, ...over });
+  const res = normalizeLevel({
+    id: 9103, label: '3 этаж · 5 частей', w: 16924, h: 12232,
+    parts: [
+      mk({ level: 120, w: 4096, h: 3512, rotate: 0, offset: [460, 6471.42], scale: 1.64, clip: { x1: XL }, interior: interior120, imageUrl: 'plans/120.svg' }),
+      mk({ level: 77, w: 3281, h: 2107, rotate: 0, offset: [6842.56, 8261.22], scale: 1, clip: { x0: XL, x1: 10026.56 } }),
+    ],
+  });
+  assert.ok(res.norm, JSON.stringify(res.error));
+  const south = res.norm.parts[0];
+  assert.ok(south.clip && south.clip.x1 === XL, '.clip.x1 = 6944.56 (шов внизу не изменён)');
+  const inter = south.interior;
+  // Полигоны целиком поверх y=950 (maxY<=950): край X>3954 не обрезается, вершины целы.
+  const keptTop = inter.walls.find((w) => w.some(([x, y]) => approx(x, 3980) && approx(y, 100)));
+  assert.ok(keptTop, 'верхняя стена с выступом X=3980 сохранена');
+  assert.ok(approx(polyArea(keptTop), 16000, 1e-6), 'площадь верхней стены не искажена');
+  assert.ok(keptTop.some(([x, y]) => approx(x, 3980) && approx(y, 300)), 'верхние вершины выступа на месте');
+  assert.ok(inter.walls.some((w) => w.some(([x, y]) => approx(x, 3985) && approx(y, 900))), 'полоса X=3985 (y=400..900) сохранена');
+  // Стена ниже y=950 обрезана прежним швом 3954 без растяжения (ширина 40 → 24).
+  const lowKept = inter.walls.find((w) => w.some(([x, y]) => y >= 1100 && y <= 1200 && x > 3935));
+  assert.ok(lowKept, 'нижняя стена после среза на месте');
+  let lowMaxX = -Infinity;
+  for (const [x, y] of lowKept) { lowMaxX = Math.max(lowMaxX, x); assert.ok(y >= 1099 && y <= 1201, 'вершины нижней стены не растянуты по Y'); }
+  assert.ok(lowMaxX <= 3954 + 1e-6 && polyArea(lowKept) > 0, `нижняя стена ≤ 3954 (${lowMaxX})`);
+  // Сплошная плита: верхние вершины сохранены, нижняя часть — по шву; площадь = точное сечение L.
+  const areaSum = inter.slabs.reduce((s, p) => s + polyArea(p), 0);
+  const expectArea = 3990 * 950 + 3954 * (3512 - 950);
+  assert.ok(approx(areaSum, expectArea, 1e-3), `площадь плиты после L-среза без излома/растяжения: ${areaSum} vs ${expectArea}`);
+  const slabCover = (x, y) => inter.slabs.some((p) => pointInPoly([x, y], p));
+  assert.ok(slabCover(3971, 125), 'синтетическая точка X3971, Y=125 внутри плиты 120');
+  assert.ok(slabCover(3953.5, 1570), 'замок шва X=3954, Y=1570: плита доходит до шва слева');
+  assert.ok(!slabCover(3954.5, 1570), 'замок шва X=3954, Y=1570: плита не заходит за шов справа');
+  assert.ok(!slabCover(3965, 1200), 'ниже y=950 выступ X>3954 срезан');
+  assert.ok(slabCover(3988, 940), 'верхняя часть плиты до X=3988 сохранена');
+  assert.ok(!slabCover(3988, 960), 'граница среза плиты по y=950');
+  // Комната (целиком в пределах шва) не изменилась; nodeId сохранён.
+  const room = inter.rooms.find((r) => r.nodeId === 'u:120:1');
+  assert.ok(room && room.polygon.length === 4 && room.polygon.every(([x]) => x <= 3954 + 1e-6));
+  // Окно в верхней полосе сохраняет X>3954; дверь ниже y=950 обрезана швом 3954.
+  const win = inter.windows[0];
+  assert.ok(win && approx(Math.max(win[0], win[2]), 3990, 1e-6), 'окно верхней полосы сохраняет X=3990');
+  const door = inter.doors[0];
+  assert.ok(door && approx(Math.max(door[0], door[2]), 3954, 1e-6), 'дверь ниже y=950 обрезана швом 3954');
+  // Белый растр 120: три непересекающихся прямоугольника, включая полосу 3954..3995 / y 0..950.
+  const boxes = south.rasterClips.map((poly) => {
+    const xs = poly.map(([x]) => x), ys = poly.map(([, y]) => y);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)].map((v) => Number(v.toFixed(6)));
+  }).sort((a, b) => a[0] - b[0]);
+  assert.deepEqual(boxes, [[0, 380, 3954, 3512], [3180, 0, 3954, 380], [3954, 0, 3995, 950]]);
 });
 
 test('composites.json: 23 листа в 5 сборках, привязки joints.md (dx=460, dy, rotate 180/270), без «секций»', () => {

@@ -22,6 +22,7 @@ import {
   resolveYardModel,
 } from '../public/js/journey-map-geometry.js';
 import { mountJourneyMap } from '../public/js/journey-map.js';
+import { buildJourneyIndex, searchJourney, planJourney } from '../public/js/journey.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, '..');
@@ -694,6 +695,82 @@ test('DOM: 4- и 5-частные этажи — подпись из composites,
   real.map.destroy();
 });
 
+test('DOM: маршрутные ссылки 120 — plans/120.svg в одиночном листе и в сборке 9103; чужой клип не затирает 120', () => {
+  const realComp = JSON.parse(fs.readFileSync(path.join(root, 'public/data/composites.json'), 'utf8'));
+  const realAtlas = JSON.parse(fs.readFileSync(path.join(root, 'public/atlas/index.json'), 'utf8'));
+  const byId = new Map(realComp.composites.map((c) => [Number(c.id), c]));
+  const real = mountWith({
+    atlas: { index: realAtlas },
+    composites: { byId, list: realComp.composites, anchors: realComp.anchors },
+  });
+  const allImages = (r) => walk(r, (n) => n.tagName === 'image');
+  // 1) Одиночный лист 120: везде plans/120.svg, архива/фото atlas/120.webp нет.
+  real.map.show({ level: 120, steps: [], activeStep: -1 });
+  let rEl = rootOf(real.container);
+  const single = byClass(rEl, 'jmap-sheet-img');
+  assert.equal(single.length, 1);
+  assert.equal(single[0].getAttribute('href'), 'plans/120.svg', 'одиночный маршрут 120 использует plans/120.svg');
+  assert.ok(!allImages(rEl).some((im) => /atlas\/120\.webp/.test(String(im.getAttribute('href')))), 'фото 120 в маршруте не используется');
+  assert.equal(single[0].getAttribute('data-level'), '120');
+
+  // 2) Составной 9103: южная часть 120 — plans/120.svg, остальные — прежние atlas/{id}.webp.
+  real.map.show({ level: 9103, steps: [], activeStep: -1 });
+  rEl = rootOf(real.container);
+  const parts = byClass(rEl, 'jmap-part');
+  assert.equal(parts.length, 5);
+  const partByLevel = new Map(parts.map((p) => [p.getAttribute('data-level'), p]));
+  const southPart = partByLevel.get('120');
+  assert.ok(southPart, 'часть 120 в сборке 9103');
+  assert.match(southPart.getAttribute('clip-path'), /-clip-south\)$/);
+  const southClipId = (String(southPart.getAttribute('clip-path')).match(/#([^)]+)/) || [])[1];
+  const southImg = walk(southPart, (n) => n.tagName === 'image')[0];
+  assert.equal(southImg.getAttribute('href'), 'plans/120.svg', 'в сборке 9103 лист 120 — plans/120.svg');
+  const towerImg = walk(partByLevel.get('77'), (n) => n.tagName === 'image')[0];
+  assert.equal(towerImg.getAttribute('href'), 'atlas/77.webp', 'остальные части — прежние webp');
+  assert.ok(!allImages(rEl).some((im) => /atlas\/120\.webp/.test(String(im.getAttribute('href')))), 'фото 120 не протекает в сборку');
+  // Клип дворца 111: вычтены только два занятых прямоугольника 120; стена 313 слева вверху остаётся.
+  const palacePart = partByLevel.get('111');
+  const clipRef = String(palacePart.getAttribute('clip-path') || '');
+  const clipId = (clipRef.match(/#([^)]+)/) || [])[1];
+  assert.ok(clipId, 'у дворца есть pclip');
+  const defs = walk(rEl, (n) => n.tagName === 'defs')[0];
+  const clipEl = walk(defs, (n) => n.tagName === 'clipPath' && n.getAttribute('id') === clipId)[0];
+  assert.ok(clipEl, 'clipPath дворца найден');
+  const rects = walk(clipEl, (n) => n.tagName === 'rect').map((el) => ({
+    x: attrNum(el, 'x'), y: attrNum(el, 'y'), w: attrNum(el, 'width'), h: attrNum(el, 'height'),
+  }));
+  assert.equal(rects.length, 3, 'дворец разрезан на 3 куска (вычтены узел Д и смежная полоса выступа 120)');
+  const area = (r) => Math.max(0, r.w) * Math.max(0, r.h);
+  const covers = (r, px, py) => px >= r.x - 1e-3 && px <= r.x + r.w + 1e-3 && py >= r.y - 1e-3 && py <= r.y + r.h + 1e-3;
+  // Клип южного крыла 120 в 9103: верхняя полоса выступа (до x=7011.8, y<8029.42) + низ по шву XL.
+  const southClip = walk(defs, (n) => n.tagName === 'clipPath' && n.getAttribute('id') === southClipId)[0];
+  assert.ok(southClip, 'clipPath южного крыла 120 найден');
+  const sRects = walk(southClip, (n) => n.tagName === 'rect').map((el) => ({
+    x: attrNum(el, 'x'), y: attrNum(el, 'y'), w: attrNum(el, 'width'), h: attrNum(el, 'height'),
+  }));
+  assert.equal(sRects.length, 2, 'клип 120: полоса выступа сверху + шовная часть снизу');
+  assert.ok(sRects.some((r) => covers(r, 6975, 6600)), 'полоса выступа 120 (x≈6975, y≈6600) видна в маршруте 9103');
+  assert.ok(!sRects.some((r) => covers(r, 6975, 8100)), 'ниже y≈8029 действует шов X=6944.56');
+  assert.ok(sRects.some((r) => covers(r, 6940, 8100)), 'основная часть 120 до шва видна');
+  assert.ok(rects.some((r) => covers(r, 1000, 6600)), 'стена 313 (x≈1000, y≈6600) не обрезана');
+  assert.ok(!rects.some((r) => covers(r, 6000, 6600)), 'узел Д 120 (x≈6000, y≈6600) исключён из дворца');
+  assert.ok(!rects.some((r) => covers(r, 6975, 6600)), 'полоса выступа 120 (x≈6975, y≈6600) исключена из дворца');
+  // Пересечение дворца с узлом Д и полосой выступа 120 ограничено высотой дворца (y 6471.42..6711.48).
+  const removed = (((3954 - 3180) + (3995 - 3954)) * 1.64) * (6711.48 - 6471.42);
+  const full = 4096 * 4.12 * 1629 * 4.12;
+  // координаты rect в SVG округлены до 0.01 — допуск на округление (не на потерю части дворца).
+  assert.ok(Math.abs(rects.reduce((s, r) => s + area(r), 0) - (full - removed)) < 600, 'площадь дворца без лишней обрезки');
+  // 3) 9104 не меняется: у клуба 69 один прямоугольный клип.
+  real.map.show({ level: 9104, steps: [], activeStep: -1 });
+  rEl = rootOf(real.container);
+  const parts4 = byClass(rEl, 'jmap-part');
+  const club4 = parts4.find((p) => p.getAttribute('data-level') === '69');
+  const clubClipId = (String(club4.getAttribute('clip-path')).match(/#([^)]+)/) || [])[1];
+  const clubClip = walk(rEl, (n) => n.tagName === 'clipPath' && n.getAttribute('id') === clubClipId)[0];
+  assert.equal(walk(clubClip, (n) => n.tagName === 'rect').length, 1, '9104: клип клуба 69 прежний');
+  real.map.destroy();
+});
+
 test('DOM: уличная карта — тоннель пунктиром на реальном участке, двор, КПП, активная табличка в кадре', () => {
   const { container, map } = mountWith({
     atlas: { index: A },
@@ -1069,4 +1146,1567 @@ test('destroy освобождает контейнер', () => {
   assert.equal(container.children.length, 1);
   map.destroy();
   assert.equal(container.children.length, 0);
+});
+
+// ═════════════════════════════ stairs/lift → следующий walk, обзор, камера, анимация ═════════════════════════════
+
+const LBL_V = {
+  's:77:arr': 'Лестница А · 4 этаж',
+  's:78:up': 'Лестница А · 3 этаж',
+  'p:78:door': '101',
+  's:121:down': 'Лестница В · 2 этаж',
+  's:121:up': 'Лестница В · 3 этаж',
+  'p:121:door': '533',
+  'l:77:x': 'Лифт · 4 этаж',
+  'l:78:lift': 'Лифт · 3 этаж',
+  'p:78:lift-door': '202',
+  'j:78:j1': 'Поворот',
+};
+
+function mountLabeled(opts = {}, size = { w: 1200, h: 700 }) {
+  return mountWith({
+    atlas: { index: A },
+    labelFor: (id) => LBL_V[id] || '',
+    ...opts,
+  }, size);
+}
+
+function verticalCaseFwd() {
+  return [
+    { kind: 'stairs', level: 78, points: [[300, 300]], from: 's:77:arr', to: 's:78:up' },
+    { kind: 'walk', level: 78, points: [[300, 300], [300, 200], [600, 200], [600, 120]], from: 's:78:up', to: 'p:78:door' },
+  ];
+}
+
+test('DOM: активный stairs сразу рисует следующий соединённый walk активной линией, стрелкой, финишем и подписью двери', () => {
+  const { container, map } = mountLabeled();
+  map.show({ level: 78, steps: verticalCaseFwd(), activeStep: 0 });
+  const rootEl = rootOf(container);
+  // сама лестница не чертится линией; следующий walk — активная синяя линия 6px, белый ореол 9px, is-next
+  const lines = byClass(rootEl, 'jmap-step-line');
+  const activeLines = lines.filter((l) => l.getAttribute('data-active') === '1');
+  assert.deepEqual(activeLines.map((l) => l.getAttribute('data-step-index')), ['1']);
+  assert.equal(lines.filter((l) => l.getAttribute('data-step-index') === '0').length, 0, 'stairs не чертится');
+  const line = activeLines[0];
+  assert.equal(line.getAttribute('stroke'), '#255FF5');
+  assert.equal(line.getAttribute('stroke-width'), '6');
+  assert.equal(line.getAttribute('vector-effect'), 'non-scaling-stroke');
+  assert.ok(line.classList.contains('is-next'));
+  assert.equal(line.getAttribute('opacity'), '0.72');
+  const halo = byClass(rootEl, 'jmap-step-halo').find((h) => h.getAttribute('data-step-index') === '1');
+  assert.ok(halo && halo.classList.contains('is-active') && halo.classList.contains('is-next'));
+  assert.equal(halo.getAttribute('stroke'), '#FFFFFF');
+  assert.equal(halo.getAttribute('stroke-width'), '9');
+  assert.equal(halo.getAttribute('opacity'), '0.95');
+  // стрелки направления на следующем walk
+  const chev = byClass(rootEl, 'jmap-chevron');
+  assert.ok(chev.length >= 1, 'есть стрелки направления');
+  for (const c of chev) {
+    assert.equal(c.getAttribute('data-step-index'), '1');
+    assert.ok(c.classList.contains('is-next'));
+  }
+  const angs = chevronsOf(container).map((c) => Math.round(c.ang));
+  assert.ok(angs.includes(-90) && angs.includes(0), `направление стрелок по ходу walk: ${angs}`);
+  // у площадки один маркер лестницы (kind/stairs) и одна подпись площадки; в конце — красный финиш + подпись двери
+  const markers = byClass(rootEl, 'jmap-marker');
+  const kinds = markers.filter((m) => m.getAttribute('data-marker') === 'kind');
+  assert.equal(kinds.length, 1, 'ровно один маркер лестницы');
+  assert.equal(kinds[0].getAttribute('data-kind'), 'stairs');
+  assert.deepEqual([parseTranslate(kinds[0]).x, parseTranslate(kinds[0]).y], [300, 300]);
+  assert.equal(markers.filter((m) => ['start', 'route-start'].includes(m.getAttribute('data-marker'))).length, 0, 'нет дубля старта на площадке');
+  const endM = markers.filter((m) => m.getAttribute('data-marker') === 'end');
+  assert.equal(endM.length, 1);
+  assert.equal(markers.length, 2);
+  assert.deepEqual([parseTranslate(endM[0]).x, parseTranslate(endM[0]).y], [600, 120]);
+  const endCircle = endM[0].children.find((c) => c.tagName === 'circle' && c.getAttribute('fill') === '#EF5B3F');
+  assert.ok(endCircle, 'красный финиш');
+  const labels = byClass(rootEl, 'jmap-end-label').map((g) => ({
+    kind: g.getAttribute('data-label-kind'), id: g.getAttribute('data-for-id'), text: g.textContent,
+  }));
+  const endLabel = labels.filter((l) => l.kind === 'end' && l.id === 'p:78:door');
+  assert.equal(endLabel.length, 1);
+  assert.equal(endLabel[0].text, '101');
+  const ptLabels = labels.filter((l) => l.kind === 'point' && l.id === 's:78:up');
+  assert.equal(ptLabels.length, 1);
+  assert.equal(ptLabels[0].text, 'Лестница А · 3 этаж');
+  assert.equal(labels.filter((l) => l.id === 's:78:up').length, 1, 'подпись площадки без дублей');
+  // линия обрезана под маркерами площадки и двери
+  const d = dPoints(line.getAttribute('d'));
+  assert.ok(Math.hypot(d[0][0] - 300, d[0][1] - 300) > 1e-3, 'начало обрезано под маркером площадки');
+  assert.ok(Math.hypot(d[d.length - 1][0] - 600, d[d.length - 1][1] - 120) > 1e-3, 'конец обрезан под финишем');
+  // сам walk при выборе — обычная отрисовка (start/end, без is-next)
+  map.show({ level: 78, steps: verticalCaseFwd(), activeStep: 1 });
+  const root2 = rootOf(container);
+  const lines2 = byClass(root2, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1');
+  assert.deepEqual(lines2.map((l) => l.getAttribute('data-step-index')), ['1']);
+  assert.equal(lines2[0].classList.contains('is-next'), false);
+  assert.equal(lines2[0].getAttribute('opacity'), '1');
+  assert.deepEqual(byClass(root2, 'jmap-marker').map((m) => m.getAttribute('data-marker')).sort(), ['end', 'start']);
+});
+
+test('DOM: обратное направление stairs→walk; ID и координаты площадки обязательны, вариант без ID учитывается', () => {
+  const steps = [
+    { kind: 'stairs', level: 121, points: [[100, 100]], from: 's:78:up', to: 's:121:down' },
+    { kind: 'walk', level: 121, points: [[100, 100], [100, 300], [400, 300]], from: 's:121:down', to: 'p:121:door' },
+  ];
+  const { container, map } = mountLabeled();
+  map.show({ level: 121, steps, activeStep: 0 });
+  let rootEl = rootOf(container);
+  const active = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1');
+  assert.deepEqual(active.map((l) => l.getAttribute('data-step-index')), ['1']);
+  assert.equal(active[0].getAttribute('stroke'), '#255FF5');
+  assert.equal(active[0].getAttribute('stroke-width'), '6');
+  const angs = chevronsOf(container).map((c) => Math.round(c.ang));
+  assert.ok(angs.includes(90) && angs.includes(0), `обратное направление стрелок: ${angs}`);
+  const markers = byClass(rootEl, 'jmap-marker');
+  assert.equal(markers.filter((m) => m.getAttribute('data-marker') === 'kind').length, 1);
+  const endM = markers.find((m) => m.getAttribute('data-marker') === 'end');
+  assert.deepEqual([parseTranslate(endM).x, parseTranslate(endM).y], [400, 300]);
+  const endLbl = byClass(rootEl, 'jmap-end-label').find((g) => g.getAttribute('data-label-kind') === 'end');
+  assert.equal(endLbl.getAttribute('data-for-id'), 'p:121:door');
+  assert.equal(endLbl.textContent, '533');
+  // вариант без ID (только координаты) — соединение по совпадению площадки
+  const noIds = [
+    { kind: 'stairs', level: 121, points: [[100, 100]], kindExtra: true },
+    { kind: 'walk', level: 121, points: [[100, 100], [400, 100]] },
+  ];
+  map.show({ level: 121, steps: noIds, activeStep: 0 });
+  rootEl = rootOf(container);
+  assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 1);
+  // ID совпал, координаты разошлись → не соединяем
+  const badPt = [
+    { kind: 'stairs', level: 121, points: [[100, 100]], from: 's:78:up', to: 's:121:down' },
+    { kind: 'walk', level: 121, points: [[104, 100], [400, 100]], from: 's:121:down', to: 'p:121:door' },
+  ];
+  map.show({ level: 121, steps: badPt, activeStep: 0 });
+  rootEl = rootOf(container);
+  assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 0, 'разные координаты не соединяются');
+  assert.equal(byClass(rootEl, 'jmap-chevron').length, 0);
+  // координаты совпали, ID разные → не соединяем
+  const badId = [
+    { kind: 'stairs', level: 121, points: [[100, 100]], from: 's:78:up', to: 's:121:down' },
+    { kind: 'walk', level: 121, points: [[100, 100], [400, 100]], from: 's:121:other', to: 'p:121:door' },
+  ];
+  map.show({ level: 121, steps: badId, activeStep: 0 });
+  rootEl = rootOf(container);
+  assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 0, 'разные ID площадки не соединяются');
+  // разные уровни → не соединяем
+  const otherLevel = [
+    { kind: 'stairs', level: 121, points: [[100, 100]], from: 's:78:up', to: 's:121:down' },
+    { kind: 'walk', level: 78, points: [[100, 100], [400, 100]], from: 's:121:down', to: 'p:121:door' },
+  ];
+  map.show({ level: 121, steps: otherLevel, activeStep: 0 });
+  rootEl = rootOf(container);
+  assert.equal(byClass(rootEl, 'jmap-step-line').length, 0, 'другой этаж не соединяется');
+  assert.equal(byClass(rootEl, 'jmap-chevron').length, 0);
+});
+
+test('DOM: disconnected stairs и «нет следующего» — без линии и без чужих маркеров', () => {
+  const { container, map } = mountLabeled();
+  // disconnected: следующий walk на том же уровне, но другая площадка
+  const disconnected = [
+    { kind: 'stairs', level: 78, points: [[300, 300]], from: 's:77:arr', to: 's:78:up' },
+    { kind: 'walk', level: 78, points: [[500, 500], [700, 500]], from: 's:78:other', to: 'p:78:door' },
+  ];
+  map.show({ level: 78, steps: disconnected, activeStep: 0 });
+  let rootEl = rootOf(container);
+  const active1 = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1');
+  assert.equal(active1.length, 0, 'несвязный walk не подсвечивается');
+  assert.equal(byClass(rootEl, 'jmap-chevron').length, 0);
+  const inactiveWalk = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-step-index') === '1');
+  assert.equal(inactiveWalk.length, 1, 'walk остаётся обычной неактивной линией');
+  assert.equal(inactiveWalk[0].getAttribute('data-active'), '0');
+  const markers = byClass(rootEl, 'jmap-marker');
+  assert.equal(markers.length, 1);
+  assert.equal(markers[0].getAttribute('data-marker'), 'kind');
+  assert.equal(buildMarkerCount(rootEl, 'end'), 0);
+  // нет следующего: stairs последний шаг
+  map.show({ level: 78, steps: [{ kind: 'stairs', level: 78, points: [[300, 300]], from: 's:77:arr', to: 's:78:up' }], activeStep: 0 });
+  rootEl = rootOf(container);
+  assert.equal(byClass(rootEl, 'jmap-step-line').length, 0);
+  assert.equal(byClass(rootEl, 'jmap-step-halo').length, 0);
+  assert.equal(byClass(rootEl, 'jmap-chevron').length, 0);
+  const m2 = byClass(rootEl, 'jmap-marker');
+  assert.equal(m2.length, 1);
+  assert.equal(m2[0].getAttribute('data-marker'), 'kind');
+  assert.equal(m2[0].getAttribute('data-kind'), 'stairs');
+  const lbl = byClass(rootEl, 'jmap-end-label');
+  assert.equal(lbl.length, 1);
+  assert.equal(lbl[0].getAttribute('data-label-kind'), 'point');
+  assert.equal(lbl[0].getAttribute('data-for-id'), 's:78:up');
+});
+
+function buildMarkerCount(rootEl, type) {
+  return byClass(rootEl, 'jmap-marker').filter((m) => m.getAttribute('data-marker') === type).length;
+}
+
+test('DOM: guide/gap после stairs не соединяются; семантика активных guide/gap и gate/улицы не меняется', () => {
+  const { container, map } = mountLabeled();
+  for (const kind of ['guide', 'gap', 'exit', 'stop']) {
+    const steps = [
+      { kind: 'stairs', level: 78, points: [[300, 300]], from: 's:77:arr', to: 's:78:up' },
+      { kind, level: 78, points: [[300, 300]], from: 's:78:up', to: 'j:78:j1' },
+      { kind: 'walk', level: 78, points: [[300, 300], [500, 300]], from: 'j:78:j1', to: 'p:78:door' },
+    ];
+    map.show({ level: 78, steps, activeStep: 0 });
+    let rootEl = rootOf(container);
+    assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 0, `${kind}: нет подсветки через разрыв/указатель`);
+    assert.equal(byClass(rootEl, 'jmap-chevron').length, 0, `${kind}: нет стрелок`);
+    assert.equal(buildMarkerCount(rootEl, 'kind'), 1);
+    // активный guide/gap — прежняя семантика: только маркер прибытия, без линии
+    map.show({ level: 78, steps, activeStep: 1 });
+    rootEl = rootOf(container);
+    assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 0, `${kind} сам не чертится`);
+    const mk = byClass(rootEl, 'jmap-marker');
+    assert.equal(mk.length, 1);
+    assert.equal(mk[0].getAttribute('data-marker'), kind === 'gap' ? 'gap' : 'kind');
+    assert.equal(mk[0].getAttribute('data-kind'), kind);
+  }
+  // gap не соединяет и в обратную сторону: walk → gap → walk на улице покрыт тестом улицы; здесь лист:
+  const gapThenWalk = [
+    { kind: 'stairs', level: 78, points: [[300, 300]], from: 's:77:arr', to: 's:78:up' },
+    { kind: 'gap', level: 78, points: [[300, 300]], from: 's:78:up', to: 'j:78:gap' },
+    { kind: 'walk', level: 78, points: [[300, 300], [700, 300]], from: 'j:78:gap', to: 'p:78:door' },
+  ];
+  map.show({ level: 78, steps: gapThenWalk, activeStep: 0 });
+  const rootEl = rootOf(container);
+  assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 0);
+});
+
+test('DOM: активный lift показывает следующий соединённый walk; маркер лифта один, с подписью площадки', () => {
+  const steps = [
+    { kind: 'lift', level: 78, points: [[300, 300]], from: 'l:77:x', to: 'l:78:lift' },
+    { kind: 'walk', level: 78, points: [[300, 300], [500, 300]], from: 'l:78:lift', to: 'p:78:lift-door' },
+  ];
+  const { container, map } = mountLabeled();
+  map.show({ level: 78, steps, activeStep: 0 });
+  const rootEl = rootOf(container);
+  const active = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1');
+  assert.deepEqual(active.map((l) => l.getAttribute('data-step-index')), ['1']);
+  assert.equal(active[0].getAttribute('stroke-width'), '6');
+  assert.equal(byClass(rootEl, 'jmap-step-halo').filter((h) => h.getAttribute('data-active') === '1').length, 1);
+  assert.ok(byClass(rootEl, 'jmap-chevron').length >= 1);
+  const markers = byClass(rootEl, 'jmap-marker');
+  const kinds = markers.filter((m) => m.getAttribute('data-marker') === 'kind');
+  assert.equal(kinds.length, 1);
+  assert.equal(kinds[0].getAttribute('data-kind'), 'lift');
+  assert.deepEqual([parseTranslate(kinds[0]).x, parseTranslate(kinds[0]).y], [300, 300]);
+  assert.equal(markers.filter((m) => m.getAttribute('data-marker') === 'end').length, 1);
+  const labels = byClass(rootEl, 'jmap-end-label');
+  assert.ok(labels.some((g) => g.getAttribute('data-label-kind') === 'point' && g.getAttribute('data-for-id') === 'l:78:lift' && g.textContent === 'Лифт · 3 этаж'));
+  assert.ok(labels.some((g) => g.getAttribute('data-label-kind') === 'end' && g.getAttribute('data-for-id') === 'p:78:lift-door' && g.textContent === '202'));
+});
+
+test('DOM: обзор этажа — первый видимый stairs/lift показывает площадку и следующий walk, без дублей', () => {
+  // первый видимый шаг на уровне 78 — stairs (индекс 1), перед ним шаг с другого этажа
+  const steps = [
+    { kind: 'walk', level: 121, points: [[10, 10], [90, 10]], from: 'p:121:door', to: 'j:121:x' },
+    { kind: 'stairs', level: 78, points: [[300, 300]], from: 's:77:arr', to: 's:78:up' },
+    { kind: 'walk', level: 78, points: [[300, 300], [300, 200], [650, 200]], from: 's:78:up', to: 'p:78:door' },
+  ];
+  const { container, map } = mountLabeled();
+  map.show({ level: 78, steps, activeStep: -1 });
+  const rootEl = rootOf(container);
+  const active = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1');
+  assert.deepEqual(active.map((l) => l.getAttribute('data-step-index')), ['2'], 'подсвечен следующий walk, не stairs');
+  assert.equal(active[0].getAttribute('stroke-width'), '6');
+  assert.equal(active[0].getAttribute('stroke'), '#255FF5');
+  assert.ok(active[0].classList.contains('is-next'));
+  const halo = byClass(rootEl, 'jmap-step-halo').find((h) => h.getAttribute('data-active') === '1');
+  assert.equal(halo.getAttribute('stroke'), '#FFFFFF');
+  assert.equal(halo.getAttribute('stroke-width'), '9');
+  const chev = byClass(rootEl, 'jmap-chevron');
+  assert.ok(chev.length >= 1);
+  assert.ok(chev.every((c) => c.getAttribute('data-step-index') === '2' && c.classList.contains('is-next')));
+  const markers = byClass(rootEl, 'jmap-marker');
+  assert.equal(markers.length, 2, 'маркер площадки + красный финиш, без дублей');
+  const kindM = markers.filter((m) => m.getAttribute('data-marker') === 'kind');
+  assert.equal(kindM.length, 1);
+  assert.equal(kindM[0].getAttribute('data-kind'), 'stairs');
+  assert.deepEqual([parseTranslate(kindM[0]).x, parseTranslate(kindM[0]).y], [300, 300]);
+  assert.equal(markers.filter((m) => ['start', 'route-start'].includes(m.getAttribute('data-marker'))).length, 0);
+  const endM = markers.filter((m) => m.getAttribute('data-marker') === 'route-end');
+  assert.equal(endM.length, 1);
+  assert.deepEqual([parseTranslate(endM[0]).x, parseTranslate(endM[0]).y], [650, 200]);
+  const labels = byClass(rootEl, 'jmap-end-label').map((g) => ({
+    kind: g.getAttribute('data-label-kind'), id: g.getAttribute('data-for-id'), text: g.textContent,
+  }));
+  assert.equal(labels.filter((l) => l.kind === 'point' && l.id === 's:78:up').length, 1);
+  assert.equal(labels.filter((l) => l.id === 's:78:up').length, 1, 'нет подписи от s:77:arr и дублей');
+  assert.equal(labels.filter((l) => l.kind === 'end' && l.id === 'p:78:door').length, 1);
+  assert.equal(labels.filter((l) => l.id === 'p:78:door').length, 1);
+  // lift в обзоре — то же поведение
+  const liftSteps = [
+    { kind: 'lift', level: 78, points: [[300, 300]], from: 'l:77:x', to: 'l:78:lift' },
+    { kind: 'walk', level: 78, points: [[300, 300], [500, 300]], from: 'l:78:lift', to: 'p:78:lift-door' },
+  ];
+  map.show({ level: 78, steps: liftSteps, activeStep: -1 });
+  const rootL = rootOf(container);
+  assert.deepEqual(byClass(rootL, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').map((l) => l.getAttribute('data-step-index')), ['1']);
+  assert.equal(buildMarkerCount(rootL, 'kind'), 1);
+  assert.equal(byClass(rootL, 'jmap-marker').find((m) => m.getAttribute('data-marker') === 'kind').getAttribute('data-kind'), 'lift');
+  assert.equal(buildMarkerCount(rootL, 'route-end'), 1);
+  // обзор: следующий walk не последний (дальше guide на другом уровне) — без красного финиша и его подписи
+  const notFinal = [
+    { kind: 'stairs', level: 78, points: [[300, 300]], from: 's:77:arr', to: 's:78:up' },
+    { kind: 'walk', level: 78, points: [[300, 300], [500, 300]], from: 's:78:up', to: 'j:78:j1' },
+    { kind: 'guide', level: 121, points: [[10, 10]], from: 'j:78:j1', to: 'j:121:x' },
+  ];
+  map.show({ level: 78, steps: notFinal, activeStep: -1 });
+  const rootN = rootOf(container);
+  assert.equal(buildMarkerCount(rootN, 'kind'), 1);
+  assert.equal(buildMarkerCount(rootN, 'route-end'), 0);
+  assert.equal(buildMarkerCount(rootN, 'end'), 0);
+  assert.deepEqual(byClass(rootN, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').map((l) => l.getAttribute('data-step-index')), ['1']);
+  // обзор: первый видимый stairs без следующего — один маркер и одна подпись площадки, без линий
+  map.show({ level: 78, steps: [{ kind: 'stairs', level: 78, points: [[300, 300]], from: 's:77:arr', to: 's:78:up' }], activeStep: -1 });
+  const rootS = rootOf(container);
+  assert.equal(byClass(rootS, 'jmap-step-line').length, 0);
+  assert.equal(byClass(rootS, 'jmap-marker').length, 1);
+  assert.equal(byClass(rootS, 'jmap-marker')[0].getAttribute('data-marker'), 'kind');
+  const lblS = byClass(rootS, 'jmap-end-label');
+  assert.equal(lblS.length, 1);
+  assert.equal(lblS[0].getAttribute('data-for-id'), 's:78:up');
+});
+
+test('DOM: камера stairs/lift охватывает площадку + следующий walk (в обе стороны), 390×662 inset, minSpan 4% составного ГУК', () => {
+  const COMP_G = { ...COMP5, id: 9302, floor: 3, label: '3 этаж · 5 частей', w: 16924, h: 12232 };
+  const opts = {
+    atlas: { index: A },
+    composites: { byId: new Map([[COMP_G.id, COMP_G]]), list: [COMP_G], anchors: ANCHORS },
+    labelFor: (id) => LBL_V[id] || (id === 'p:9302:door' ? '511ю' : ''),
+  };
+  // 390×844: карта над нижним листом 128px → root 390×662, поля как sceneInsets() на мобильном
+  const { container, map } = mountWith(opts, { w: 390, h: 662 });
+  map.setInsets({ top: 54, right: 8, bottom: 8, left: 8 });
+  const landing = [6900, 3500];
+  const door = [7300, 3500];
+  const mkSteps = (a, b) => [
+    { kind: 'stairs', level: COMP_G.id, points: [landing], from: 's:122:right', to: 's:9302:down' },
+    { kind: 'walk', level: COMP_G.id, points: [landing, [(a[0] + b[0]) / 2, 3430], b], from: 's:9302:down', to: 'p:9302:door' },
+  ];
+  const check = (label) => {
+    const st = map.getState();
+    const pL = { x: st.tx + landing[0] * st.k, y: st.ty + landing[1] * st.k };
+    const pD = { x: st.tx + door[0] * st.k, y: st.ty + door[1] * st.k };
+    const len = Math.hypot(pD.x - pL.x, pD.y - pL.y);
+    assert.ok(len >= 120 && len <= 175, `${label}: маршрут ~400 ед. занимает ${len.toFixed(1)}px (ожидалось 120–175)`);
+    // 3.5–4.5% baseSpan с учётом availW=254 (390−16−120): k в полосе 0.3335…0.4289
+    assert.ok(st.k >= 0.333 && st.k <= 0.430, `${label}: k=${st.k}`);
+    // площадка и конец walk помещаются с маркерами (радиус ~11.5) в контейнере с учётом inset
+    for (const p of [pL, pD]) {
+      assert.ok(p.x >= 8 + 11.5 && p.x <= 390 - 8 - 11.5, `${label}: x=${p.x}`);
+      assert.ok(p.y >= 54 + 11.5 && p.y <= 662 - 8 - 11.5, `${label}: y=${p.y}`);
+    }
+    // центр объединённого bbox (площадка + точки walk) — в центре availRect
+    assert.ok(Math.abs((pL.x + pD.x) / 2 - 195) < 1.5, `${label}: центр по X ${(pL.x + pD.x) / 2}`);
+    const cyBBox = (Math.min(landing[1], door[1], 3430) + Math.max(landing[1], door[1], 3430)) / 2;
+    assert.ok(Math.abs(st.ty + cyBBox * st.k - (54 + 600 / 2)) < 1e-6, `${label}: центр по Y bbox в availRect`);
+  };
+  map.show({ level: COMP_G.id, steps: mkSteps(landing, door), activeStep: 0 });
+  check('прямое');
+  // обратное направление/геометрия: площадка та же, walk уходит в другую сторону
+  map.show({ level: COMP_G.id, steps: mkSteps(landing, [6500, 3500]), activeStep: 0 });
+  const stR = map.getState();
+  const pLr = { x: stR.tx + landing[0] * stR.k, y: stR.ty + landing[1] * stR.k };
+  const pDr = { x: stR.tx + 6500 * stR.k, y: stR.ty + 3500 * stR.k };
+  assert.ok(Math.abs(pLr.x - pDr.x) >= 120 && Math.abs(pLr.x - pDr.x) <= 175, 'обратное направление: та же читаемость');
+  assert.ok(pLr.x >= 8 + 11.5 && pDr.x >= 8 + 11.5 && pLr.x <= 390 - 8 - 11.5 && pDr.x <= 390 - 8 - 11.5);
+  // короткий walk сам по себе на составном этаже — тот же масштаб
+  map.show({ level: COMP_G.id, steps: [{ kind: 'walk', level: COMP_G.id, points: [landing, door], from: 's:9302:down', to: 'p:9302:door' }], activeStep: 0 });
+  const stW = map.getState();
+  const lenW = Math.abs(door[0] - landing[0]) * stW.k;
+  assert.ok(lenW >= 120 && lenW <= 175, `короткий walk на сборке: ${lenW.toFixed(1)}px`);
+  // обзор этажа с той же парой шагов — тоже читаемо
+  map.show({ level: COMP_G.id, steps: mkSteps(landing, door), activeStep: -1 });
+  const stO = map.getState();
+  const lenO = Math.abs(door[0] - landing[0]) * stO.k;
+  assert.ok(lenO >= 120 && lenO <= 175, `обзор сборки: ${lenO.toFixed(1)}px`);
+  // одиночный лист сохраняет прежний minSpan 12% (не 4%): короткий walk не приближается втрое сильнее
+  const single = mountWith({ atlas: { index: A }, labelFor: (id) => LBL_V[id] || '' });
+  single.map.show({ level: 78, steps: [{ kind: 'walk', level: 78, points: [[100, 100], [200, 100]], from: 'a', to: 'b' }], activeStep: 0 });
+  const kSingle = single.map.getState().k;
+  assert.ok(kSingle < 6, `одиночный лист: k=${kSingle} (ожидалось ≈4.83 по minSpan 12%, без нового 4%)`);
+});
+
+test('DOM: выбор шага — 320ms по текущей кривой, reduced motion/без анимации сразу, pan не сбрасывается', () => {
+  const origPerf = Object.getOwnPropertyDescriptor(globalThis, 'performance');
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCaf = globalThis.cancelAnimationFrame;
+  let now = 1000;
+  let rafQ = new Map();
+  let rafSeq = 0;
+  const flush = (dt) => {
+    now += dt;
+    const q = [...rafQ.entries()];
+    rafQ.clear();
+    for (const [, cb] of q) cb(now);
+  };
+  try {
+    installDom();
+    Object.defineProperty(globalThis, 'performance', { value: { now: () => now }, configurable: true });
+    globalThis.requestAnimationFrame = (cb) => { const id = ++rafSeq; rafQ.set(id, cb); return id; };
+    globalThis.cancelAnimationFrame = (id) => { rafQ.delete(id); };
+    const container = new FakeEl('div');
+    container.clientWidth = 1200;
+    container.clientHeight = 700;
+    const map = mountJourneyMap(container, {
+      atlas: { index: A },
+      labelFor: (id) => LBL_V[id] || '',
+      reducedMotion: () => false,
+      fetch: false,
+    });
+    const steps = [
+      { kind: 'walk', level: 78, points: [[100, 100], [900, 100]], from: 'a', to: 'b' },
+      { kind: 'walk', level: 78, points: [[100, 700], [300, 700]], from: 'b', to: 'c' },
+    ];
+    map.show({ level: 78, steps, activeStep: 0 });
+    const start = { ...map.getState() };
+    assert.equal(rafQ.size, 0, 'show без анимации');
+    map.setActiveStep(1);
+    // отклик DOM сразу: активная линия и пины шага 1 уже в разметке, камера ещё стартует
+    const rootEl = rootOf(container);
+    assert.deepEqual(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').map((l) => l.getAttribute('data-step-index')), ['1']);
+    assert.equal(rafQ.size, 1, 'запущен кадр перехода');
+    // одинаковые insets/размер не прерывают переход
+    map.setInsets({ top: 0, right: 0, bottom: 0, left: 0 });
+    map.resize();
+    assert.equal(rafQ.size, 1, 'анимация не сброшена resize/setInsets без изменений');
+    const beforeFrame = { ...map.getState() };
+    assert.deepEqual(beforeFrame, start, 'до кадра камера не прыгает');
+    flush(160);
+    const mid = { ...map.getState() };
+    assert.equal(rafQ.size, 1, 'второй кадр запланирован');
+    flush(160);
+    const end = { ...map.getState() };
+    assert.equal(rafQ.size, 0, 'переход завершён за 320ms');
+    const ease = 1 - Math.pow(1 - 0.5, 3);
+    assert.ok(Math.abs(mid.k - (start.k + (end.k - start.k) * ease)) < 1e-9, 'текущая кривая easeOutCubic на середине');
+    assert.ok(Math.abs(mid.tx - (start.tx + (end.tx - start.tx) * ease)) < 1e-9);
+    assert.ok(Math.abs(mid.ty - (start.ty + (end.ty - start.ty) * ease)) < 1e-9);
+    assert.ok(Math.abs(end.k - start.k) > 1e-6 && Math.abs(mid.k - end.k) > 1e-6);
+    // animate:false — мгновенно
+    map.setActiveStep(0, { animate: false });
+    assert.equal(rafQ.size, 0);
+    const instantBack = { ...map.getState() };
+    assert.ok(Math.abs(instantBack.k - start.k) < 1e-6 && Math.abs(instantBack.tx - start.tx) < 1e-6);
+    // pan не сбрасывается resize/setInsets с теми же полями
+    const svg = walk(rootEl, (n) => n.classList.contains('jmap-svg'))[0];
+    const beforePan = { ...map.getState() };
+    svg.dispatch('pointerdown', { pointerId: 7, pointerType: 'touch', button: 0, clientX: 400, clientY: 300 });
+    svg.dispatch('pointermove', { pointerId: 7, pointerType: 'touch', clientX: 452, clientY: 333 });
+    svg.dispatch('pointerup', { pointerId: 7, pointerType: 'touch', clientX: 452, clientY: 333 });
+    const afterPan = { ...map.getState() };
+    assert.ok(Math.abs(afterPan.tx - beforePan.tx - 52) < 1e-6 && Math.abs(afterPan.ty - beforePan.ty - 33) < 1e-6, 'pan применился');
+    map.resize();
+    map.setInsets({ top: 0, right: 0, bottom: 0, left: 0 });
+    const afterPan2 = { ...map.getState() };
+    assert.ok(Math.abs(afterPan2.tx - afterPan.tx) < 1e-6 && Math.abs(afterPan2.ty - afterPan.ty) < 1e-6 && Math.abs(afterPan2.k - afterPan.k) < 1e-6, 'камера после pan сохранена');
+    map.destroy();
+
+    // reduced motion: выбор шага мгновенно, без кадров анимации
+    installDom();
+    globalThis.requestAnimationFrame = (cb) => { const id = ++rafSeq; rafQ.set(id, cb); return id; };
+    globalThis.cancelAnimationFrame = (id) => { rafQ.delete(id); };
+    const c2 = new FakeEl('div');
+    c2.clientWidth = 1200;
+    c2.clientHeight = 700;
+    const map2 = mountJourneyMap(c2, {
+      atlas: { index: A },
+      labelFor: (id) => LBL_V[id] || '',
+      reducedMotion: () => true,
+      fetch: false,
+    });
+    map2.show({ level: 78, steps: verticalCaseFwd(), activeStep: -1 });
+    assert.equal(rafQ.size, 0);
+    map2.setActiveStep(0);
+    assert.equal(rafQ.size, 0, 'reduced motion: без анимации');
+    // отклик сразу: линия следующего walk и маркер площадки уже на месте, камера сразу в цели
+    const root2 = rootOf(c2);
+    assert.deepEqual(byClass(root2, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').map((l) => l.getAttribute('data-step-index')), ['1']);
+    assert.equal(buildMarkerCount(root2, 'kind'), 1);
+    const st2 = map2.getState();
+    const expectedK = Math.min((1200 - 120) / (600 - 300 + 120), (700 - 120) / (300 - 120 + 120));
+    // bbox площадки (300,300) и walk (300,300..600,120): bw=300, bh=180; minSpan листа 120 => bw=max(300,120)=300, bh=max(180,120)=180
+    const expK = Math.min(1080 / 300, 580 / 180);
+    void expectedK;
+    assert.ok(Math.abs(st2.k - expK) < 1e-9, `камера сразу в цели: ${st2.k} vs ${expK}`);
+    map2.destroy();
+  } finally {
+    Object.defineProperty(globalThis, 'performance', origPerf);
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCaf;
+  }
+});
+
+// ═════════════════════════════ guide между двумя walk: «Отсюда» / «Продолжение» ═════════════════════════════
+
+const COMP_GUIDE = { ...COMP5, id: 9303, floor: 3, label: '3 этаж · 5 частей', w: 16924, h: 12232 };
+const LBL_GUIDE = {
+  's:9303:a': 'Старт',
+  's:9303:b': 'Финиш',
+  'g:from': 'Начало перехода',
+  'g:to': 'Ориентир',
+  'g:other': 'Другое место',
+};
+
+function guideMount(size) {
+  return mountWith({
+    atlas: { index: A },
+    composites: { byId: new Map([[COMP_GUIDE.id, COMP_GUIDE]]), list: [COMP_GUIDE], anchors: ANCHORS },
+    labelFor: (id) => LBL_GUIDE[id] || '',
+  }, size);
+}
+
+function guidePairSteps() {
+  return [
+    { kind: 'walk', level: 9303, points: [[6850, 5884], [6850, 6014.7]], from: 's:9303:a', to: 'g:from' },
+    { kind: 'guide', level: 9303, points: [[6620, 6692.62]], from: 'g:from', to: 'g:to' },
+    { kind: 'walk', level: 9303, points: [[6620, 6692.62], [6100, 8500]], from: 'g:to', to: 's:9303:b' },
+  ];
+}
+
+function guideLabelRects(container, map) {
+  const rootEl = rootOf(container);
+  const st = map.getState();
+  return byClass(rootEl, 'jmap-end-label').map((g) => {
+    const tr = parseTranslate(g);
+    const m = String(g.getAttribute('transform') || '').match(/translate\([^)]*\)\s+scale\(([^)]+)\)\s+translate\(([-0-9.eE]+)\s+([-0-9.eE]+)\)/);
+    const r = g.children.find((c) => c.tagName === 'rect');
+    const w = Number(r.getAttribute('width'));
+    const h = Number(r.getAttribute('height'));
+    const dx = m ? Number(m[2]) : 0;
+    const dy = m ? Number(m[3]) : 0;
+    return {
+      x: st.tx + tr.x * st.k + dx,
+      y: st.ty + tr.y * st.k + dy,
+      w, h,
+      text: g.textContent,
+      kind: g.getAttribute('data-label-kind'),
+      id: g.getAttribute('data-for-id'),
+      ax: tr.x, ay: tr.y,
+      visible: g.style.display !== 'none',
+    };
+  });
+}
+
+function assertLabelRectsClean(rects, avail, name) {
+  assert.equal(rects.length, 2, `${name}: две подписи`);
+  for (const r of rects) {
+    assert.ok(r.visible, `${name}: подпись «${r.text}» видима`);
+    assert.ok(r.x >= avail.x + 3.5 && r.y >= avail.y + 3.5 && r.x + r.w <= avail.x + avail.w - 3.5 && r.y + r.h <= avail.y + avail.h - 3.5,
+      `${name}: подпись «${r.text}» внутри свободной области без прижатия к краю: ${JSON.stringify(r)}`);
+  }
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i]; const b = rects[j];
+      const overlap = !(a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y);
+      assert.equal(overlap, false, `${name}: подписи «${a.text}» и «${b.text}» не налезают`);
+    }
+  }
+}
+
+test('DOM: выбранный guide между двумя walk — два спокойных пина i, «Отсюда» и «Продолжение», без линии/стрелок через пробел', () => {
+  const steps = guidePairSteps();
+  const A = [6850, 6014.7];
+  const B = [6620, 6692.62];
+
+  // 390×844: карта над нижним листом → 390×662, мобильные поля
+  const { container, map } = guideMount({ w: 390, h: 662 });
+  map.setInsets({ top: 54, right: 8, bottom: 8, left: 8 });
+  map.show({ level: 9303, steps, activeStep: 1 });
+  let rootEl = rootOf(container);
+  // два спокойных маркера-пина i в точках «Отсюда» (конец прошлого walk) и «Продолжение» (guide/старт следующего)
+  const markers = byClass(rootEl, 'jmap-marker');
+  assert.equal(markers.length, 2, 'два маркера, без дубля и без старого одиночного');
+  for (const m of markers) {
+    assert.equal(m.getAttribute('data-marker'), 'kind');
+    assert.equal(m.getAttribute('data-kind'), 'guide');
+    assert.equal(m.getAttribute('data-step-index'), '1');
+    assert.ok(m.children.some((c) => c.tagName === 'text' && c.textContent === 'i'), 'в стиле пина i');
+  }
+  const mPts = markers.map(parseTranslate).map((t) => [t.x, t.y]);
+  assert.ok(mPts.some((p) => Math.hypot(p[0] - A[0], p[1] - A[1]) < 1e-6), 'маркер «Отсюда» в конце предыдущего walk');
+  assert.ok(mPts.some((p) => Math.hypot(p[0] - B[0], p[1] - B[1]) < 1e-6), 'маркер «Продолжение» в точке guide/старте следующего');
+  // семантика guide: сам guide линией не чертится; между точками нет активной линии и стрелок поперёк пробела
+  const activeLines = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1');
+  assert.equal(activeLines.length, 0, 'нет активной линии через guide-пробел');
+  assert.equal(byClass(rootEl, 'jmap-chevron').length, 0, 'нет стрелок поперёк пробела');
+  assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-step-index') === '1').length, 0, 'guide не чертится');
+  assert.deepEqual(byClass(rootEl, 'jmap-step-line').map((l) => l.getAttribute('data-step-index')).sort(), ['0', '2'], 'walk остаются обычными неактивными линиями');
+  // подписи в стиле текущих: jmap-end-label, спокойные, с текстами «Отсюда» / «Продолжение», без «Ориентир»
+  const rects = guideLabelRects(container, map);
+  assert.equal(rects.length, 2);
+  const lFrom = rects.find((r) => r.text === 'Отсюда');
+  const lTo = rects.find((r) => r.text === 'Продолжение');
+  assert.ok(lFrom && lTo, `тексты подписей: ${rects.map((r) => r.text)}`);
+  assert.ok(!rects.some((r) => r.text === 'Ориентир'), 'старая подпись не дублируется');
+  assert.ok(Math.hypot(lFrom.ax - A[0], lFrom.ay - A[1]) < 1e-6, '«Отсюда» привязана к концу прошлого walk');
+  assert.ok(Math.hypot(lTo.ax - B[0], lTo.ay - B[1]) < 1e-6, '«Продолжение» привязана к точке guide');
+  for (const r of rects) {
+    assert.equal(r.kind, 'point');
+    assert.equal(r.id, r.text === 'Отсюда' ? 'g:from' : 'g:to');
+  }
+  assertLabelRectsClean(rects, { x: 8, y: 54, w: 374, h: 600 }, '390');
+  // камера кадрирует ОДНОВРЕМЕННО обе точки: обе в свободной области, без прижатия к краям, центр bbox — в центре
+  const st = map.getState();
+  const sA = { x: st.tx + A[0] * st.k, y: st.ty + A[1] * st.k };
+  const sB = { x: st.tx + B[0] * st.k, y: st.ty + B[1] * st.k };
+  for (const [name, sp] of [['Отсюда', sA], ['Продолжение', sB]]) {
+    assert.ok(sp.x >= 8 + 20 && sp.x <= 382 - 20 && sp.y >= 54 + 20 && sp.y <= 654 - 20, `${name} в кадре с запасом: ${sp.x.toFixed(1)}, ${sp.y.toFixed(1)}`);
+  }
+  assert.ok(Math.abs((sA.x + sB.x) / 2 - 195) < 1.5, 'центр кадра по X — середина пары');
+  assert.ok(Math.abs((sA.y + sB.y) / 2 - (54 + 300)) < 1.5, 'центр кадра по Y — середина пары');
+  // маркеры не налезают на подписи
+  for (const r of rects) {
+    for (const sp of [sA, sB]) {
+      const nx = Math.max(r.x, Math.min(sp.x, r.x + r.w));
+      const ny = Math.max(r.y, Math.min(sp.y, r.y + r.h));
+      assert.ok(Math.hypot(sp.x - nx, sp.y - ny) >= 9.5 + 1.5, `подпись «${r.text}» не налезает на пин`);
+    }
+  }
+
+  // крупный масштаб (1440×846, панель слева ~418): точки не прижаты к краям, подписи обе видны и не налезают
+  const big = guideMount({ w: 1440, h: 846 });
+  big.map.setInsets({ top: 14, right: 18, bottom: 14, left: 418 });
+  big.map.show({ level: 9303, steps, activeStep: 1 });
+  const availBig = { x: 418, y: 14, w: 1440 - 418 - 18, h: 846 - 14 - 14 };
+  const rectsBig = guideLabelRects(big.container, big.map);
+  assertLabelRectsClean(rectsBig, availBig, '1440');
+  const stBig = big.map.getState();
+  const bA = { x: stBig.tx + A[0] * stBig.k, y: stBig.ty + A[1] * stBig.k };
+  const bB = { x: stBig.tx + B[0] * stBig.k, y: stBig.ty + B[1] * stBig.k };
+  for (const sp of [bA, bB]) {
+    assert.ok(sp.x >= availBig.x + 40 && sp.x <= availBig.x + availBig.w - 40 && sp.y >= availBig.y + 40 && sp.y <= availBig.y + availBig.h - 40,
+      `крупный масштаб: пин не прижат к краям: ${sp.x.toFixed(1)}, ${sp.y.toFixed(1)}`);
+  }
+  // при увеличении (zoom) подписи не прибиваются к краям: либо внутри свободной области, либо скрыты
+  big.map.zoomBy(1.6);
+  const rectsZoom = guideLabelRects(big.container, big.map);
+  for (const r of rectsZoom) {
+    if (!r.visible) continue;
+    assert.ok(r.x >= availBig.x && r.y >= availBig.y && r.x + r.w <= availBig.x + availBig.w && r.y + r.h <= availBig.y + availBig.h, 'после зума подпись не выходит за поля');
+  }
+});
+
+test('DOM: guide — обратное направление, несовпадения from/to/уровня и короткий «в упор» дают прежнее поведение', () => {
+  const A = [6850, 6014.7];
+  const B = [6620, 6692.62];
+  const { container, map } = guideMount({ w: 390, h: 662 });
+  map.setInsets({ top: 54, right: 8, bottom: 8, left: 8 });
+  const fallbackCheck = (label) => {
+    const rootEl = rootOf(container);
+    const markers = byClass(rootEl, 'jmap-marker');
+    assert.equal(markers.length, 1, `${label}: один прежний маркер`);
+    assert.equal(markers[0].getAttribute('data-marker'), 'kind');
+    assert.equal(markers[0].getAttribute('data-kind'), 'guide');
+    const tr = parseTranslate(markers[0]);
+    assert.ok(Math.hypot(tr.x - B[0], tr.y - B[1]) < 1e-6, `${label}: маркер в точке guide`);
+    const labels = guideLabelRects(container, map);
+    assert.equal(labels.length, 1, `${label}: одна прежняя подпись`);
+    assert.equal(labels[0].text, 'Ориентир', `${label}: текущая подпись`);
+    assert.ok(!labels.some((l) => l.text === 'Отсюда' || l.text === 'Продолжение'));
+    assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 0, `${label}: guide не чертится`);
+    assert.equal(byClass(rootEl, 'jmap-chevron').length, 0);
+  };
+
+  // обратное направление: Отсюда — конец предыдущего walk (здесь бывший «to»), Продолжение — guide/старт следующего
+  const rev = [
+    { kind: 'walk', level: 9303, points: [[6100, 8500], [6620, 6692.62]], from: 's:9303:b', to: 'g:to' },
+    { kind: 'guide', level: 9303, points: [[6850, 6014.7]], from: 'g:to', to: 'g:from' },
+    { kind: 'walk', level: 9303, points: [[6850, 6014.7], [6850, 5884]], from: 'g:from', to: 's:9303:a' },
+  ];
+  map.show({ level: 9303, steps: rev, activeStep: 1 });
+  let rects = guideLabelRects(container, map);
+  let lFrom = rects.find((r) => r.text === 'Отсюда');
+  let lTo = rects.find((r) => r.text === 'Продолжение');
+  assert.ok(lFrom && lTo, 'обратное направление: обе подписи');
+  assert.ok(Math.hypot(lFrom.ax - B[0], lFrom.ay - B[1]) < 1e-6, 'обратное: «Отсюда» в конце предыдущего walk');
+  assert.ok(Math.hypot(lTo.ax - A[0], lTo.ay - A[1]) < 1e-6, 'обратное: «Продолжение» в точке guide');
+  assertLabelRectsClean(rects, { x: 8, y: 54, w: 374, h: 600 }, '390 обратное');
+
+  // несовпадение prev.to !== guide.from
+  const badPrev = guidePairSteps();
+  badPrev[0] = { ...badPrev[0], to: 'g:other' };
+  map.show({ level: 9303, steps: badPrev, activeStep: 1 });
+  fallbackCheck('prev.to ≠ guide.from');
+  // несовпадение guide.to !== next.from
+  const badNext = guidePairSteps();
+  badNext[2] = { ...badNext[2], from: 'g:other' };
+  map.show({ level: 9303, steps: badNext, activeStep: 1 });
+  fallbackCheck('guide.to ≠ next.from');
+  // другой уровень у предыдущего/следующего walk
+  const badLvl = guidePairSteps();
+  badLvl[0] = { ...badLvl[0], level: 78 };
+  map.show({ level: 9303, steps: badLvl, activeStep: 1 });
+  fallbackCheck('прошлый walk с другого уровня');
+  const badLvl2 = guidePairSteps();
+  badLvl2[2] = { ...badLvl2[2], level: 78 };
+  map.show({ level: 9303, steps: badLvl2, activeStep: 1 });
+  fallbackCheck('следующий walk с другого уровня');
+  // следующий шаг не walk (gap) — связь не строится
+  const badGap = guidePairSteps();
+  badGap[2] = { kind: 'gap', level: 9303, points: [[6620, 6692.62]], from: 'g:to', to: 's:9303:b' };
+  map.show({ level: 9303, steps: badGap, activeStep: 1 });
+  fallbackCheck('после guide gap');
+  // нет предыдущего/следующего
+  map.show({ level: 9303, steps: [guidePairSteps()[1]], activeStep: 0 });
+  fallbackCheck('одиночный guide');
+
+  // короткий guide «в упор» (точки рядом): на 390 нет места — прежнее поведение, без пары подписей и налезаний
+  const shortSteps = (d) => [
+    { kind: 'walk', level: 9303, points: [[6850, 5900], [6850, 6000]], from: 's:9303:a', to: 'g:from' },
+    { kind: 'guide', level: 9303, points: [[6850, 6000 + d]], from: 'g:from', to: 'g:to' },
+    { kind: 'walk', level: 9303, points: [[6850, 6000 + d], [6100, 8500]], from: 'g:to', to: 's:9303:b' },
+  ];
+  const shortB = [6850, 6004];
+  const checkShortFallback = (label) => {
+    const rootEl = rootOf(container);
+    const markers = byClass(rootEl, 'jmap-marker');
+    assert.equal(markers.length, 1, `${label}: один маркер`);
+    const tr = parseTranslate(markers[0]);
+    assert.ok(Math.hypot(tr.x - shortB[0], tr.y - shortB[1]) < 1e-6);
+    const labels = guideLabelRects(container, map);
+    assert.equal(labels.length, 1, `${label}: одна подпись`);
+    assert.equal(labels[0].text, 'Ориентир');
+    assert.equal(byClass(rootEl, 'jmap-chevron').length, 0);
+  };
+  map.show({ level: 9303, steps: shortSteps(4), activeStep: 1 });
+  checkShortFallback('короткий guide 4 ед. на 390');
+  // тот же короткий guide на крупном экране: места хватает (масштаб больше) — показываем пару без прижатия к краям
+  const big = guideMount({ w: 1440, h: 846 });
+  big.map.setInsets({ top: 14, right: 18, bottom: 14, left: 418 });
+  big.map.show({ level: 9303, steps: shortSteps(40), activeStep: 1 });
+  const availBig = { x: 418, y: 14, w: 1440 - 418 - 18, h: 846 - 14 - 14 };
+  const bigRects = guideLabelRects(big.container, big.map);
+  const bigMarkers = byClass(rootOf(big.container), 'jmap-marker');
+  assert.equal(bigMarkers.length, 2, 'крупный масштаб: короткому guide 40 ед. хватает места для пары');
+  assertLabelRectsClean(bigRects, availBig, '1440 короткий guide');
+  const stBig = big.map.getState();
+  for (const p of [[6850, 6000], [6850, 6040]]) {
+    const sx = stBig.tx + p[0] * stBig.k;
+    const sy = stBig.ty + p[1] * stBig.k;
+    assert.ok(sx >= availBig.x + 40 && sx <= availBig.x + availBig.w - 40 && sy >= availBig.y + 40 && sy <= availBig.y + availBig.h - 40, 'короткий guide на крупном экране не прижат к краям');
+  }
+});
+
+// ── Реальная сеть: новые стыки 9102 без guide (смежные walk) и оставшиеся guide/gap ──
+const REAL_NET = (() => {
+  const pub = path.join(root, 'public');
+  const netFiles = ['guk', 'tower', 'ulk', 'street', 'other', 'access', 'palace', 'links', 'halls', 'extra', 'upper', 'rooms', 'letters'];
+  const paths = netFiles.map((n) => path.join(pub, 'network', `${n}.json`));
+  if (!paths.every((f) => fs.existsSync(f))) return null;
+  const chunks = paths.map((f) => JSON.parse(fs.readFileSync(f, 'utf8')));
+  const atlasReal = JSON.parse(fs.readFileSync(path.join(pub, 'atlas', 'index.json'), 'utf8'));
+  const compRaw = JSON.parse(fs.readFileSync(path.join(pub, 'data', 'composites.json'), 'utf8'));
+  const index = buildJourneyIndex(chunks, atlasReal, compRaw);
+  const compList = compRaw.composites.slice().sort((a, b) => a.floor - b.floor);
+  const compById = new Map(compList.map((c) => [c.id, c]));
+  const labelFor = (id) => {
+    const n = index.byId.get(id);
+    return n ? (n.displayLabel || n.label || 'Ориентир') : '';
+  };
+  const plan = (a, b) => {
+    const fa = searchJourney(index, a, 5).find((x) => x.kind === 'room');
+    const fb = searchJourney(index, b, 5).find((x) => x.kind === 'room');
+    assert.ok(fa && fb, `поиск ${a}/${b}`);
+    return planJourney(index, [fa.id, fb.id], {});
+  };
+  // Точный маршрут по id узлов сети (без поисковой подмены): для проверки конкретных guide/gap.
+  const planIds = (aId, bId) => {
+    assert.ok(index.byId.has(aId), `узел ${aId}`);
+    assert.ok(index.byId.has(bId), `узел ${bId}`);
+    return planJourney(index, [aId, bId], {});
+  };
+  const mount = (size) => mountWith({
+    atlas: { index: atlasReal },
+    composites: { byId: compById, list: compList, anchors: compRaw.anchors },
+    labelFor,
+  }, size);
+  return { plan, planIds, mount };
+})();
+
+function linesByActive(rootEl) {
+  const lines = byClass(rootEl, 'jmap-step-line');
+  const act = lines.filter((l) => l.getAttribute('data-active') === '1');
+  const inact = lines.filter((l) => l.getAttribute('data-active') === '0');
+  return { lines, act, inact };
+}
+
+function trimArcPx(pts, trimmedPt, k, fromEnd = false) {
+  const P = fromEnd ? pts.slice().reverse() : pts;
+  let total = 0;
+  let best = Infinity;
+  for (let i = 0; i < P.length - 1; i++) {
+    const a = P[i]; const b = P[i + 1];
+    const dx = b[0] - a[0]; const dy = b[1] - a[1];
+    const L = Math.hypot(dx, dy);
+    if (L < 1e-9) continue;
+    const t = Math.max(0, Math.min(1, ((trimmedPt[0] - a[0]) * dx + (trimmedPt[1] - a[1]) * dy) / (L * L)));
+    const q = [a[0] + dx * t, a[1] + dy * t];
+    if (Math.hypot(trimmedPt[0] - q[0], trimmedPt[1] - q[1]) * k < 0.3) best = Math.min(best, (total + L * t) * k);
+    total += L;
+  }
+  return best;
+}
+
+function assertBrightWithArrows(rootEl, idxList, label, opts = {}) {
+  const { act, inact } = linesByActive(rootEl);
+  assert.deepEqual(act.map((l) => l.getAttribute('data-step-index')).sort(), idxList.map(String).sort(), `${label}: яркие линии ${idxList}`);
+  if (opts.allowInactive) assert.ok(inact.every((l) => l.getAttribute('opacity') === '0.34'), `${label}: остальные линии обычные неактивные`);
+  else assert.equal(inact.length, 0, `${label}: неактивных/выцветших линий нет`);
+  for (const l of act) {
+    assert.equal(l.getAttribute('stroke'), '#255FF5', `${label}: синий трек`);
+    assert.equal(l.getAttribute('stroke-width'), '6');
+    assert.equal(l.getAttribute('opacity'), '1', `${label}: 100% без выцветания`);
+    assert.equal(l.classList.contains('is-next'), false, `${label}: не мягкий следующий`);
+    const halo = byClass(rootEl, 'jmap-step-halo').find((h) => h.getAttribute('data-step-index') === l.getAttribute('data-step-index'));
+    assert.ok(halo && halo.classList.contains('is-active'), `${label}: белый ореол на каждом шаге цепочки`);
+    assert.equal(halo.getAttribute('stroke'), '#FFFFFF');
+    assert.equal(halo.getAttribute('stroke-width'), '9');
+    assert.equal(halo.getAttribute('opacity'), '1');
+  }
+  const chev = byClass(rootEl, 'jmap-chevron');
+  const chevIdx = new Set(chev.map((c) => c.getAttribute('data-step-index')));
+  for (const idx of idxList) assert.ok(chevIdx.has(String(idx)), `${label}: стрелки на шаге ${idx}`);
+  assert.ok(chev.every((c) => idxList.map(String).includes(c.getAttribute('data-step-index')) && !c.classList.contains('is-next')), `${label}: стрелки только на цепочке и не мягкие`);
+}
+
+function assertNoTransferLabels(container, map, label) {
+  const labels = liveEndLabels(container, map);
+  for (const l of labels) {
+    assert.ok(!/Переход · шаг|Продолжение|Отсюда/.test(l.text), `${label}: нет ложной подписи пересадки «${l.text}»`);
+  }
+  return labels;
+}
+
+function seamUntrimmed(rootEl, aIdx, bIdx, seam, k, label) {
+  const dA = dPoints(byClass(rootEl, 'jmap-step-line').find((l) => l.getAttribute('data-step-index') === String(aIdx)).getAttribute('d'));
+  const dB = dPoints(byClass(rootEl, 'jmap-step-line').find((l) => l.getAttribute('data-step-index') === String(bIdx)).getAttribute('d'));
+  const la = dA[dA.length - 1];
+  const fb = dB[0];
+  assert.ok(Math.hypot(la[0] - seam[0], la[1] - seam[1]) * k < 0.35, `${label}: линия шага ${aIdx} доходит до шва без обрезки`);
+  assert.ok(Math.hypot(fb[0] - seam[0], fb[1] - seam[1]) * k < 0.35, `${label}: линия шага ${bIdx} начинается в шве без обрезки`);
+}
+
+test('DOM: 319 ↔ 511ю — новый маршрут 8 шагов без guide: обзор 9102 — оба смежных walk яркие 100% со стрелками, без ложных пинов (реальная сеть)', () => {
+  if (!REAL_NET) return;
+  const fwd = REAL_NET.plan('319', '511ю');
+  const rev = REAL_NET.plan('511ю', '319');
+  assert.equal(fwd.status, 'ok', fwd.message);
+  assert.equal(rev.status, 'ok', rev.message);
+  assert.equal(fwd.steps.length, 8, '319→511ю: 8 шагов');
+  assert.equal(rev.steps.length, 8, '511ю→319: 8 шагов');
+  assert.deepEqual(fwd.steps.map((s) => s.kind), ['walk', 'stairs', 'walk', 'walk', 'stairs', 'walk', 'stairs', 'walk']);
+  assert.deepEqual(rev.steps.map((s) => s.kind), ['walk', 'stairs', 'walk', 'stairs', 'walk', 'walk', 'stairs', 'walk']);
+  assert.ok(!fwd.steps.some((s) => s.kind === 'guide') && !rev.steps.some((s) => s.kind === 'guide'), 'guide на стыках больше нет');
+  // 9102: лестница прихода + два смежных walk с общим швом, затем лестница на другой этаж
+  for (const [steps, sIdx, w1, w2, nxt] of [[fwd.steps, 1, 2, 3, 4], [rev.steps, 3, 4, 5, 6]]) {
+    assert.equal(steps[sIdx].kind, 'stairs');
+    assert.equal(steps[sIdx].level, steps[w1].level, 'площадка и walk на 9102');
+    assert.equal(steps[w1].level, steps[w2].level);
+    assert.equal(steps[nxt].kind, 'stairs');
+    assert.equal(steps[nxt].level !== steps[w1].level, true, 'следующая вертикаль уже на другом этаже');
+    const pa = steps[w1].points; const pb = steps[w2].points;
+    const seam = [pa[pa.length - 1][0], pa[pa.length - 1][1]];
+    assert.ok(Math.hypot(seam[0] - pb[0][0], seam[1] - pb[0][1]) <= 1, 'общий конец смежных walk');
+    assert.deepEqual([seam[0], seam[1]], [pb[0][0], pb[0][1]]);
+  }
+  const size = { w: 390, h: 662 };
+  const ins = { top: 54, right: 8, bottom: 8, left: 8 };
+  for (const [label, steps, sIdx, w1, w2, nxt] of [['319→511ю', fwd.steps, 1, 2, 3, 4], ['511ю→319', rev.steps, 3, 4, 5, 6]]) {
+    const m = REAL_NET.mount(size);
+    m.map.setInsets(ins);
+    const level = steps[w1].level;
+    assert.equal(level, 9102);
+    // 1) обзор этажа 9102: серия смежных walk после лестницы — целиком 100% с ореолом и стрелками
+    m.map.show({ level, steps, activeStep: -1 });
+    let rootEl = rootOf(m.container);
+    assertBrightWithArrows(rootEl, [w1, w2], `${label} обзор 9102`);
+    const markers = byClass(rootEl, 'jmap-marker');
+    assert.equal(markers.filter((k) => k.getAttribute('data-marker') === 'kind' && k.getAttribute('data-kind') === 'guide').length, 0, `${label}: без пинов пересадки`);
+    const kindM = markers.filter((k) => k.getAttribute('data-marker') === 'kind');
+    assert.equal(kindM.length, 1, `${label}: только маркер площадки лестницы`);
+    assert.equal(kindM[0].getAttribute('data-kind'), 'stairs');
+    const stairsPts = steps[sIdx].points;
+    const sp = stairsPts[stairsPts.length - 1];
+    const kt = parseTranslate(kindM[0]);
+    assert.ok(Math.hypot(kt.x - sp[0], kt.y - sp[1]) < 1e-3, `${label}: маркер на площадке прихода`);
+    assert.equal(markers.filter((k) => ['route-end', 'end', 'start', 'route-start'].includes(k.getAttribute('data-marker'))).length, 0, `${label}: промежуточный этаж без финишных пинов`);
+    const labels = assertNoTransferLabels(m.container, m.map, label);
+    assert.equal(labels.length, 1, `${label}: одна подпись площадки`);
+    assert.equal(labels[0].id, steps[sIdx].to);
+    assert.equal(labels[0].kind, 'point');
+    // линия непрерывна на шве и подрезана под маркером площадки
+    const st = m.map.getState();
+    const seam = steps[w2].points[0];
+    seamUntrimmed(rootEl, w1, w2, seam, st.k, `${label} обзор`);
+    const dW1 = dPoints(byClass(rootEl, 'jmap-step-line').find((l) => l.getAttribute('data-step-index') === String(w1)).getAttribute('d'));
+    assert.ok(Math.abs(trimArcPx(steps[w1].points, dW1[0], st.k) - 12) < 0.3, `${label}: старт подрезан под маркером площадки (12px по линии)`);
+    // 2) активный отдельный шаг walk: только он яркий, второй — 0.34 без стрелок
+    m.map.show({ level, steps, activeStep: w2 });
+    rootEl = rootOf(m.container);
+    let la = linesByActive(rootEl);
+    assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')), [String(w2)]);
+    assert.equal(la.act[0].getAttribute('opacity'), '1');
+    assert.equal(la.act[0].classList.contains('is-next'), false);
+    assert.equal(la.inact.length, 1);
+    assert.equal(la.inact[0].getAttribute('data-step-index'), String(w1));
+    assert.equal(la.inact[0].getAttribute('opacity'), '0.34');
+    assert.ok(byClass(rootEl, 'jmap-chevron').every((c) => c.getAttribute('data-step-index') === String(w2)), `${label}: активный walk без чужих стрелок`);
+    // 3) выбранная лестница прихода: следующий walk мягко (0.72, is-next), как раньше; второй — 0.34
+    m.map.show({ level, steps, activeStep: sIdx });
+    rootEl = rootOf(m.container);
+    la = linesByActive(rootEl);
+    assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')), [String(w1)]);
+    assert.equal(la.act[0].getAttribute('opacity'), '0.72');
+    assert.ok(la.act[0].classList.contains('is-next'));
+    assert.deepEqual(la.inact.map((l) => l.getAttribute('data-step-index')), [String(w2)]);
+    assert.equal(la.inact[0].getAttribute('opacity'), '0.34');
+    assert.ok(byClass(rootEl, 'jmap-chevron').every((c) => c.getAttribute('data-step-index') === String(w1) && c.classList.contains('is-next')));
+    m.map.destroy();
+  }
+});
+
+test('DOM: 253 ↔ 279 — два walk 9102 без guide: обзор — непрерывная яркая линия 100% со стрелками, только два пина и подписи концов (реальная сеть)', () => {
+  if (!REAL_NET) return;
+  const fwd = REAL_NET.plan('253', '279');
+  const rev = REAL_NET.plan('279', '253');
+  assert.equal(fwd.status, 'ok', fwd.message);
+  assert.equal(rev.status, 'ok', rev.message);
+  assert.deepEqual(fwd.steps.map((s) => s.kind), ['walk', 'walk'], '253→279: два walk');
+  assert.deepEqual(rev.steps.map((s) => s.kind), ['walk', 'walk'], '279→253: два walk');
+  const size = { w: 390, h: 662 };
+  const ins = { top: 54, right: 8, bottom: 8, left: 8 };
+  for (const [label, steps, startText, endText] of [['253→279', fwd.steps, '253', '279'], ['279→253', rev.steps, '279', '253']]) {
+    assert.equal(steps[0].level, 9102);
+    assert.equal(steps[1].level, 9102);
+    const seam = steps[0].points[steps[0].points.length - 1];
+    assert.ok(Math.hypot(seam[0] - steps[1].points[0][0], seam[1] - steps[1].points[0][1]) <= 1, `${label}: общий шов`);
+    const m = REAL_NET.mount(size);
+    m.map.setInsets(ins);
+    m.map.show({ level: 9102, steps, activeStep: -1 });
+    const rootEl = rootOf(m.container);
+    assertBrightWithArrows(rootEl, [0, 1], `${label} обзор`);
+    const markers = byClass(rootEl, 'jmap-marker');
+    assert.deepEqual(markers.map((k) => k.getAttribute('data-marker')).sort(), ['route-end', 'route-start'], `${label}: только два пина настоящих концов`);
+    const rs = markers.find((k) => k.getAttribute('data-marker') === 'route-start');
+    const re = markers.find((k) => k.getAttribute('data-marker') === 'route-end');
+    const p0 = steps[0].points[0];
+    const p1 = steps[1].points[steps[1].points.length - 1];
+    assert.deepEqual([parseTranslate(rs).x, parseTranslate(rs).y], [p0[0], p0[1]]);
+    assert.deepEqual([parseTranslate(re).x, parseTranslate(re).y], [p1[0], p1[1]]);
+    const labels = assertNoTransferLabels(m.container, m.map, label);
+    assert.equal(labels.length, 2, `${label}: две подписи настоящих концов`);
+    const lS = labels.find((l) => l.text === startText);
+    const lE = labels.find((l) => l.text === endText);
+    assert.ok(lS && lE, `${label}: подписи ${startText}/${endText}: ${labels.map((l) => l.text)}`);
+    assert.equal(lS.kind, 'start'); assert.equal(lE.kind, 'end');
+    assert.deepEqual([lS.ax, lS.ay], p0);
+    assert.deepEqual([lE.ax, lE.ay], p1);
+    // линия непрерывна на шве (стык не отмечен и не подрезан), подрезаны только настоящие концы
+    const st = m.map.getState();
+    seamUntrimmed(rootEl, 0, 1, seam, st.k, `${label} обзор`);
+    const d0 = dPoints(byClass(rootEl, 'jmap-step-line').find((l) => l.getAttribute('data-step-index') === '0').getAttribute('d'));
+    const d1 = dPoints(byClass(rootEl, 'jmap-step-line').find((l) => l.getAttribute('data-step-index') === '1').getAttribute('d'));
+    assert.ok(Math.abs(trimArcPx(steps[0].points, d0[0], st.k) - 12) < 0.3, `${label}: старт подрезан под пином (12px по линии)`);
+    assert.ok(Math.abs(trimArcPx(steps[1].points, d1[d1.length - 1], st.k, true) - 14.5) < 0.3, `${label}: финиш подрезан под пином (14.5px по линии)`);
+    // активный отдельный шаг: только он 100%, второй 0.34 и без стрелок
+    for (const actIdx of [0, 1]) {
+      m.map.show({ level: 9102, steps, activeStep: actIdx });
+      const r2 = rootOf(m.container);
+      const la = linesByActive(r2);
+      assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')), [String(actIdx)], `${label}: активен ровно шаг ${actIdx}`);
+      assert.equal(la.act[0].getAttribute('opacity'), '1');
+      assert.equal(la.act[0].classList.contains('is-next'), false);
+      assert.deepEqual(la.inact.map((l) => l.getAttribute('data-step-index')), [String(1 - actIdx)]);
+      assert.equal(la.inact[0].getAttribute('opacity'), '0.34');
+      assert.deepEqual(byClass(r2, 'jmap-marker').map((k) => k.getAttribute('data-marker')).sort(), ['end', 'start'], `${label}: у активного walk свои start/end`);
+      assert.ok(byClass(r2, 'jmap-chevron').every((c) => c.getAttribute('data-step-index') === String(actIdx)), `${label}: стрелки только на активном шаге`);
+    }
+    m.map.destroy();
+  }
+});
+
+test('DOM: обзор — непрерывная цепочка смежных walk (2 и 3 шага, после лестницы): 100% с ореолом, стрелки на каждом, без отметки стыка', () => {
+  const LBL_CH = { 'p:a': 'A', 'p:b': 'B', 'p:c': 'C', 's:78:up': 'Лестница 78', 'g:s1': 'Стык 1', 'g:s2': 'Стык 2' };
+  const mountCh = (size) => mountWith({ atlas: { index: A }, labelFor: (id) => LBL_CH[id] || '' }, size);
+  const ins = { top: 54, right: 8, bottom: 8, left: 8 };
+  const size = { w: 390, h: 662 };
+
+  // 2 смежных walk: обзор — одна непрерывная яркая линия, два пина/подписи, стрелки на обоих
+  const two = [
+    { kind: 'walk', level: 78, points: [[100, 120], [320, 120], [320, 320]], from: 'p:a', to: 'g:s1' },
+    { kind: 'walk', level: 78, points: [[320, 320], [600, 320], [600, 620]], from: 'g:s1', to: 'p:b' },
+  ];
+  {
+    const m = mountCh(size);
+    m.map.setInsets(ins);
+    m.map.show({ level: 78, steps: two, activeStep: -1 });
+    const rootEl = rootOf(m.container);
+    assertBrightWithArrows(rootEl, [0, 1], '2 walk');
+    const markers = byClass(rootEl, 'jmap-marker');
+    assert.deepEqual(markers.map((k) => k.getAttribute('data-marker')).sort(), ['route-end', 'route-start'], 'только два пина концов, без пина стыка');
+    const labels = assertNoTransferLabels(m.container, m.map, '2 walk');
+    assert.deepEqual(labels.map((l) => l.text).sort(), ['A', 'B'], 'подписи только настоящих концов');
+    assert.equal(labels.find((l) => l.text === 'A').kind, 'start');
+    assert.equal(labels.find((l) => l.text === 'B').kind, 'end');
+    const st = m.map.getState();
+    seamUntrimmed(rootEl, 0, 1, [320, 320], st.k, '2 walk');
+    m.map.destroy();
+  }
+
+  // 3 смежных walk: вся непрерывная линия 100%, стрелки на всех трёх, пин/подписи только на концах
+  const three = [
+    { kind: 'walk', level: 78, points: [[100, 120], [320, 120], [320, 320]], from: 'p:a', to: 'g:s1' },
+    { kind: 'walk', level: 78, points: [[320, 320], [600, 320], [600, 520]], from: 'g:s1', to: 'g:s2' },
+    { kind: 'walk', level: 78, points: [[600, 520], [600, 640], [820, 640]], from: 'g:s2', to: 'p:c' },
+  ];
+  {
+    const m = mountCh(size);
+    m.map.setInsets(ins);
+    m.map.show({ level: 78, steps: three, activeStep: -1 });
+    const rootEl = rootOf(m.container);
+    assertBrightWithArrows(rootEl, [0, 1, 2], '3 walk');
+    assert.deepEqual(byClass(rootEl, 'jmap-marker').map((k) => k.getAttribute('data-marker')).sort(), ['route-end', 'route-start']);
+    assert.deepEqual(assertNoTransferLabels(m.container, m.map, '3 walk').map((l) => l.text).sort(), ['A', 'C']);
+    const st = m.map.getState();
+    seamUntrimmed(rootEl, 0, 1, [320, 320], st.k, '3 walk стык 1');
+    seamUntrimmed(rootEl, 1, 2, [600, 520], st.k, '3 walk стык 2');
+    m.map.destroy();
+  }
+
+  // этаж, куда пришли по лестнице: после неё серия смежных walk в одно плечо до следующей вертикали —
+  // без выцветания (оба walk 100% с ореолом и стрелками), маркер площадки один, стык не отмечен
+  const afterStairs = [
+    { kind: 'walk', level: 121, points: [[10, 10], [90, 10]], from: 'p:x', to: 'j:x' },
+    { kind: 'stairs', level: 78, points: [[100, 120]], from: 's:77:down', to: 's:78:up' },
+    { kind: 'walk', level: 78, points: [[100, 120], [320, 120], [320, 320]], from: 's:78:up', to: 'g:s1' },
+    { kind: 'walk', level: 78, points: [[320, 320], [600, 320], [600, 520]], from: 'g:s1', to: 'g:s2' },
+    { kind: 'stairs', level: 79, points: [[600, 520]], from: 's:78:down', to: 's:79:up' },
+  ];
+  {
+    const m = mountCh(size);
+    m.map.setInsets(ins);
+    m.map.show({ level: 78, steps: afterStairs, activeStep: -1 });
+    const rootEl = rootOf(m.container);
+    assertBrightWithArrows(rootEl, [2, 3], 'после лестницы');
+    const markers = byClass(rootEl, 'jmap-marker');
+    assert.equal(markers.length, 1, 'один маркер площадки, без пинов стыка/финиша чужого этажа');
+    assert.equal(markers[0].getAttribute('data-marker'), 'kind');
+    assert.equal(markers[0].getAttribute('data-kind'), 'stairs');
+    const kt = parseTranslate(markers[0]);
+    assert.deepEqual([kt.x, kt.y], [100, 120]);
+    const labels = assertNoTransferLabels(m.container, m.map, 'после лестницы');
+    assert.equal(labels.length, 1);
+    assert.equal(labels[0].id, 's:78:up');
+    const st = m.map.getState();
+    seamUntrimmed(rootEl, 2, 3, [320, 320], st.k, 'после лестницы');
+    const d2 = dPoints(byClass(rootEl, 'jmap-step-line').find((l) => l.getAttribute('data-step-index') === '2').getAttribute('d'));
+    assert.ok(Math.abs(trimArcPx(afterStairs[2].points, d2[0], st.k) - 12) < 0.3, 'старт цепочки подрезан под маркером площадки (12px по линии)');
+    // тот же маршрут, но цепочка завершает маршрут: красный финиш только в конце цепочки
+    const endsHere = afterStairs.slice(0, 4);
+    m.map.show({ level: 78, steps: endsHere, activeStep: -1 });
+    const rEnd = rootOf(m.container);
+    assertBrightWithArrows(rEnd, [2, 3], 'после лестницы до конца');
+    const mEnd = byClass(rEnd, 'jmap-marker');
+    assert.deepEqual(mEnd.map((k) => k.getAttribute('data-marker')).sort(), ['kind', 'route-end']);
+    const re = mEnd.find((k) => k.getAttribute('data-marker') === 'route-end');
+    const rt = parseTranslate(re);
+    assert.deepEqual([rt.x, rt.y], [600, 520]);
+    const lEnd = liveEndLabels(m.container, m.map);
+    assert.ok(lEnd.some((l) => l.kind === 'end' && l.id === 'g:s2'), 'подпись финиша цепочки');
+    // активные состояния не потеряны: выбранный walk — только он 100%, выбранная лестница — мягкий следующий
+    m.map.show({ level: 78, steps: afterStairs, activeStep: 2 });
+    const rAct = rootOf(m.container);
+    let la = linesByActive(rAct);
+    assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')), ['2']);
+    assert.equal(la.act[0].getAttribute('opacity'), '1');
+    assert.deepEqual(la.inact.map((l) => l.getAttribute('data-step-index')), ['3']);
+    assert.equal(la.inact[0].getAttribute('opacity'), '0.34');
+    m.map.show({ level: 78, steps: afterStairs, activeStep: 1 });
+    const rSt = rootOf(m.container);
+    la = linesByActive(rSt);
+    assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')), ['2']);
+    assert.equal(la.act[0].getAttribute('opacity'), '0.72');
+    assert.ok(la.act[0].classList.contains('is-next'));
+    assert.deepEqual(la.inact.map((l) => l.getAttribute('data-step-index')), ['3']);
+    m.map.destroy();
+  }
+});
+
+test('DOM: обзор — несмежные walk, разные концы/ID, guide и gap не тянутся цепочкой; чужие этажи не участвуют', () => {
+  const LBL_CH = { 'p:a': 'A', 'p:b': 'B', 'g:s1': 'Стык 1', 'g:s2': 'Стык 2', 'g:other': 'Другое' };
+  const mountCh = (size) => mountWith({ atlas: { index: A }, labelFor: (id) => LBL_CH[id] || '' }, size);
+  const m = mountCh({ w: 390, h: 662 });
+  m.map.setInsets({ top: 54, right: 8, bottom: 8, left: 8 });
+  const checkNotChained = (steps, label, actIdx = ['0'], inactIdx = ['1']) => {
+    m.map.show({ level: 78, steps, activeStep: -1 });
+    const rootEl = rootOf(m.container);
+    const la = linesByActive(rootEl);
+    assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')), actIdx, `${label}: яркая только первая часть`);
+    assert.deepEqual(la.inact.map((l) => l.getAttribute('data-step-index')), inactIdx, `${label}: вторая часть неактивна`);
+    assert.ok(la.inact.every((l) => l.getAttribute('opacity') === '0.34' && !l.classList.contains('is-next')), `${label}: без выцветания-подсветки`);
+    const chevIdx = new Set(byClass(rootEl, 'jmap-chevron').map((c) => c.getAttribute('data-step-index')));
+    for (const idx of inactIdx) assert.ok(!chevIdx.has(idx), `${label}: стрелок на не-цепочке нет`);
+  };
+  // несмежные (разрыв 5 ед. > 1.0)
+  checkNotChained([
+    { kind: 'walk', level: 78, points: [[100, 120], [300, 300]], from: 'p:a', to: 'g:s1' },
+    { kind: 'walk', level: 78, points: [[305, 300], [500, 300]], from: 'g:s1', to: 'p:b' },
+  ], 'разрыв 5 ед.');
+  // координаты совпали, но ID площадки разные
+  checkNotChained([
+    { kind: 'walk', level: 78, points: [[100, 120], [300, 300]], from: 'p:a', to: 'g:s1' },
+    { kind: 'walk', level: 78, points: [[300, 300], [500, 300]], from: 'g:other', to: 'p:b' },
+  ], 'разные ID');
+  // guide между walk (без bridge-пинов из-за gap в маршруте): линия не тянется через guide
+  const withGuide = [
+    { kind: 'walk', level: 78, points: [[100, 120], [300, 300]], from: 'p:a', to: 'g:s1' },
+    { kind: 'guide', level: 78, points: [[300, 300]], from: 'g:s1', to: 'g:s2' },
+    { kind: 'walk', level: 78, points: [[300, 300], [500, 300]], from: 'g:s2', to: 'p:b' },
+    { kind: 'gap', level: 78, points: [[500, 300]], from: 'p:b', to: 'p:c' },
+  ];
+  checkNotChained(withGuide, 'guide между walk', ['0'], ['2']);
+  // gap между координатно смежными walk: цепочка рвётся
+  const withGap = [
+    { kind: 'walk', level: 78, points: [[100, 120], [300, 300]], from: 'p:a', to: 'g:s1' },
+    { kind: 'gap', level: 78, points: [[300, 300]], from: 'g:s1', to: 'g:s2' },
+    { kind: 'walk', level: 78, points: [[300, 300], [500, 300]], from: 'g:s2', to: 'p:b' },
+  ];
+  checkNotChained(withGap, 'gap между walk', ['0'], ['2']);
+  // шаги на другом уровне не участвуют в цепочке этого этажа
+  const otherLevel = [
+    { kind: 'walk', level: 78, points: [[100, 120], [300, 300]], from: 'p:a', to: 'g:s1' },
+    { kind: 'walk', level: 79, points: [[300, 300], [500, 300]], from: 'g:s1', to: 'p:b' },
+  ];
+  m.map.show({ level: 78, steps: otherLevel, activeStep: -1 });
+  let rootEl = rootOf(m.container);
+  let la = linesByActive(rootEl);
+  assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')), ['0'], 'другой этаж не в цепочке');
+  assert.equal(la.inact.length, 0, 'лист другого этажа не рисуется');
+  m.map.show({ level: 79, steps: otherLevel, activeStep: -1 });
+  rootEl = rootOf(m.container);
+  la = linesByActive(rootEl);
+  assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')), ['1']);
+  m.map.destroy();
+});
+
+test('DOM: реальная сеть — 294→202ю через 120 без guide (обзор 9102), оставшийся guide (p:106:294→s:119:arc) и gap (511ю↔513ю) не рисуются линией и сохраняют маркеры', () => {
+  if (!REAL_NET) return;
+  const m = REAL_NET.mount({ w: 390, h: 662 });
+  m.map.setInsets({ top: 54, right: 8, bottom: 8, left: 8 });
+  // 294 → 202ю (p:106:294 → p:119:202ю): теперь ok и без guide — проход через 120 (9103) соединил части.
+  const rOk = REAL_NET.plan('294', '202ю');
+  assert.equal(rOk.status, 'ok', rOk.message);
+  assert.ok(!rOk.steps.some((s) => s.kind === 'guide'), '294→202ю: guide больше нет');
+  assert.ok(!rOk.steps.some((s) => s.kind === 'gap'), '294→202ю: разрывов нет');
+  assert.equal(rOk.steps[0].from, 'p:106:294', 'старт — комната 294 (p:106:294)');
+  assert.equal(rOk.steps[rOk.steps.length - 1].to, 'p:119:202ю', 'финиш — комната 202ю (p:119:202ю)');
+  assert.ok(rOk.steps.some((s) => s.level === 9103), 'путь проходит через лист 120 в сборке 9103');
+  // Обзор 9102: смежные walk 0,1 яркие 100%, дальний walk 6 на 9102 неактивен; пинов guide нет.
+  m.map.show({ level: 9102, steps: rOk.steps, activeStep: -1 });
+  let rootEl = rootOf(m.container);
+  {
+    const la = linesByActive(rootEl);
+    assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')).sort(), ['0', '1'], '294→202ю: оба смежных walk 9102 яркие 100%');
+    assert.ok(la.act.every((l) => l.getAttribute('opacity') === '1' && !l.classList.contains('is-next')), 'без выцветания');
+    assert.deepEqual(la.inact.map((l) => l.getAttribute('data-step-index')), ['6'], 'дальний walk 9102 (s:119:bar → 202ю) неактивен');
+    assert.ok(la.inact.every((l) => l.getAttribute('opacity') === '0.34' && !l.classList.contains('is-next')), 'дальний walk обычный неактивный');
+    assert.ok(byClass(rootEl, 'jmap-chevron').every((c) => ['0', '1'].includes(c.getAttribute('data-step-index'))), 'стрелки только на цепочке обзора (короткий шаг 0 может быть без стрелки при обзорном масштабе)');
+    assert.equal(byClass(rootEl, 'jmap-marker').filter((k) => k.getAttribute('data-marker') === 'kind' && k.getAttribute('data-kind') === 'guide').length, 0, '294→202ю: пинов guide нет');
+  }
+  // Оставшийся guide: точный p:106:294 → s:119:arc — walk→walk→guide на 9102, портал тот же (s:119:arc).
+  const rG = REAL_NET.planIds('p:106:294', 's:119:arc');
+  assert.equal(rG.status, 'ok', rG.message);
+  assert.deepEqual(rG.steps.map((s) => s.kind), ['walk', 'walk', 'guide'], 'p:106:294→s:119:arc: walk→walk→guide');
+  assert.ok(rG.steps.every((s) => s.level === 9102), 'все шаги на 9102');
+  assert.equal(rG.steps[0].from, 'p:106:294');
+  assert.equal(rG.steps[2].to, 's:119:arc', 'guide ведёт к порталу s:119:arc');
+  const gIdx = rG.steps.findIndex((s) => s.kind === 'guide');
+  assert.equal(gIdx, 2, 'guide — шаг 2');
+  m.map.show({ level: rG.steps[gIdx].level, steps: rG.steps, activeStep: gIdx });
+  rootEl = rootOf(m.container);
+  assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 0, 'guide не чертится линией');
+  assert.equal(byClass(rootEl, 'jmap-chevron').length, 0, 'стрелок через guide нет');
+  let markers = byClass(rootEl, 'jmap-marker');
+  assert.equal(markers.length, 1, 'один маркер ориентира guide');
+  assert.equal(markers[0].getAttribute('data-marker'), 'kind');
+  assert.equal(markers[0].getAttribute('data-kind'), 'guide');
+  const gPts = rG.steps[gIdx].points;
+  const gp = gPts[gPts.length - 1];
+  const gt = parseTranslate(markers[0]);
+  assert.ok(Math.hypot(gt.x - gp[0], gt.y - gp[1]) < 1e-3, 'маркер в точке guide');
+  let labels = liveEndLabels(m.container, m.map);
+  assert.equal(labels.length, 1);
+  assert.equal(labels[0].id, rG.steps[gIdx].to);
+  // обзор 9102 того же маршрута: [walk, walk, guide] — guide не тянет цепочку и не даёт пинов пересадки
+  m.map.show({ level: 9102, steps: rG.steps, activeStep: -1 });
+  rootEl = rootOf(m.container);
+  {
+    const la = linesByActive(rootEl);
+    assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')).sort(), ['0', '1'], 'оба смежных walk яркие 100%');
+    assert.ok(la.act.every((l) => l.getAttribute('opacity') === '1' && !l.classList.contains('is-next')), 'без выцветания');
+    assert.ok(la.inact.every((l) => l.getAttribute('opacity') === '0.34'), 'дальний walk этого этажа обычный неактивный');
+    assert.ok(byClass(rootEl, 'jmap-chevron').every((c) => ['0', '1'].includes(c.getAttribute('data-step-index'))), 'стрелки только на цепочке (короткий шаг 0 может быть без стрелки при обзорном масштабе)');
+  }
+  {
+    // guide — последний шаг до портала s:119:arc: в обзоре виден только его финишный пин
+    // в точке портала (guide не тянет цепочку и не даёт пинов-пересадок «Переход · шаг»/«Продолжение»).
+    const gMarkers = byClass(rootEl, 'jmap-marker').filter((k) => k.getAttribute('data-kind') === 'guide');
+    assert.equal(gMarkers.length, 1, 'один финишный пин guide в точке портала');
+    assert.equal(gMarkers[0].getAttribute('data-marker'), 'kind');
+    const gm = parseTranslate(gMarkers[0]);
+    assert.ok(Math.hypot(gm.x - gp[0], gm.y - gp[1]) < 1e-3, 'финишный пин guide — в точке портала s:119:arc');
+    assertNoTransferLabels(m.container, m.map, 'обзор walk→walk→guide');
+  }
+  // 511ю ↔ 513ю: gap (маршрут partial) — линия обрывается до gap, сам gap не чертится
+  const rGap = REAL_NET.plan('511ю', '513ю');
+  assert.notEqual(rGap.status, 'ok', 'маршрут с gap не ok');
+  const gapIdx = rGap.steps.findIndex((s) => s.kind === 'gap');
+  assert.ok(gapIdx > 0, 'gap в маршруте есть');
+  const lvl = rGap.steps[0].level;
+  m.map.show({ level: lvl, steps: rGap.steps, activeStep: -1 });
+  rootEl = rootOf(m.container);
+  const la = linesByActive(rootEl);
+  assert.deepEqual(la.act.map((l) => l.getAttribute('data-step-index')), ['0'], 'яркая только часть до gap');
+  assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-step-index') === String(gapIdx)).length, 0, 'gap не чертится');
+  assert.ok(byClass(rootEl, 'jmap-chevron').every((c) => c.getAttribute('data-step-index') === '0'), 'стрелки только до gap');
+  assert.equal(byClass(rootEl, 'jmap-marker').filter((k) => k.getAttribute('data-marker') === 'gap').length, 1, 'маркер gap на месте');
+  m.map.show({ level: lvl, steps: rGap.steps, activeStep: gapIdx });
+  rootEl = rootOf(m.container);
+  assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 0, 'выбранный gap не чертится линией');
+  assert.equal(byClass(rootEl, 'jmap-marker').filter((k) => k.getAttribute('data-marker') === 'gap').length, 1);
+  m.map.destroy();
+});
+
+test('DOM: склейка 9102 берёт производные plans/9102/{64,106,119}.webp; одиночные листы и другие сборки — прежние atlas/*.webp', () => {
+  const pub = path.join(root, 'public');
+  const compRaw = JSON.parse(fs.readFileSync(path.join(pub, 'data', 'composites.json'), 'utf8'));
+  const atlasReal = JSON.parse(fs.readFileSync(path.join(pub, 'atlas', 'index.json'), 'utf8'));
+  const compList = compRaw.composites.slice().sort((a, b) => a.floor - b.floor);
+  const compById = new Map(compList.map((c) => [c.id, c]));
+  const m = mountWith({
+    atlas: { index: atlasReal },
+    composites: { byId: compById, list: compList, anchors: compRaw.anchors },
+    labelFor: () => '',
+  }, { w: 390, h: 662 });
+  const hrefsOf = () => byClass(rootOf(m.container), 'jmap-part-img').map((im) => [Number(im.getAttribute('data-level')), im.getAttribute('href')]);
+  // 9102: три листа стыков — производные; высотка и клуб — прежние
+  m.map.show({ level: 9102, steps: [], activeStep: -1 });
+  const h9102 = new Map(hrefsOf());
+  assert.equal(h9102.get(64), 'plans/9102/64.webp');
+  assert.equal(h9102.get(106), 'plans/9102/106.webp');
+  assert.equal(h9102.get(119), 'plans/9102/119.webp');
+  assert.equal(h9102.get(76), 'atlas/76.webp');
+  assert.equal(h9102.get(67), 'atlas/67.webp');
+  assert.equal(hrefsOf().length, 5, 'все пять частей 9102 на месте');
+  // одиночный лист 64 (и 106/119) — оригинал atlas/{id}.webp, не производная
+  for (const lvl of [64, 106, 119]) {
+    m.map.show({ level: lvl, steps: [], activeStep: -1 });
+    const img = byClass(rootOf(m.container), 'jmap-sheet-img');
+    assert.equal(img.length, 1);
+    assert.equal(img[0].getAttribute('href'), `atlas/${lvl}.webp`, `одиночный лист ${lvl} — оригинал`);
+  }
+  // другая сборка (9101) с теми же листами 64/106/119 — только atlas/*.webp
+  m.map.show({ level: 9101, steps: [], activeStep: -1 });
+  for (const [lvl, href] of hrefsOf()) {
+    assert.equal(href, `atlas/${lvl}.webp`, `9101: лист ${lvl} без производных 9102`);
+  }
+  m.map.destroy();
+});
+
+test('DOM: 9102 — каждый .jmap-part (включая дворец 64 с clip) с mix-blend-mode:multiply внутри .jmap-parts; оверлей и другие сборки не затронуты', () => {
+  const pub = path.join(root, 'public');
+  const compRaw = JSON.parse(fs.readFileSync(path.join(pub, 'data', 'composites.json'), 'utf8'));
+  const atlasReal = JSON.parse(fs.readFileSync(path.join(pub, 'atlas', 'index.json'), 'utf8'));
+  const compList = compRaw.composites.slice().sort((a, b) => a.floor - b.floor);
+  const compById = new Map(compList.map((c) => [c.id, c]));
+  const m = mountWith({
+    atlas: { index: atlasReal },
+    composites: { byId: compById, list: compList, anchors: compRaw.anchors },
+    labelFor: () => '',
+  }, { w: 390, h: 662 });
+  m.map.show({ level: 9102, steps: [], activeStep: -1 });
+  const rootEl = rootOf(m.container);
+  const partsG = byClass(rootEl, 'jmap-parts');
+  assert.equal(partsG.length, 1);
+  assert.ok(String(partsG[0].getAttribute('style')).includes('mix-blend-mode:multiply') && String(partsG[0].getAttribute('style')).includes('isolation:isolate'), '.jmap-parts — изолированная multiply-группа');
+  const parts = byClass(rootEl, 'jmap-part');
+  assert.deepEqual(parts.map((p) => p.getAttribute('data-level')), ['119', '76', '106', '64', '67'], 'порядок частей 9102 прежний: дворец 64 после 106/119');
+  for (const p of parts) {
+    assert.equal(p.getAttribute('style'), 'mix-blend-mode:multiply', `часть ${p.getAttribute('data-level')}: multiply на wrapper`);
+    assert.equal(p.parentNode, partsG[0], `часть ${p.getAttribute('data-level')}: внутри .jmap-parts`);
+    assert.ok(p.getAttribute('clip-path'), `часть ${p.getAttribute('data-level')}: clip сохранён`);
+  }
+  const palace = parts.find((p) => p.getAttribute('data-level') === '64');
+  assert.ok(palace && String(palace.getAttribute('clip-path')).startsWith('url(#'), 'wrapper дворца 64 с clip тоже multiply');
+  assert.ok(palace.children.some((c) => c.tagName === 'image' && c.getAttribute('href') === 'plans/9102/64.webp'), 'дворец 64 — производная 9102');
+  // треки, стрелки, маркеры, подписи — вне .jmap-parts, без blend-режима
+  for (const cls of ['jmap-paper', 'jmap-lines-active', 'jmap-lines-inactive', 'jmap-chevrons', 'jmap-markers', 'jmap-end-labels']) {
+    for (const el of byClass(rootEl, cls)) {
+      assert.ok(!String(el.getAttribute('style') || '').includes('blend'), `${cls}: без mix-blend-mode`);
+      assert.notEqual(el.parentNode && el.parentNode.className && String(el.parentNode.className).includes('jmap-parts'), true, `${cls}: не внутри .jmap-parts`);
+    }
+  }
+  // другие сборки не изменены: ни один .jmap-part не получает mix-blend-mode
+  for (const other of [9101, 9103, 9104, 9105]) {
+    m.map.show({ level: other, steps: [], activeStep: -1 });
+    const r2 = rootOf(m.container);
+    const ps = byClass(r2, 'jmap-part');
+    assert.ok(ps.length >= 4, `${other}: части есть`);
+    for (const p of ps) assert.ok(!String(p.getAttribute('style') || '').includes('blend'), `${other}: часть ${p.getAttribute('data-level')} без multiply`);
+  }
+  m.map.destroy();
+});
+
+// ═════════════════════════════ обзор walk↔guide↔walk на одном уровне ═════════════════════════════
+
+const LBL_OV = {
+  'p:78:253': '253',
+  'p:78:279': '279',
+  'g:a': 'Ориентир',
+  'g:b': 'Ориентир',
+};
+
+function overviewPairSteps() {
+  return [
+    { kind: 'walk', level: 78, points: [[700, 150], [600, 150], [600, 350]], from: 'p:78:253', to: 'g:a' },
+    { kind: 'guide', level: 78, points: [[500, 600]], from: 'g:a', to: 'g:b' },
+    { kind: 'walk', level: 78, points: [[500, 600], [400, 600], [400, 850], [850, 850]], from: 'g:b', to: 'p:78:279' },
+  ];
+}
+
+function overviewMount(size) {
+  return mountWith({
+    atlas: { index: A },
+    labelFor: (id) => LBL_OV[id] || '',
+  }, size);
+}
+
+function assertAllLabelsClean(rects, avail, name) {
+  for (const r of rects) {
+    assert.ok(r.display !== 'none', `${name}: подпись «${r.text}» видима`);
+    assert.ok(r.rect.x >= avail.x + 3.5 && r.rect.y >= avail.y + 3.5
+      && r.rect.x + r.rect.width <= avail.x + avail.w - 3.5
+      && r.rect.y + r.rect.height <= avail.y + avail.h - 3.5,
+    `${name}: подпись «${r.text}» внутри свободной области: ${JSON.stringify(r.rect)}`);
+  }
+  for (let i = 0; i < rects.length; i++) {
+    for (let j = i + 1; j < rects.length; j++) {
+      const a = rects[i].rect; const b = rects[j].rect;
+      const overlap = !(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y);
+      assert.equal(overlap, false, `${name}: подписи «${rects[i].text}» и «${rects[j].text}» не налезают`);
+    }
+  }
+}
+
+function liveEndLabels(container, map) {
+  const rootEl = rootOf(container);
+  const st = map.getState();
+  return byClass(rootEl, 'jmap-end-label').map((g) => {
+    const tr = parseTranslate(g);
+    const m = String(g.getAttribute('transform') || '').match(/translate\([^)]*\)\s+scale\(([^)]+)\)\s+translate\(([-0-9.eE]+)\s+([-0-9.eE]+)\)/);
+    const r = g.children.find((c) => c.tagName === 'rect');
+    const w = Number(r.getAttribute('width'));
+    const h = Number(r.getAttribute('height'));
+    const dx = m ? Number(m[2]) : 0;
+    const dy = m ? Number(m[3]) : 0;
+    return {
+      text: g.textContent,
+      kind: g.getAttribute('data-label-kind'),
+      id: g.getAttribute('data-for-id'),
+      display: g.style.display,
+      ax: tr.x, ay: tr.y,
+      rect: { x: st.tx + tr.x * st.k + dx, y: st.ty + tr.y * st.k + dy, width: w, height: h },
+    };
+  });
+}
+
+test('DOM: обзор 253↔279 (walk↔guide↔walk) — все walk синие 100% со стрелками, пины «Переход · шаг 2»/«Продолжение», подрезка и без линии через guide', () => {
+  const checkPair = (steps, opts) => {
+    const { label, size, insets, avail, fromPt, contPt, startPt, endPt, startText, endText, idxGuide } = opts;
+    const m = overviewMount(size);
+    m.map.setInsets(insets);
+    m.map.show({ level: 78, steps, activeStep: -1 });
+    const rootEl = rootOf(m.container);
+    // обе линии walk — активный синий 100% с существующим белым ореолом; guide не чертится
+    const allLines = byClass(rootEl, 'jmap-step-line');
+    const active = allLines.filter((l) => l.getAttribute('data-active') === '1');
+    assert.deepEqual(active.map((l) => l.getAttribute('data-step-index')).sort(), ['0', '2'], `${label}: оба walk активны`);
+    assert.equal(allLines.length, 2, `${label}: неактивных линий и линии guide нет`);
+    for (const l of active) {
+      assert.equal(l.getAttribute('stroke'), '#255FF5');
+      assert.equal(l.getAttribute('stroke-width'), '6');
+      assert.equal(l.getAttribute('opacity'), '1');
+      assert.equal(l.classList.contains('is-next'), false);
+      const halo = byClass(rootEl, 'jmap-step-halo').find((h) => h.getAttribute('data-step-index') === l.getAttribute('data-step-index'));
+      assert.ok(halo && halo.classList.contains('is-active'));
+      assert.equal(halo.getAttribute('stroke'), '#FFFFFF');
+      assert.equal(halo.getAttribute('stroke-width'), '9');
+      assert.equal(halo.getAttribute('opacity'), '1');
+    }
+    // стрелки по направлению движения на обоих walk; на guide стрелок нет
+    const chev = byClass(rootEl, 'jmap-chevron');
+    assert.ok(chev.length >= 2, `${label}: есть стрелки`);
+    assert.ok(chev.every((c) => !c.classList.contains('is-next')));
+    const chevIdx = chev.map((c) => c.getAttribute('data-step-index'));
+    assert.ok(chevIdx.includes('0') && chevIdx.includes('2'), `${label}: стрелки на обоих walk`);
+    assert.ok(!chevIdx.includes(String(idxGuide)), `${label}: на guide стрелок нет`);
+    const angs = (idx) => chev.filter((c) => c.getAttribute('data-step-index') === String(idx)).map((c) => Math.round(parseTranslate(c).ang));
+    assert.ok(angs(0).some((a) => Math.abs(a) === 90 || Math.abs(a) === 180), `${label}: стрелки первого walk по ходу`);
+    assert.ok(angs(2).some((a) => Math.abs(a) === 0 || Math.abs(a) === 90), `${label}: стрелки второго walk по ходу`);
+    // маркеры: старт у двери и финиш сохранены; два нейтральных пина i на внутренних концах
+    const markers = byClass(rootEl, 'jmap-marker');
+    assert.equal(markers.length, 4, `${label}: 2 маркера концов + 2 пина перехода`);
+    const startM = markers.find((k) => k.getAttribute('data-marker') === 'route-start');
+    const endM = markers.find((k) => k.getAttribute('data-marker') === 'route-end');
+    assert.ok(startM && endM);
+    assert.deepEqual([parseTranslate(startM).x, parseTranslate(startM).y], startPt);
+    assert.deepEqual([parseTranslate(endM).x, parseTranslate(endM).y], endPt);
+    const kindM = markers.filter((k) => k.getAttribute('data-marker') === 'kind');
+    assert.equal(kindM.length, 2);
+    for (const k of kindM) {
+      assert.equal(k.getAttribute('data-kind'), 'guide');
+      assert.equal(k.getAttribute('data-step-index'), String(idxGuide));
+      assert.ok(k.children.some((c) => c.tagName === 'text' && c.textContent === 'i'), 'нейтральный пин i');
+    }
+    const kPts = kindM.map(parseTranslate).map((t) => [t.x, t.y]);
+    assert.ok(kPts.some((p) => Math.hypot(p[0] - fromPt[0], p[1] - fromPt[1]) < 1e-6), `${label}: пин у исходной точки`);
+    assert.ok(kPts.some((p) => Math.hypot(p[0] - contPt[0], p[1] - contPt[1]) < 1e-6), `${label}: пин у принимающей точки`);
+    // подписи: номера начала/конца + «Переход · шаг 2» у исходной + «Продолжение» у принимающей; без «Ориентир»
+    const labels = liveEndLabels(m.container, m.map);
+    assert.equal(labels.length, 4, `${label}: все четыре подписи размещены`);
+    const lStart = labels.find((l) => l.text === startText);
+    const lEnd = labels.find((l) => l.text === endText);
+    const lFrom = labels.find((l) => l.text === `Переход · шаг ${idxGuide + 1}`);
+    const lCont = labels.find((l) => l.text === 'Продолжение');
+    assert.ok(lStart && lEnd && lFrom && lCont, `${label}: состав подписей ${labels.map((l) => l.text)}`);
+    assert.equal(lStart.kind, 'start'); assert.equal(lEnd.kind, 'end');
+    assert.deepEqual([lStart.ax, lStart.ay], startPt);
+    assert.deepEqual([lEnd.ax, lEnd.ay], endPt);
+    assert.deepEqual([lFrom.ax, lFrom.ay], fromPt);
+    assert.deepEqual([lCont.ax, lCont.ay], contPt);
+    assert.ok(!labels.some((l) => l.text === 'Ориентир'), `${label}: лишней подписи guide нет`);
+    assertAllLabelsClean(labels, avail, label);
+    // подрезка линий под маркерами: старт 12px, финиш 14.5px, пины перехода 12px
+    const st = m.map.getState();
+    const d0 = dPoints(active.find((l) => l.getAttribute('data-step-index') === '0').getAttribute('d'));
+    const d2 = dPoints(active.find((l) => l.getAttribute('data-step-index') === '2').getAttribute('d'));
+    const sDist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) * st.k;
+    assert.ok(Math.abs(sDist(d0[0], startPt) - 12) < 0.3, `${label}: старт подрезан под маркером`);
+    assert.ok(Math.abs(sDist(d0[d0.length - 1], fromPt) - 12) < 0.3, `${label}: конец 1-го walk подрезан под пином`);
+    assert.ok(Math.abs(sDist(d2[0], contPt) - 12) < 0.3, `${label}: начало 2-го walk подрезано под пином`);
+    assert.ok(Math.abs(sDist(d2[d2.length - 1], endPt) - 14.5) < 0.3, `${label}: финиш подрезан под маркером`);
+    // никакой линии через пустоту между fromPt и contPt: конец 1-го walk у fromPt, начало 2-го у contPt
+    assert.ok(sDist(d0[d0.length - 1], contPt) > 5, `${label}: линия не идёт через guide`);
+    assert.ok(sDist(d2[0], fromPt) > 5, `${label}: вторая линия не начинается в исходной точке перехода`);
+    m.map.destroy();
+  };
+
+  // Прямое 253→279: 390 и 1440 (как в приёмке)
+  const fwd = overviewPairSteps();
+  checkPair(fwd, {
+    label: '390 прямое', size: { w: 390, h: 662 },
+    insets: { top: 54, right: 8, bottom: 8, left: 8 },
+    avail: { x: 8, y: 54, w: 374, h: 600 },
+    fromPt: [600, 350], contPt: [500, 600], startPt: [700, 150], endPt: [850, 850],
+    startText: '253', endText: '279', idxGuide: 1,
+  });
+  checkPair(fwd, {
+    label: '1440 прямое', size: { w: 1440, h: 846 },
+    insets: { top: 14, right: 18, bottom: 14, left: 418 },
+    avail: { x: 418, y: 14, w: 1004, h: 818 },
+    fromPt: [600, 350], contPt: [500, 600], startPt: [700, 150], endPt: [850, 850],
+    startText: '253', endText: '279', idxGuide: 1,
+  });
+  // Обратное 279→253
+  const rev = [
+    { kind: 'walk', level: 78, points: [[850, 850], [400, 850], [400, 600], [500, 600]], from: 'p:78:279', to: 'g:b' },
+    { kind: 'guide', level: 78, points: [[600, 350]], from: 'g:b', to: 'g:a' },
+    { kind: 'walk', level: 78, points: [[600, 350], [600, 150], [700, 150]], from: 'g:a', to: 'p:78:253' },
+  ];
+  checkPair(rev, {
+    label: '390 обратное', size: { w: 390, h: 662 },
+    insets: { top: 54, right: 8, bottom: 8, left: 8 },
+    avail: { x: 8, y: 54, w: 374, h: 600 },
+    fromPt: [500, 600], contPt: [600, 350], startPt: [850, 850], endPt: [700, 150],
+    startText: '279', endText: '253', idxGuide: 1,
+  });
+});
+
+test('DOM: обзор пары при тесноте и несвязном guide — без перехлёстов, номера начала/конца в приоритете; активные состояния не изменились', () => {
+  // Короткий guide «в упор» в обзоре: места для пары пинов/подписей нет — остаются только
+  // активные walk и номера начала/конца (без налезаний и без пинов перехода).
+  const tight = [
+    { kind: 'walk', level: 78, points: [[700, 150], [600, 150], [600, 350]], from: 'p:78:253', to: 'g:a' },
+    { kind: 'guide', level: 78, points: [[603, 350]], from: 'g:a', to: 'g:b' },
+    { kind: 'walk', level: 78, points: [[603, 350], [400, 600], [400, 850], [850, 850]], from: 'g:b', to: 'p:78:279' },
+  ];
+  const m = overviewMount({ w: 390, h: 662 });
+  m.map.setInsets({ top: 54, right: 8, bottom: 8, left: 8 });
+  m.map.show({ level: 78, steps: tight, activeStep: -1 });
+  let rootEl = rootOf(m.container);
+  assert.deepEqual(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').map((l) => l.getAttribute('data-step-index')).sort(), ['0', '2'], 'оба walk всё равно яркие');
+  assert.deepEqual(byClass(rootEl, 'jmap-marker').map((k) => k.getAttribute('data-marker')).sort(), ['route-end', 'route-start'], 'только старт/финиш, без тесных пинов');
+  const tightLabels = liveEndLabels(m.container, m.map);
+  assert.deepEqual(tightLabels.map((l) => l.text).sort(), ['253', '279'], 'номера начала и конца сохранены');
+  assertAllLabelsClean(tightLabels, { x: 8, y: 54, w: 374, h: 600 }, '390 теснота');
+
+  // Несвязный guide (from/to не совпадают): обзор ведёт себя как раньше — только первый walk активен
+  const broken = overviewPairSteps();
+  // убираем связь prev.to → guide.from, сохраняя все точки
+  const mis = [
+    { kind: 'walk', level: 78, points: [[700, 150], [600, 150], [600, 350]], from: 'p:78:253', to: 'g:other' },
+    broken[1],
+    broken[2],
+  ];
+  m.map.show({ level: 78, steps: mis, activeStep: -1 });
+  rootEl = rootOf(m.container);
+  const activeMis = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1');
+  assert.deepEqual(activeMis.map((l) => l.getAttribute('data-step-index')), ['0'], 'несвязный guide не включает обзор всей цепочки');
+  const inactiveMis = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '0');
+  assert.deepEqual(inactiveMis.map((l) => l.getAttribute('data-step-index')), ['2'], 'второй walk остаётся неактивным');
+  assert.equal(byClass(rootEl, 'jmap-marker').filter((k) => k.getAttribute('data-marker') === 'kind').length, 0);
+  assert.equal(byClass(rootEl, 'jmap-chevron').filter((c) => c.getAttribute('data-step-index') === '2').length, 0, 'у неактивного walk стрелок нет');
+
+  // Активные состояния той же пары не изменились
+  const steps = overviewPairSteps();
+  // active 0 (walk): только он активен, обычные start/end пины и подписи, guide не тронут
+  m.map.show({ level: 78, steps, activeStep: 0 });
+  rootEl = rootOf(m.container);
+  let act = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1');
+  assert.deepEqual(act.map((l) => l.getAttribute('data-step-index')), ['0']);
+  assert.equal(act[0].getAttribute('opacity'), '1');
+  let inact = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '0');
+  assert.deepEqual(inact.map((l) => l.getAttribute('data-step-index')), ['2']);
+  assert.equal(inact[0].getAttribute('opacity'), '0.34');
+  assert.deepEqual(byClass(rootEl, 'jmap-marker').map((k) => k.getAttribute('data-marker')).sort(), ['end', 'start']);
+  let chev = byClass(rootEl, 'jmap-chevron');
+  assert.ok(chev.length >= 1 && chev.every((c) => c.getAttribute('data-step-index') === '0'));
+  let labels = liveEndLabels(m.container, m.map);
+  assert.deepEqual(labels.map((l) => l.text).sort(), ['253', 'Ориентир']);
+  // active 1 (guide): прежняя пара пинов «Отсюда»/«Продолжение», без линий и стрелок
+  m.map.show({ level: 78, steps, activeStep: 1 });
+  rootEl = rootOf(m.container);
+  assert.equal(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1').length, 0);
+  assert.deepEqual(byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '0').map((l) => l.getAttribute('data-step-index')).sort(), ['0', '2']);
+  assert.equal(byClass(rootEl, 'jmap-chevron').length, 0);
+  const kinds = byClass(rootEl, 'jmap-marker').filter((k) => k.getAttribute('data-marker') === 'kind');
+  assert.equal(kinds.length, 2);
+  labels = liveEndLabels(m.container, m.map);
+  assert.deepEqual(labels.map((l) => l.text).sort(), ['Отсюда', 'Продолжение']);
+  // active 2 (walk): только второй walk активен, обычные start/end у его концов
+  m.map.show({ level: 78, steps, activeStep: 2 });
+  rootEl = rootOf(m.container);
+  act = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '1');
+  assert.deepEqual(act.map((l) => l.getAttribute('data-step-index')), ['2']);
+  inact = byClass(rootEl, 'jmap-step-line').filter((l) => l.getAttribute('data-active') === '0');
+  assert.deepEqual(inact.map((l) => l.getAttribute('data-step-index')), ['0']);
+  assert.deepEqual(byClass(rootEl, 'jmap-marker').map((k) => k.getAttribute('data-marker')).sort(), ['end', 'start']);
+  chev = byClass(rootEl, 'jmap-chevron');
+  assert.ok(chev.length >= 1 && chev.every((c) => c.getAttribute('data-step-index') === '2'));
+  labels = liveEndLabels(m.container, m.map);
+  assert.deepEqual(labels.map((l) => l.text).sort(), ['279', 'Ориентир']);
+  m.map.destroy();
 });

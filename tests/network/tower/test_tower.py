@@ -7,10 +7,11 @@ import os
 import sys
 import unittest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
-NET = os.path.join(ROOT, 'navigator', 'public', 'network', 'tower.json')
-IDX = os.path.join(ROOT, 'navigator', 'public', 'atlas', 'index.json')
-TODAY_DIR = os.path.join(ROOT, 'navigator', 'tools', 'network', 'tower')
+# Пути — от корня repo navigator/ (без обязательного .studio).
+NAV = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+NET = os.path.join(NAV, 'public', 'network', 'tower.json')
+IDX = os.path.join(NAV, 'public', 'atlas', 'index.json')
+TODAY_DIR = os.path.join(NAV, 'tools', 'network', 'tower')
 EXTERNAL = {'b:19', 's:78:main', 's:121:arc', 's:103:arc', 'l:78:lift_w', 'l:78:lift_e'}
 VERTICAL = {'stairs', 'lift', 'exit', 'guide', 'gap'}
 TOWER_SHEETS = {75, 76, 77, 79, 80, 81, 82, 83, 84, 85, 86, 87}
@@ -220,11 +221,16 @@ class TowerNetworkTest(unittest.TestCase):
             if e['kind'] == 'lift':
                 self.assertLessEqual(abs(sheet_of[e['a']] - sheet_of[e['b']]), 1, (e['a'], e['b']))
         for side, ext in (('left', 'l:78:lift_w'), ('right', 'l:78:lift_e')):
-            p = self.path(f'l:75:{side}', f'l:86:{side}', kinds={'lift'})
+            p = self.path(f'l:75:{side}', f'l:85:{side}', kinds={'lift'})
             self.assertIsNotNone(p, f'lift chain broken for {side}')
             ids = [u for u, _, _ in p] + [p[-1][1]]
             self.assertIn(ext, ids)
-            self.assertEqual(len(p), 11)
+            self.assertEqual(len(p), 10)
+            # 12th floor (sheet 86) has no lift shafts: no lift nodes/edges on 86, no 85 -> 86 lift
+            self.assertNotIn(f'l:86:{side}', self.nodes)
+            self.assertFalse(any(e['kind'] == 'lift' and (
+                self.nodes.get(e['a'], {}).get('sheet') == 86 or self.nodes.get(e['b'], {}).get('sheet') == 86)
+                for e in self.doc['edges']))
 
     # ---------------- Дом физики (P0 fix) ----------------
     def test_dom_fiziki_single_poi_on_club_corpus_sheet_67(self):
@@ -377,7 +383,7 @@ class TowerNetworkTest(unittest.TestCase):
 
     # ---------------- neighbours contract (names unchanged) ----------------
     def test_neighbour_groups_previous_names_still_valid(self):
-        net_dir = os.path.join(ROOT, 'navigator', 'public', 'network')
+        net_dir = os.path.join(NAV, 'public', 'network')
         guk = load(os.path.join(net_dir, 'guk.json'))
         street = load(os.path.join(net_dir, 'street.json'))
         guk_ids = {n['id'] for n in guk['nodes']}
@@ -401,6 +407,24 @@ class TowerNetworkTest(unittest.TestCase):
             ids = {n['id'] for n in d['nodes']}
             inter = ids & set(self.nodes)
             self.assertFalse(inter, f'id collision with {fn}.json: {sorted(inter)[:5]}')
+
+    # ---------------- лист 120: оси p3 (.studio/nav-ref/p3/drawing.md) ----------------
+    def test_120_stairs_new_axes_and_generator_reproducible(self):
+        # площадка А — P(122,810) базиса P(a,t) = (370 + 0.052·(t−720) + a, t − 0.052·a)
+        p_tip = [round(370 + 0.052 * (810 - 720) + 122, 1), round(810 - 0.052 * 122, 1)]
+        self.assertEqual(p_tip, [496.7, 803.7])
+        self.assertEqual(self.nodes['s:120:tip']['point'], p_tip)
+        self.assertEqual(self.nodes['s:120:corner']['point'], [645, 2888])
+        self.assertEqual(self.nodes['s:120:bar']['point'], [2170, 2813])
+        self.assertEqual(self.nodes['s:120:right']['point'], [3518, 1454])
+        ids120 = {n['id'] for n in self.doc['nodes'] if n['sheet'] == 120}
+        self.assertEqual(ids120, {'s:120:tip', 's:120:corner', 's:120:bar', 's:120:right'},
+                         'состав узлов листа 120 в tower прежний: 4 лестницы, без комнат')
+        self.assertEqual([n['kind'] for n in self.doc['nodes'] if n['sheet'] == 120], ['stairs'] * 4)
+        # генератор wings_south.py воспроизводит wings_south.json (чтение, без записи)
+        import wings_south as wsm
+        self.assertEqual(wsm.DOC, load(os.path.join(TODAY_DIR, 'wings_south.json')),
+                         'wings_south.py != wings_south.json — пересоберите генератор')
 
 
 if __name__ == '__main__':

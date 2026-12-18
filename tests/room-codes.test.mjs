@@ -279,12 +279,12 @@ test('letters.json: схема, полнота и согласованность
   assert.equal(letters.schedule.pairs.length, Object.keys(SCHEDULE_PAIRS).length);
   assert.equal(letters.schedule.pairs.length, 501);
   assert.equal(letters.schedule.floorOnly, letters.floorOnly.length);
-  assert.equal(letters.schedule.floorOnly, 125);
+  assert.equal(letters.schedule.floorOnly, 117);
   assert.equal(letters.schedule.matchedBasePlan, 362);
   assert.equal(letters.schedule.matchedRoomsLayer, 10);
   assert.equal(letters.schedule.matchedPalaceLayer, 2);
-  assert.equal(letters.schedule.matchedExistingInline, 2);
-  assert.equal(letters.schedule.matchedOnPlan, 376);
+  assert.equal(letters.schedule.matchedExistingInline, 10);
+  assert.equal(letters.schedule.matchedOnPlan, 384);
   assert.equal(
     letters.schedule.matchedBasePlan + letters.schedule.matchedRoomsLayer + letters.schedule.matchedPalaceLayer
     + letters.schedule.matchedExistingInline + letters.schedule.floorOnly, 501,
@@ -292,9 +292,14 @@ test('letters.json: схема, полнота и согласованность
   assert.equal(letters.schedule.plannedRooms, 12);
   assert.equal(letters.plannedRooms.length, 12);
   assert.equal(PLANNED_ROOMS.length, 12);
-  assert.equal(letters.inlineMatched.length, 2);
-  assert.deepEqual(letters.inlineMatched.map((x) => x.id).sort(), ['p:123:600а.1ю', 'p:123:600аю']);
-  assert.equal(letters.inlineMatched.every((x) => x.layer === 'upper' && x.building === 22 && x.sheet === 123), true);
+  assert.equal(letters.inlineMatched.length, 10);
+  assert.deepEqual(letters.inlineMatched.map((x) => x.id).sort(), [
+    'l:22:300аю', 'l:22:306ю', 'l:22:309ю', 'l:22:329ю', 'l:22:330аю', 'l:22:331ю', 'l:22:333ю', 'l:22:335ю',
+    'p:123:600а.1ю', 'p:123:600аю',
+  ]);
+  assert.equal(letters.inlineMatched.every((x) => x.layer === 'upper' && x.building === 22 && [120, 123].includes(x.sheet)), true);
+  assert.equal(letters.inlineMatched.filter((x) => x.sheet === 120).length, 8);
+  assert.equal(letters.inlineMatched.filter((x) => x.sheet === 123).length, 2);
   for (const p of letters.schedule.pairs) {
     assert.deepEqual(SCHEDULE_PAIRS[p.room]?.slice(0, 1), [p.building], `pair ${p.room}`);
     assert.notEqual(p.building, 29);
@@ -312,10 +317,10 @@ test('letters.json: схема, полнота и согласованность
   assert.equal(ex('522т').scheduleBuildingId, 27);
 });
 
-test('letters.json: floorOnly 125 — 525к/521к/636к, 22:120, 45:224/225; 10 B4 + 2 palace + 2 inline без дублей', () => {
+test('letters.json: floorOnly 117 — 525к/521к/636к, 22:120 (300а.2ю), 45:224/225; 10 B4 + 2 palace + 10 inline без дублей', () => {
   const fo = new Map(letters.floorOnly.map((f) => [f.id, f]));
-  assert.equal(letters.floorOnly.length, 125);
-  assert.equal(letters.nodes.length, 125);
+  assert.equal(letters.floorOnly.length, 117);
+  assert.equal(letters.nodes.length, 117);
   const nodeIds = new Set(letters.nodes.map((n) => n.id));
   assert.equal(nodeIds.size, letters.nodes.length, 'id уникальны');
   assert.deepEqual([...nodeIds].sort(), [...fo.keys()].sort(), 'nodes и floorOnly — одни и те же id');
@@ -350,8 +355,24 @@ test('letters.json: floorOnly 125 — 525к/521к/636к, 22:120, 45:224/225; 10 
     assert.equal(im.layer, 'upper');
     assert.equal(im.count, cnt);
   }
-  assert.deepEqual(letters.inlineMatched.map((x) => x.id).sort(), ['p:123:600а.1ю', 'p:123:600аю']);
-  assert.equal(letters.floorOnly.filter((f) => f.building === 22).length, 14);
+  // 8 комнат листа 120 (upper) закрывают прежние floorOnly 22:120
+  for (const room of ['300аю', '306ю', '309ю', '329ю', '330аю', '331ю', '333ю', '335ю']) {
+    assert.ok(!fo.has(`l:22:${room}`), `нет floorOnly l:22:${room}`);
+    assert.ok(!letters.nodes.some((n) => n.id === `l:22:${room}`));
+    const im = letters.inlineMatched.find((x) => x.room === room);
+    assert.ok(im, `inlineMatched ${room}`);
+    assert.equal(im.building, 22);
+    assert.equal(im.sheet, 120);
+    assert.equal(im.layer, 'upper');
+    assert.equal(im.floor, 3);
+    assert.equal(im.id, `l:22:${room}`);
+    assert.equal(im.count, SCHEDULE_PAIRS[room][1]);
+  }
+  assert.equal(letters.inlineMatched.find((x) => x.room === '330аю').displayLabel, '330юа');
+  assert.equal(letters.floorOnly.filter((f) => f.building === 22).length, 6);
+  // 300а.2ю на плане отсутствует — строго только этаж
+  assert.ok(fo.has('l:22:300а.2ю'), '300а.2ю остаётся floorOnly');
+  assert.equal(fo.get('l:22:300а.2ю').scheduleSource.pairs, 2);
 
   // 525к, 521к, 636к — пока только этаж (floorOnly)
   for (const room of ['525к', '521к', '636к']) {
@@ -373,10 +394,17 @@ test('letters.json: floorOnly 125 — 525к/521к/636к, 22:120, 45:224/225; 10 
   }
   assert.ok(!fo.has('l:45:522к') && !fo.has('l:45:637к'));
 
-  // 22:120 — 9 пар, все floorOnly
+  // 22:120 — 9 пар: 8 комнат upper (inline) + 300а.2ю строго floorOnly
   const s22 = letters.schedule.pairs.filter((p) => p.building === 22 && p.room.startsWith('3')).map((p) => p.room).sort();
   assert.deepEqual(s22, ['300а.2ю', '300аю', '306ю', '309ю', '329ю', '330аю', '331ю', '333ю', '335ю']);
-  for (const room of s22) assert.ok(fo.has(`l:22:${room}`), `22:120 floorOnly ${room}`);
+  for (const room of s22) {
+    if (room === '300а.2ю') {
+      assert.ok(fo.has(`l:22:${room}`), '22:120 floorOnly 300а.2ю');
+      continue;
+    }
+    assert.ok(!fo.has(`l:22:${room}`), `22:120 inline (не floorOnly) ${room}`);
+    assert.ok(letters.inlineMatched.some((x) => x.id === `l:22:${room}`), `22:120 inlineMatched ${room}`);
+  }
   // 45:224 — 21 пара: 7 комнат rooms + 14 floorOnly (включая 525к)
   const s45 = letters.schedule.pairs.filter((p) => p.building === 45 && p.room.startsWith('5')).map((p) => p.room).sort();
   assert.equal(s45.length, 21);
@@ -416,7 +444,7 @@ test('letters.json: floorOnly 125 — 525к/521к/636к, 22:120, 45:224/225; 10 
   assert.ok(!('pointIsAnchor' in tNode) || tNode.pointIsAnchor === false);
   assert.equal(letters.floorOnly.filter((f) => f.hintOnly === true).length, 42);
   assert.equal(letters.floorOnly.filter((f) => f.hasPoint === false).length, 42);
-  assert.equal(letters.floorOnly.filter((f) => f.hasPoint === true).length, 83);
+  assert.equal(letters.floorOnly.filter((f) => f.hasPoint === true).length, 75);
 
   // Х (38) и БМ (28) — floorOnly, не настоящие точки
   for (const b of [38, 28]) {
@@ -515,9 +543,9 @@ test('journey: floorOnly ведёт только к ориентиру корп�
   assert.ok(ok.steps.length > 0);
 });
 
-test('сводка 501/376/125 и срезы 22:120/123, 45:224/225, 15:111 — строго по letters.json, слоям и ЛКС', () => {
+test('сводка 501/384/117 и срезы 22:120/123, 45:224/225, 15:111 — строго по letters.json, слоям и ЛКС', () => {
   const normLabel = (v) => String(v ?? '').trim().toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, '');
-  // --- 1. Арифметика 501 = 362 + 10 + 2 + 2 + 125 (без внешних файлов) ---
+  // --- 1. Арифметика 501 = 362 + 10 + 2 + 10 + 117 (без внешних файлов) ---
   assert.equal(letters.schedule.pairs.length, 501);
   assert.equal(new Set(letters.schedule.pairs.map((p) => `${p.building}|${p.room}`)).size, 501, 'пары ЛКС без дублей');
   assert.equal(new Set(letters.schedule.pairs.map((p) => p.room)).size, 501, 'номера пар уникальны среди корпусов канона');
@@ -525,15 +553,15 @@ test('сводка 501/376/125 и срезы 22:120/123, 45:224/225, 15:111 — 
   assert.equal(letters.schedule.matchedBasePlan, 362);
   assert.equal(letters.schedule.matchedRoomsLayer, 10);
   assert.equal(letters.schedule.matchedPalaceLayer, 2);
-  assert.equal(letters.schedule.matchedExistingInline, 2);
-  assert.equal(letters.schedule.matchedOnPlan, 376);
-  assert.equal(letters.schedule.floorOnly, 125);
-  assert.equal(letters.floorOnly.length, 125);
-  assert.equal(letters.nodes.length, 125);
+  assert.equal(letters.schedule.matchedExistingInline, 10);
+  assert.equal(letters.schedule.matchedOnPlan, 384);
+  assert.equal(letters.schedule.floorOnly, 117);
+  assert.equal(letters.floorOnly.length, 117);
+  assert.equal(letters.nodes.length, 117);
   assert.equal(letters.plannedRooms.length, 12);
-  assert.equal(letters.inlineMatched.length, 2);
-  assert.equal(362 + 10 + 2 + 2 + 125, 501);
-  assert.equal(letters.floorOnly.filter((f) => f.hasPoint === true).length, 83);
+  assert.equal(letters.inlineMatched.length, 10);
+  assert.equal(362 + 10 + 2 + 10 + 117, 501);
+  assert.equal(letters.floorOnly.filter((f) => f.hasPoint === true).length, 75);
   assert.equal(letters.floorOnly.filter((f) => f.hasPoint === false).length, 42);
   assert.equal(letters.floorOnly.filter((f) => f.hintOnly === true).length, 42);
   assert.equal(letters.floorOnly.filter((f) => f.building === 29 || f.scheduleBuildingId === 29).length, 0);
@@ -562,13 +590,31 @@ test('сводка 501/376/125 и срезы 22:120/123, 45:224/225, 15:111 — 
     assert.equal(dup, undefined, `floorOnly ${fo.id} не дублирует узел ${dup?.id}`);
   }
 
-  // --- 2. 22:120 — 9 floorOnly ---
+  // --- 2. 22:120 — 8 комнат upper (inline) + 300а.2ю строго floorOnly ---
   const r22_120 = letters.schedule.pairs.filter((p) => p.building === 22 && /^3\d\d/.test(p.room)).map((p) => p.room).sort();
   assert.deepEqual(r22_120, ['300а.2ю', '300аю', '306ю', '309ю', '329ю', '330аю', '331ю', '333ю', '335ю']);
   for (const room of r22_120) {
-    assert.ok(foKeys.has(`22|${room}`), `22:120 floorOnly ${room}`);
-    assert.equal(index.byId.get(`l:22:${room}`)?.floorOnly, true);
+    const id = `l:22:${room}`;
+    const node = index.byId.get(id);
+    if (room === '300а.2ю') {
+      assert.ok(foKeys.has(`22|${room}`), '22:120 floorOnly 300а.2ю');
+      assert.equal(node?.floorOnly, true, '300а.2ю — только этаж');
+      assert.equal(node?.sheet, 0);
+      continue;
+    }
+    assert.ok(!foKeys.has(`22|${room}`), `22:120 не floorOnly ${room}`);
+    assert.ok(inlineKeys.has(`22|${room}`), `22:120 inlineMatched ${room}`);
+    assert.ok(node, `узел ${id} существует в upper/сети`);
+    assert.equal(node.kind, 'room', `${id}: настоящая комната`);
+    assert.equal(node.floorOnly, undefined, `${id}: не floorOnly`);
+    assert.equal(node.sheet, 120, `${id}: лист 120`);
+    assert.equal(node.building, 22);
+    assert.equal(node.floor, 3);
+    assert.equal(node.scheduleSource?.buildingId, 22, `${id}: расписание закреплено на 22`);
+    assert.equal(node.scheduleSource?.pairs, SCHEDULE_PAIRS[room][1], `${id}: число встреч ЛКС`);
   }
+  assert.equal(index.byId.get('l:22:330аю').label, '330юа', 'подпись плана 330юа');
+  assert.equal(index.byId.get('p:120:330юа'), undefined, 'отдельной комнаты p:120:330юа нет');
 
   // --- 3. 22:123 — 2 существующие комнаты upper (расписание на них, не floorOnly) ---
   const r22_123 = letters.schedule.pairs.filter((p) => p.building === 22 && /^600/.test(p.room)).map((p) => [p.room, p.count]).sort();
@@ -678,7 +724,9 @@ test('сводка 501/376/125 и срезы 22:120/123, 45:224/225, 15:111 — 
 
 // Локальные внешние отчёты (.studio/...) — не часть поставки navigator/: в копии navigator без .studio
 // тест пропускается; если папка есть, отсутствие файлов или расхождение — ошибка.
-test('внешние локальные отчёты .studio/qa/navigator/p2/letters (skip без папки)', (t) => {
+// Исторический отчёт p2 (18.12.2026, до появления 8 комнат листа 120 в upper): проверяем его
+// внутреннюю согласованность как архив; актуальные счётчики (501 = 362+10+2+10+117) — в letters.json.
+test('внешние исторические отчёты .studio/qa/navigator/p2/letters (18.12, до 8 комнат 120; skip без папки)', (t) => {
   const dirUrl = new URL('../../.studio/qa/navigator/p2/letters/', import.meta.url);
   if (!fs.existsSync(dirUrl)) {
     t.skip('.studio/qa/navigator/p2/letters отсутствует — внешние отчёты не проверяются');
@@ -858,6 +906,170 @@ test('inline 22/123: 600а.1ю и 600аю — существующие комн�
   assert.equal(searchJourney(index, '600а.1ю', 12).some((n) => n.floorOnly), false);
   assert.equal(searchJourney(index, '600аю', 12).some((n) => n.floorOnly), false);
   assert.ok(letters.unresolved.some((u) => u.id === 'inline-123-600'));
+});
+
+test('канон листа 120: 330юа/330аю, 313юа, 325юв без лишнего «ю»; 345 строго без суффикса', () => {
+  // 330юа — подпись плана; пара ЛКС называется 330аю (корпус 22, 24 встречи), это та же комната
+  const n330 = codeOne({ label: '330юа', building: 22, sheet: 120, aliases: ['330аю'] });
+  assert.equal(n330.label, '330юа', 'исходная подпись не меняется');
+  assert.equal(n330.displayLabel, '330юа', 'никакого «330юаю»');
+  assert.equal(n330.canonStatus, 'schedule');
+  assert.equal(n330.canonBuildingId, 22);
+  assert.deepEqual([n330.scheduleSource.buildingId, n330.scheduleSource.pairs], [22, 24]);
+  assert.ok(n330.aliases.includes('330аю'), 'вариант написания из ЛКС');
+  // 330аю как отдельная метка (не комната upper) по-прежнему канонизируется как 330аю → 22
+  const n330a = codeOne({ label: '330аю', building: 22 });
+  assert.equal(n330a.displayLabel, '330аю');
+  assert.equal(n330a.scheduleSource.buildingId, 22);
+  assert.equal(n330a.scheduleSource.pairs, 24);
+  // 313юа и 325юв: «ю» уже внутри обозначения — стандартный суффикс не добавляется
+  for (const [label, alias, display] of [['313юа', '313аю', '313юа'], ['325юв', '325вю', '325юв']]) {
+    const n = codeOne({ label, building: 22, sheet: 120, aliases: [alias] });
+    assert.equal(n.displayLabel, display, `${label}: без лишнего «ю»`);
+    assert.equal(n.canonStatus, 'official');
+    assert.equal(n.canonBuildingId, 22);
+    assert.ok(n.aliases.includes(alias), `${label}: алиас ${alias}`);
+    assert.ok(!n.aliases.some((a) => a.includes(display + 'ю')), `${label}: нет ${display}ю`);
+  }
+  // 345 — читальный зал: подпись строго 345, «345ю» только алиас; 345э не затрагивается
+  const n345 = codeOne({ label: '345', building: 22, sheet: 120, aliases: ['читальный зал', '345 ГУК', '345ю'] });
+  assert.equal(n345.label, '345');
+  assert.equal(n345.displayLabel, '345');
+  assert.equal(n345.canonStatus, 'override');
+  assert.equal(n345.canonBuildingId, 22);
+  assert.equal(n345.scheduleSource, undefined);
+  for (const a of ['читальный зал', '345 ГУК', '345ю']) assert.ok(n345.aliases.includes(a), `345: ${a}`);
+  assert.ok(!n345.aliases.some((a) => /345э/i.test(a)), '345 не получает 345э');
+  // 300а.2ю остаётся обычной парой ЛКС 22 (2 встречи) — наверх его не поднимаем
+  const n300 = codeOne({ label: '300а.2ю', building: 22 });
+  assert.equal(n300.displayLabel, '300а.2ю');
+  assert.deepEqual([n300.scheduleSource.buildingId, n300.scheduleSource.pairs], [22, 2]);
+});
+
+test('лист 120 upper: 43 комнаты, точные ID, расписание 8 пар, алиасы и поиск; 300а.2ю только этаж', () => {
+  const upper120 = readJson('../public/network/upper.json').nodes.filter((n) => n.sheet === 120);
+  const expectIds = [
+    'l:22:300аю', 'l:22:306ю', 'l:22:309ю', 'l:22:329ю', 'l:22:330аю', 'l:22:331ю', 'l:22:333ю', 'l:22:335ю',
+    'poi:120:339ю',
+    'p:120:300ю', 'p:120:302ю', 'p:120:304ю', 'p:120:308ю', 'p:120:310ю', 'p:120:312ю', 'p:120:316ю',
+    'p:120:301ю', 'p:120:303ю', 'p:120:303аю', 'p:120:305ю', 'p:120:307ю', 'p:120:311ю',
+    'p:120:313ю', 'p:120:315ю', 'p:120:317ю', 'p:120:319ю', 'p:120:321ю', 'p:120:323ю',
+    'p:120:318ю', 'p:120:320ю', 'p:120:320.1ю', 'p:120:328ю', 'p:120:330ю', 'p:120:336ю',
+    'p:120:325ю', 'p:120:325юв', 'p:120:327ю', 'p:120:337ю', 'p:120:339аю', 'p:120:345',
+    'p:120:cafe', 'p:120:wc', 'p:120:313юа',
+  ];
+  assert.equal(expectIds.length, 43);
+  assert.equal(upper120.length, 43, '43 именованные комнаты листа 120');
+  assert.deepEqual(upper120.map((n) => n.id).sort(), [...expectIds].sort(), 'ID точно по контракту');
+  assert.equal(new Set(upper120.map((n) => n.label)).size, 43, 'подписи уникальны');
+  assert.equal(new Set(upper120.map((n) => n.center.join(','))).size, 43, 'center не дублируются');
+  assert.equal(new Set(upper120.map((n) => n.point.join(','))).size, 43, 'пороги не дублируются');
+  for (const n of upper120) {
+    assert.equal(n.kind, 'room', n.id);
+    assert.equal(n.access, 'door', n.id);
+    assert.equal(n.building, 22, n.id);
+    assert.equal(n.floor, 3, n.id);
+    assert.notDeepEqual(n.point, n.center, `${n.id}: point (порог) и center (комната) — разные точки`);
+    assert.ok(Array.isArray(n.aliases) && n.aliases.length > 0, `${n.id}: алиасы`);
+  }
+  // старые серые u:120:* и POI-ориентир удалены; 339ю — комната (проверяется ниже)
+  assert.equal(upper120.some((n) => n.id.startsWith('u:120:') || n.uncertain), false);
+  assert.equal(upper120.some((n) => n.kind !== 'room'), false);
+
+  // 8 бывших floorOnly из расписания — теперь настоящие комнаты, не floorOnly, без дублей
+  for (const room of ['300аю', '306ю', '309ю', '329ю', '330аю', '331ю', '333ю', '335ю']) {
+    const id = `l:22:${room}`;
+    const node = index.byId.get(id);
+    assert.ok(node, `узел ${id}`);
+    assert.equal(node.kind, 'room');
+    assert.equal(node.access, 'door');
+    assert.equal(node.floorOnly, undefined);
+    assert.equal(node.building, 22);
+    assert.equal(node.floor, 3);
+    assert.equal(node.scheduleSource?.buildingId, 22, `${id}: расписание`);
+    assert.equal(node.scheduleSource?.pairs, SCHEDULE_PAIRS[room][1], `${id}: встреч ЛКС`);
+    const expectLabel = room === '330аю' ? '330юа' : room;
+    assert.equal(node.label, expectLabel, `${id}: подпись`);
+    assert.equal(node.displayLabel, expectLabel, `${id}: displayLabel`);
+    assert.equal(searchJourney(index, expectLabel, 12)[0].id, id, `поиск «${expectLabel}»`);
+  }
+  // ни одной второй комнаты 330аю/330юа
+  const rooms330 = [...index.byId.values()].filter((n) => !n.floorOnly && n.kind === 'room' && n.building === 22
+    && ['330юа', '330аю'].includes(n.label));
+  assert.deepEqual(rooms330.map((n) => n.id), ['l:22:330аю'], 'ровно одна комната 330юа');
+  assert.equal(index.byId.has('p:120:330юа'), false, 'отдельной p:120:330юа нет');
+  for (const q of ['330юа', '330аю', '330 аю']) {
+    assert.deepEqual(ids(q, 12).filter((id) => id === 'l:22:330аю'), ['l:22:330аю'], `поиск «${q}» находит 330юа`);
+    assert.equal(searchJourney(index, q, 12).some((n) => n.floorOnly && n.building === 22), false, `${q}: без floorOnly-дубля`);
+  }
+  // 330ю (1845,3110) и 330юа — разные комнаты
+  assert.equal(index.byId.get('p:120:330ю').label, '330ю');
+  assert.equal(index.byId.get('l:22:330аю').label, '330юа');
+  assert.notEqual(index.byId.get('p:120:330ю').id, index.byId.get('l:22:330аю').id);
+
+  // 300а.2ю — строго только этаж (floorOnly), не комната upper и без дубля
+  const fo300 = index.byId.get('l:22:300а.2ю');
+  assert.ok(fo300 && fo300.floorOnly === true, '300а.2ю только этаж');
+  assert.equal(fo300.kind, 'poi');
+  assert.equal(fo300.sheet, 0);
+  assert.equal(upper120.some((n) => n.label === '300а.2ю'), false, 'на листе 120 комнаты 300а.2ю нет');
+  assert.equal([...index.byId.values()].some((n) => !n.floorOnly && n.kind === 'room' && n.building === 22
+    && (n.displayLabel || n.label) === '300а.2ю'), false);
+  assert.deepEqual(searchJourney(index, '300а.2ю', 12).map((n) => n.id), ['l:22:300а.2ю']);
+  assert.equal(searchJourney(index, '300а.2ю', 12)[0].floorOnly, true);
+
+  // 339ю — настоящая комната с прежним id poi:120:339ю, алиас «Студенческий совет»
+  const n339 = index.byId.get('poi:120:339ю');
+  assert.ok(n339);
+  assert.equal(n339.kind, 'room');
+  assert.equal(n339.access, 'door');
+  assert.equal(n339.label, '339ю');
+  assert.equal(n339.floorOnly, undefined);
+  assert.ok(n339.aliases.includes('Студенческий совет'));
+  assert.ok(n339.aliases.includes('ауд. 339ю'));
+  assert.ok(ids('Студенческий совет').includes('poi:120:339ю'));
+  assert.ok(ids('339ю').includes('poi:120:339ю'));
+
+  // 345 — читальный зал, строго «345»; 345э (корпус 12) не сломан и ищется отдельно
+  const n345 = index.byId.get('p:120:345');
+  assert.ok(n345);
+  assert.equal(n345.label, '345');
+  assert.equal(n345.displayLabel, '345');
+  assert.equal(n345.building, 22);
+  for (const a of ['читальный зал', '345 ГУК', '345ю']) assert.ok(n345.aliases.includes(a), `345: ${a}`);
+  for (const q of ['345', '345ю', '345 ю', 'читальный зал', '345 ГУК', 'ГУК 345']) {
+    assert.ok(ids(q).includes('p:120:345'), `поиск «${q}» находит 345`);
+  }
+  const n345e = index.byId.get('p:55:345');
+  assert.ok(n345e, '345э во дворце/Э корпусе на месте');
+  assert.equal(n345e.displayLabel, '345э');
+  assert.equal(n345e.building, 12);
+  assert.deepEqual(ids('345э'), ['p:55:345'], '345э ищется отдельно от 345');
+  assert.equal(ids('345э').includes('p:120:345'), false);
+  assert.equal(searchJourney(index, '345', 12)[0].id, 'p:120:345', 'по «345» первой идёт комната 345');
+
+  // алиасы комнат 120
+  for (const [q, id] of [
+    ['313аю', 'p:120:313юа'], ['325вю', 'p:120:325юв'], ['339юа', 'p:120:339аю'],
+    ['читальный зал', 'p:120:345'], ['345 ГУК', 'p:120:345'],
+    ['столовая южного крыла', 'p:120:cafe'], ['женский туалет', 'p:120:wc'], ['санузел Ж', 'p:120:wc'],
+  ]) {
+    assert.ok(ids(q).includes(id), `поиск «${q}» находит ${id}`);
+  }
+  assert.equal(index.byId.get('p:120:cafe').label, 'Столовая');
+  assert.equal(index.byId.get('p:120:wc').label, 'Ж');
+  // «319», «320», «330» во дворце и 345э не сломаны новыми комнатами
+  assert.equal(index.byId.get('p:111:330').label, '330');
+  assert.equal(index.byId.get('p:111:330').displayLabel, '330');
+  assert.equal(index.byId.get('p:111:330').building, 15);
+  assert.ok(ids('дворец 330').includes('p:111:330'));
+  assert.ok(ids('330').includes('p:111:330'));
+  assert.equal(index.byId.get('p:111:319').label, '319');
+  assert.equal(index.byId.get('p:111:319').building, 15);
+  assert.ok(ids('319').includes('p:111:319'));
+  assert.ok(ids('320').includes('p:55:320'), '320э остаётся в поиске');
+  assert.ok(ids('320').includes('p:120:320ю'));
+  assert.ok(!ids('320.1ю').some((id) => id === 'p:120:320ю'), '320.1ю не подменяет 320ю');
 });
 
 test('номер+буква не скрывается за одноимённым планом без буквы', () => {

@@ -61,3 +61,172 @@
   .c3d-gate.c3d-gate--two { height: auto; padding: 4px 9px 5px; }
   .c3d-gate .c3d-gate-sub { font-size: 9.5px; }
 }
+
+/* ================================================================== */
+/* Ночь «синий час»: метки 3D (.c3d-*), подписи и схема 2D            */
+/* ================================================================== */
+
+/* 3D: чипы над зданиями — графитово-синие #23354a с тонким контуром #455c75 и светлыми надписями */
+html[data-theme="night"] .c3d-lbl-pill {
+  background: #23354a; color: #eaf0f8;
+  box-shadow: inset 0 0 0 1px #455c75, 0 4px 12px rgba(8, 16, 28, .42);
+}
+html[data-theme="night"] .c3d-lbl:hover .c3d-lbl-pill {
+  background: #2c415a; color: #fff;
+  box-shadow: inset 0 0 0 1px #6b8db8, 0 5px 14px rgba(8, 16, 28, .46);
+}
+html[data-theme="night"] .c3d-lbl.is-main .c3d-lbl-pill,
+html[data-theme="night"] .c3d-lbl.is-selected .c3d-lbl-pill {
+  background: #2860d8; color: #fff;
+  box-shadow: inset 0 0 0 1px #5b90ea, 0 6px 16px rgba(8, 16, 28, .42);
+}
+html[data-theme="night"] .c3d-lbl:focus-visible .c3d-lbl-pill { box-shadow: 0 0 0 2px #85baff, 0 6px 16px rgba(8, 16, 28, .42); }
+html[data-theme="night"] .c3d-lbl-line { background: linear-gradient(180deg, rgba(133, 186, 255, .85), rgba(133, 186, 255, .35)); }
+html[data-theme="night"] .c3d-lbl-dot { background: #85baff; box-shadow: 0 0 0 2px rgba(35, 53, 74, .94); }
+html[data-theme="night"] .c3d-lbl:not(.is-main):not(.is-selected) .c3d-lbl-line { background: linear-gradient(180deg, rgba(157, 182, 210, .78), rgba(157, 182, 210, .32)); }
+html[data-theme="night"] .c3d-lbl:not(.is-main):not(.is-selected) .c3d-lbl-dot { background: #9db6d2; box-shadow: 0 0 0 2px rgba(35, 53, 74, .92); }
+
+/* 3D: КПП / Портал / входы УЛК */
+html[data-theme="night"] .c3d-gate {
+  background: #23354a; color: #eaf0f8;
+  box-shadow: 0 0 0 1.5px rgba(133, 186, 255, .62), 0 0 0 3.5px #1b2a3e, 0 5px 14px rgba(8, 16, 28, .42);
+}
+html[data-theme="night"] .c3d-gate .c3d-gate-sub { color: #c6d4e3; }
+html[data-theme="night"] .c3d-gate:hover,
+html[data-theme="night"] .c3d-gate:focus-visible,
+html[data-theme="night"] .c3d-gate.is-selected {
+  background: #2860d8; color: #fff; outline: none;
+  box-shadow: 0 0 0 2px #85baff, 0 0 0 4px #1b2a3e, 0 7px 18px rgba(8, 16, 28, .42);
+}
+html[data-theme="night"] .c3d-gate:hover .c3d-gate-sub,
+html[data-theme="night"] .c3d-gate:focus-visible .c3d-gate-sub,
+html[data-theme="night"] .c3d-gate.is-selected .c3d-gate-sub { color: #eaf3ff; }
+html[data-theme="night"] .c3d-labels > .c3d-lbl:focus-visible,
+html[data-theme="night"] .c3d-labels > .c3d-gate:focus-visible { outline: 2px solid #85baff; outline-offset: 2px; }
+/* входы УЛК в 3D (стили приходят из ENTRANCE_C3D_CSS внутри root — перекрываем по специфичности) */
+html[data-theme="night"] .c3d-labels > .c3d-gate[data-entrance] {
+  background: #23354a; color: #a8ceff;
+  box-shadow: 0 0 0 1px rgba(133, 186, 255, .42), 0 4px 12px rgba(8, 16, 28, .42);
+}
+html[data-theme="night"] .c3d-labels > .c3d-gate[data-entrance]:hover {
+  color: #fff;
+  box-shadow: 0 0 0 1.5px rgba(133, 186, 255, .86), 0 6px 15px rgba(8, 16, 28, .46);
+}
+html[data-theme="night"] .c3d-labels > .c3d-gate[data-entrance]:focus-visible {
+  color: #fff; outline: 2px solid #85baff; outline-offset: 3px;
+  box-shadow: 0 0 0 2px #1b2a3e, 0 0 0 4px #85baff, 0 6px 16px rgba(8, 16, 28, .42);
+}
+
+/* 3D: выноски-лидеры (SVG в .c3d-labels) — холодные светлые линии, тёмный ореол, синие точки */
+html[data-theme="night"] .c3d-leaders line[stroke="#7c93b3" i] { stroke: #9db6d2; }
+html[data-theme="night"] .c3d-leaders line[stroke="#255ff5" i] { stroke: #85baff; }
+html[data-theme="night"] .c3d-leaders line[stroke="#ffffff" i] { stroke: #1b2a3e; opacity: .82; }
+html[data-theme="night"] .c3d-leaders polygon { fill: #85baff; }
+html[data-theme="night"] .c3d-leaders circle[fill="none"] { stroke: rgba(27, 42, 62, .9); }
+html[data-theme="night"] .c3d-leaders circle[fill="#fff" i] { fill: #23354a; }
+html[data-theme="night"] .c3d-leaders circle[stroke="#255ff5" i] { stroke: #85baff; }
+html[data-theme="night"] .c3d-leaders circle[fill="#255ff5" i] { fill: #85baff; }
+html[data-theme="night"] .c3d-leaders circle[fill="#7ca4ea" i] { fill: #85baff; }
+html[data-theme="night"] .c3d-leaders circle[stroke="#ffffff" i] { stroke: #23354a; }
+html[data-theme="night"] .c3d-attrib { color: #c6d4e3; }
+
+/* 3D: прежний класс .c3d-label (на случай fallback-разметки) */
+html[data-theme="night"] .c3d-label {
+  background: #23354a; color: #eaf0f8;
+  box-shadow: inset 0 0 0 1px #455c75, 0 4px 14px rgba(8, 16, 28, .42);
+}
+html[data-theme="night"] .c3d-label:hover { background: #2c415a; box-shadow: inset 0 0 0 1px #6b8db8, 0 6px 18px rgba(8, 16, 28, .46); }
+html[data-theme="night"] .c3d-label.is-selected { background: #2860d8; color: #fff; box-shadow: inset 0 0 0 1px #5b90ea, 0 8px 20px rgba(8, 16, 28, .42); }
+html[data-theme="night"] .c3d-label-dot { background: #85baff; }
+html[data-theme="night"] .c3d-label.is-selected .c3d-label-dot { background: #fff; }
+
+/* ── 2D-схема (SVG campus.js): «синий час»; исходные атрибуты дня не меняются ──
+   земля #2d4057, дороги #4e6680, малые #405873, река #205979, контекст #384f6a/#445d79,
+   зелень #244849, учебные #456384 с обводкой #7994af; выделение — прежнее (#2860d8/#a8ceff). */
+html[data-theme="night"] .campus-svg .cn-bg { fill: #2d4057; }
+html[data-theme="night"] .campus-svg .cn-park { fill: #244849; stroke: rgba(86, 158, 136, .38); }
+html[data-theme="night"] .campus-svg .cn-wood { fill: #204445; }
+html[data-theme="night"] .campus-svg .cn-pitch { fill: #284c4c; }
+html[data-theme="night"] .campus-svg .cn-case { stroke: #26384d; }
+html[data-theme="night"] .campus-svg .cn-road { stroke: #4e6680; }
+html[data-theme="night"] .campus-svg .cn-road-minor { stroke: #405873; }
+html[data-theme="night"] .campus-svg .cn-rail { stroke: #405873; }
+html[data-theme="night"] .campus-svg .cn-water-poly { fill: #205979; stroke: none; }
+html[data-theme="night"] .campus-svg .cn-water-line { stroke: #205979; fill: none; }
+html[data-theme="night"] .campus-svg .cn-water-edge { stroke: #1a4a66; }
+html[data-theme="night"] .campus-svg .cn-bridge { stroke: #56718e; }
+html[data-theme="night"] .campus-svg .cn-ulk-bridge-case { stroke: #2a3f57; }
+html[data-theme="night"] .campus-svg .cn-ulk-bridge { stroke: #dba24a; }
+html[data-theme="night"] .campus-svg .cn-tree-a { fill: #214546; }
+html[data-theme="night"] .campus-svg .cn-tree-b { fill: #274d4e; }
+html[data-theme="night"] .campus-svg .cn-tree-c { fill: #2d5656; }
+html[data-theme="night"] .campus-svg .cn-tree-d { fill: #35605f; }
+html[data-theme="night"] .campus-svg .cn-ctx { fill: #384f6a; stroke: #445d79; }
+html[data-theme="night"] .campus-svg .cn-yard-case { stroke: #243649; }
+html[data-theme="night"] .campus-svg .cn-yard { stroke: #587594; }
+html[data-theme="night"] .campus-svg .cn-fountain-rim { fill: #3a5776; stroke: #6d8bab; }
+html[data-theme="night"] .campus-svg .cn-fountain-bowl { fill: #2f7fa3; }
+html[data-theme="night"] .campus-svg .cn-fountain-hi { fill: #5aaecb; }
+html[data-theme="night"] .campus-svg .cn-mon-base { fill: #4b6685; stroke: #7d98b6; }
+html[data-theme="night"] .campus-svg .cn-mon { fill: #c99a6a; }
+html[data-theme="night"] .campus-svg .cn-portal { fill: #eaf0f8; stroke: #23354a; }
+html[data-theme="night"] .campus-svg .cn-gatehouse { fill: #46607f; stroke: #8aa8cc; }
+html[data-theme="night"] .campus-svg .cn-bld { fill: #456384; stroke: #7994af; }
+html[data-theme="night"] .campus-svg .cn-bld.is-hov { fill: #52759b; stroke: #9dbad4; }
+html[data-theme="night"] .campus-svg .cn-bld.is-sel { fill: #2860d8; stroke: #a8ceff; }
+html[data-theme="night"] .campus-svg .cn-club-roof { fill: rgba(133, 186, 255, .3); stroke: #85baff; }
+
+/* 2D: подписи корпусов — чипы #23354a с тонким контуром #455c75 и светлым текстом */
+html[data-theme="night"] .campus-svg .cl-line { stroke: #8ea9c7; }
+html[data-theme="night"] .campus-svg .cl-line.is-sel { stroke: #85baff; }
+html[data-theme="night"] .campus-svg .cl-dot { fill: #85baff; stroke: #23354a; }
+html[data-theme="night"] .campus-svg .cl-dot.is-key { fill: #a8ceff; }
+html[data-theme="night"] .campus-svg .cl-addr-halo { fill: rgba(255, 157, 122, .2); stroke: #ff9d7a; }
+html[data-theme="night"] .campus-svg .cl-addr-dot { fill: #ff9d7a; stroke: #23354a; }
+html[data-theme="night"] .campus-svg .campus-lbl .cl-rect { fill: #23354a; stroke: #455c75; }
+html[data-theme="night"] .campus-svg .campus-lbl.is-group .cl-rect { stroke: #5b7da6; }
+html[data-theme="night"] .campus-svg .campus-lbl .cl-text { fill: #eaf0f8; }
+html[data-theme="night"] .campus-svg .campus-lbl:hover .cl-rect { fill: #2c415a; stroke: #6f8fba; }
+html[data-theme="night"] .campus-svg .campus-lbl.is-selected .cl-rect { fill: #2860d8; stroke: #a8ceff; }
+html[data-theme="night"] .campus-svg .campus-lbl.is-selected .cl-text { fill: #fff; }
+
+/* 2D: таблички КПП / Портала (cgl-*) */
+html[data-theme="night"] .campus-gate-lbl .cgl-frame { fill: #23354a; }
+html[data-theme="night"] .campus-gate-lbl .cgl-pill { fill: #23354a; stroke: #5b7da6; }
+html[data-theme="night"] .campus-gate-lbl .cgl-text { fill: #eaf0f8; }
+html[data-theme="night"] .campus-gate-lbl .cgl-line { stroke: #85baff; }
+html[data-theme="night"] .campus-gate-lbl .cgl-ring { fill: #23354a; stroke: #85baff; }
+html[data-theme="night"] .campus-gate-lbl .cgl-halo { stroke: #1b2a3e; }
+html[data-theme="night"] .campus-gate-lbl .cgl-dot { fill: #85baff; }
+html[data-theme="night"] .campus-gate-lbl:hover .cgl-pill,
+html[data-theme="night"] .campus-gate-lbl:focus .cgl-pill,
+html[data-theme="night"] .campus-gate-lbl:focus-visible .cgl-pill { stroke: #85baff; stroke-width: 2; }
+html[data-theme="night"] .campus-gate-lbl:hover .cgl-text,
+html[data-theme="night"] .campus-gate-lbl:focus .cgl-text,
+html[data-theme="night"] .campus-gate-lbl:focus-visible .cgl-text { fill: #fff; }
+html[data-theme="night"] .campus-gate-lbl.is-selected .cgl-pill { fill: #2860d8; stroke: #a8ceff; stroke-width: 2; }
+html[data-theme="night"] .campus-gate-lbl.is-selected .cgl-text { fill: #fff; }
+html[data-theme="night"] .campus-gate-lbl:hover .cgl-line,
+html[data-theme="night"] .campus-gate-lbl:focus .cgl-line,
+html[data-theme="night"] .campus-gate-lbl:focus-visible .cgl-line { stroke-width: 1.9; }
+
+/* 2D: выноски входов УЛК (cel-*) — атрибуты дня остаются в campus.js, ночью перекрываем CSS */
+html[data-theme="night"] .campus-entrance-lbl .cel-frame { fill: #23354a; }
+html[data-theme="night"] .campus-entrance-lbl .cel-card { fill: #23354a; stroke: #5b7da6; }
+html[data-theme="night"] .campus-entrance-lbl .cel-text { fill: #eaf0f8; }
+html[data-theme="night"] .campus-entrance-lbl.is-active .cel-frame { stroke: #85baff; }
+html[data-theme="night"] .campus-entrance-lbl.is-active .cel-card { stroke: #85baff; }
+html[data-theme="night"] .campus-entrance-lbl.is-active .cel-text { fill: #fff; }
+html[data-theme="night"] .campus-entrance-decor .cel-line-case { stroke: #1b2a3e; opacity: .82; }
+html[data-theme="night"] .campus-entrance-decor .cel-line { stroke: #85baff; }
+html[data-theme="night"] .campus-entrance-decor .cel-pointer { fill: #85baff; }
+html[data-theme="night"] .campus-entrance-decor .cel-halo { fill: #23354a; stroke: #85baff; }
+html[data-theme="night"] .campus-entrance-decor .cel-dot { fill: #85baff; }
+
+/* Смена темы: те же 320 мс cubic-bezier(.2,.8,.2,1), что и у оболочки (только пока идёт переключение) */
+html.theme-switch .campus-svg path,
+html.theme-switch .campus-svg circle,
+html.theme-switch .campus-svg rect,
+html.theme-switch .campus-svg line,
+html.theme-switch .campus-svg text,
+html.theme-switch .campus-svg polygon { transition: fill 320ms cubic-bezier(.2, .8, .2, 1), stroke 320ms cubic-bezier(.2, .8, .2, 1); }
