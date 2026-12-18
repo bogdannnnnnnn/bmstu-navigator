@@ -222,7 +222,7 @@ test('buildJourneyIndex: byId, рёбра в обе стороны, склейк
   assert.deepEqual(journeyPoint(index, null), { level: null, point: null });
 });
 
-test('journeyPoint: реальный composites.json (лист 121/78/103 → 9104)', () => {
+test('journeyPoint: реальный composites.json (121/78/103/62/66 → 9104/9101, офсеты и повороты по joints.md)', () => {
   const realComps = JSON.parse(fs.readFileSync(path.join(root, 'public/data/composites.json'), 'utf8'));
   const realAtlas = JSON.parse(fs.readFileSync(path.join(root, 'public/atlas/index.json'), 'utf8'));
   const index = buildJourneyIndex([{
@@ -233,16 +233,76 @@ test('journeyPoint: реальный composites.json (лист 121/78/103 → 91
       { id: 'r4', sheet: 0, point: [-70, -91], kind: 'building', building: 19, label: 'ГУК' },
       room('r5', 97, [10, 20], 'X', 20),
       { id: 'r6', sheet: 84, point: [3, 4], kind: 'junction' },
+      room('r7', 62, [100, 200], '314', 15),
+      room('r8', 66, [100, 200], '101', 17),
     ],
     edges: [],
   }], realAtlas, realComps);
-  assert.deepEqual(journeyPoint(index, 'r1'), { level: 9104, point: [1508.44, 1071.38] });
-  assert.deepEqual(journeyPoint(index, 'r2'), { level: 9104, point: [7793.48, 2722.58] });
-  assert.deepEqual(journeyPoint(index, 'r3'), { level: 9104, point: [10318.57, 685.6] });
+
+  // Реальные офсеты/масштабы/повороты частей по .studio/nav-ref/p2/joints.md
+  // (dx=460 и dy этажа у трёх прежних секций; дворец 180°, Дом физики 270°).
+  const byId = new Map(realComps.composites.map((c) => [Number(c.id), c]));
+  const part = (cid, role) => byId.get(cid).parts.find((p) => p.role === role);
+  assert.equal(byId.get(9104).parts.length, 4);
+  assert.equal(byId.get(9101).parts.length, 5);
+  assert.equal(part(9104, 'south').level, 121);
+  assert.equal(part(9104, 'south').scale, 1.72);
+  assert.deepEqual(part(9104, 'south').offset, [460, 2946.38]);
+  assert.equal(part(9104, 'south').rotate ?? 0, 0);
+  assert.equal(part(9104, 'tower').scale, 1);
+  assert.deepEqual(part(9104, 'tower').offset, [7253.48, 4242.58]);
+  assert.equal(part(9104, 'north').scale, 1.714);
+  assert.deepEqual(part(9104, 'north').offset, [10264.37, 2520]);
+  assert.equal(part(9104, 'club').level, 69);
+  assert.equal(part(9104, 'club').rotate, 270);
+  assert.equal(part(9104, 'club').scale, 0.89);
+  assert.deepEqual(part(9104, 'club').offset, [15930, 0]);
+
+  const table = {
+    9101: { dy: 5980, palace: [62, 180, 4.115, 51.95, 0], club: [66, 270, 0.917, 15455, 3725] },
+    9102: { dy: 5940, palace: [64, 180, 4.075, 86.25, 0], club: [67, 270, 0.924, 15296, 3704] },
+    9103: { dy: 5940, palace: [111, 180, 4.12, 47.56, 0], club: [68, 270, 0.919, 15347, 3710] },
+    9104: { dy: 2520, palace: null, club: [69, 270, 0.89, 15930, 0] },
+    9105: { dy: 2490, palace: null, club: [70, 270, 0.89, 15545, 0] },
+  };
+  for (const [cidStr, spec] of Object.entries(table)) {
+    const cid = Number(cidStr);
+    const comp = byId.get(cid);
+    assert.ok(comp, `склейка ${cid}`);
+    for (const role of ['south', 'tower', 'north']) {
+      const p = part(cid, role);
+      assert.ok(p, `${cid}:${role}`);
+      assert.ok(p.offset[0] >= 460, `${cid}:${role}: dx=460 должен входить в offset`);
+      assert.equal(p.rotate ?? 0, 0, `${cid}:${role}: старые секции без поворота`);
+    }
+    assert.equal(comp.parts.length, spec.palace ? 5 : 4);
+    if (spec.palace) {
+      const p = part(cid, 'palace');
+      assert.deepEqual([p.level, p.rotate, p.scale, p.offset[0], p.offset[1]], spec.palace);
+    }
+    const cl = part(cid, 'club');
+    assert.deepEqual([cl.level, cl.rotate, cl.scale, cl.offset[0], cl.offset[1]], spec.club);
+  }
+  // Три прежние секции: сдвиг dx=460 и dy этажа относительно старых offset (9101..9105).
+  assert.deepEqual(part(9101, 'south').offset, [460, 6495.74]);
+  assert.deepEqual(part(9101, 'tower').offset, [6882.89, 8295.92]);
+  assert.deepEqual(part(9101, 'north').offset, [9885.84, 5980]);
+  assert.deepEqual(part(9105, 'tower').offset, [6878, 4212.58]);
+  assert.deepEqual(part(9105, 'north').offset, [9888.89, 2490]);
+
+  assert.deepEqual(journeyPoint(index, 'r1'), { level: 9104, point: [1968.44, 3591.38] });
+  assert.deepEqual(journeyPoint(index, 'r2'), { level: 9104, point: [8253.48, 5242.58] });
+  assert.deepEqual(journeyPoint(index, 'r3'), { level: 9104, point: [10778.57, 3205.6] });
   assert.deepEqual(journeyPoint(index, 'r4'), { level: 0, point: [-70, -91] });
   assert.deepEqual(journeyPoint(index, 'r5'), { level: 97, point: [10, 20] });
   // 84 не входит в склейки, остаётся одиночным листом.
   assert.deepEqual(journeyPoint(index, 'r6'), { level: 84, point: [3, 4] });
+  // Повёрнутые части 9101: дворец (rotate 180, scale 4.115, offset [51.95,0]) и
+  // Дом физики (rotate 270, scale 0.917, offset [15455,3725]); w/h из atlas.
+  // r7 [100,200] на листе 62 (w=4096,h=1636): (4096−100, 1636−200)=(3996,1436).
+  assert.deepEqual(journeyPoint(index, 'r7'), { level: 9101, point: [16495.49, 5909.14] });
+  // r8 [100,200] на листе 66 (w=3037,h=1544): (y, w−x)=(200,2937).
+  assert.deepEqual(journeyPoint(index, 'r8'), { level: 9101, point: [15638.4, 6418.23] });
 });
 
 test('buildJourneyIndex: отсутствие групп и документов не роняет модуль', () => {

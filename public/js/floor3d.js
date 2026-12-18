@@ -4,11 +4,33 @@
  * Экспорт:
  *   isFloorWebGLSupported(): boolean
  *   createFloorViewer(container, opts = {}): FloorViewer
+ *   normalizeLevel(level): { norm, urls, counts, manual } | { error } — чистая нормализация (для тестов)
  *
  * WebGL-рендер на локальном three.js r180 (динамический импорт внутри try/catch),
  * при отсутствии WebGL/модуля — Canvas2D-fallback с тем же API (только 2D сверху).
  * Данные этажа: { id, label, w, h, walls, slabs, imageUrl } (см. docs/ATLAS_INTEGRATION.md).
+ *
+ * Составной этаж (level.parts[]) и поворот частей:
+ *   rp.rotate ∈ {0, 90, 180, 270} — по часовой в осях X→, Y↓ вокруг начала, затем перенос
+ *   в положительный квадрант (+h,0 / +w,+h / 0,+w), затем rp.scale и rp.offset. Поворот
+ *   применяется одновременно к подложке (UV/CTM), плитам/стенам (slabs/walls), bbox и netRooms.
+ *   Для частей, где поле rotate задано (в т.ч. rotate:0), — только растр/плита и метки, без
+ *   interior; части без rotate (ручные 3D-планы и прежние склейки) не меняются.
+ *   netRooms[].uncertain → неинтерактивная серая «?» («Номер не подтверждён», без маршрута);
+ *   inferred → приглушённый цвет и «≈» перед номером. Математика — floor-transform.js,
+ *   назначение полей — .studio/qa/navigator/p2/floor/README.md.
  */
+
+import {
+  parseRotate,
+  rotatedSize,
+  rotatePoint,
+  toOriginal,
+  rasterAffine,
+  rasterScreenMatrix,
+  normalizeNetRooms,
+  roomDisplay,
+} from './floor-transform.js';
 
 const THREE_URL = '../assets/vendor/three/three.module.min.js';
 
@@ -194,6 +216,69 @@ function computeBBox(norm) {
   }
   if (!Number.isFinite(x0)) return { x0: -50, x1: 50, z0: -50, z1: 50, y1: SLAB_DEPTH };
   return { x0, x1, z0, z1, y1: TABLET_SLAB };
+}
+
+/**
+ * Экранные метки уровня: ТОЛЬКО узлы сети данного листа (netRooms) с полной идентичностью id + sheet
+ * (отбор по id+sheet делает app.js; здесь имя не сверяется по буквам). Геометрия ручных комнат без
+ * узла сети остаётся без подписи; суффиксы (ю/л) сохраняются как есть. Для повёрнутых частей (без
+ * interior) метка ставится по повёрнутому center; uncertain → «?» без маршрута, inferred → «≈имя».
+ * Общая функция для WebGL и Canvas2D-fallback: координаты (x, z) — мировые, y — высота плоскости.
+ */
+function collectLabels(norm) {
+  const meters = !!norm.meters;
+  const U = norm.U || 1;
+  const wf = meters ? 1 / U : norm.SW;
+  const world = (part, px, py) => [((part.ox + px * part.s) - norm.W / 2) * wf, ((part.oy + py * part.s) - norm.H / 2) * wf];
+  // Единый контроль меток сборки (9104: ручные 78/103/121 + клуб 69): в метрах габарит сборки
+  // ~227 м, поэтому реальные размеры комнат (2–4 м) давали бы <13 px и прореживались. Для
+  // составного метрического этажа берём ту же относительную величину 3.4% длинной стороны,
+  // что и у растровых сборок (100-единичный мир), — метки всех частей сортируются/ставятся едино.
+  const compositeMeters = meters && norm.parts.length > 1;
+  const uniformSize = compositeMeters ? (Math.max(norm.W, norm.H) / U) * 0.034 : null;
+  const labels = [];
+  for (let pi = 0; pi < norm.parts.length; pi++) {
+    const part = norm.parts[pi];
+    if (!Array.isArray(part.netRooms) || !part.netRooms.length) continue;
+    const interRooms = part.interior ? part.interior.rooms : [];
+    const usedRooms = new Set();
+    for (let ri = 0; ri < part.netRooms.length; ri++) {
+      const r = part.netRooms[ri];
+      if (!r) continue;
+      const nameL = (r.name || '').toLowerCase();
+      // сопоставить с архитектурной комнатой ровно по имени (с суффиксом), использовать её один раз;
+      // «?» (uncertain) с ручными комнатами не сопоставляется
+      let arch = null;
+      if (nameL && !r.uncertain) {
+        for (let k = 0; k < interRooms.length; k++) {
+          if (usedRooms.has(k)) continue;
+          if ((interRooms[k].name || '').trim().toLowerCase() === nameL) { arch = interRooms[k]; usedRooms.add(k); break; }
+        }
+      }
+      let wx, wz, size;
+      if (arch) {
+        [wx, wz] = world(part, arch.center[0], arch.center[1]);
+        let rx0 = Infinity, rx1 = -Infinity, rz0 = Infinity, rz1 = -Infinity;
+        for (const [px, py] of arch.polygon) { const [X, Z] = world(part, px, py); if (X < rx0) rx0 = X; if (X > rx1) rx1 = X; if (Z < rz0) rz0 = Z; if (Z > rz1) rz1 = Z; }
+        size = Math.max(1.2, Math.min(rx1 - rx0, rz1 - rz0));
+      } else {
+        [wx, wz] = world(part, r.center[0], r.center[1]);
+        size = meters ? 2.8 : 3.4;
+      }
+      if (uniformSize != null) size = uniformSize;
+      const y = part.interior ? M_SLAB + 0.02 : (meters ? 0.02 : TABLET_SLAB + 0.03);
+      labels.push({
+        key: r.id ? `n:${r.id}` : `n:${pi}:${ri}:${r.name || '?'}`,
+        id: r.id || null,
+        name: r.name,
+        sheet: r.sheet != null ? r.sheet : null,
+        uncertain: !!r.uncertain,
+        inferred: !!r.inferred,
+        x: wx, z: wz, y, size,
+      });
+    }
+  }
+  return labels;
 }
 
 /** Разбор опционального clip части: {x0?,x1?,y0?,y1?} в общих координатах уровня. */
@@ -391,7 +476,7 @@ export function validateInteriorData(raw) {
  * Поддерживает одиночный лист {w,h,walls,slabs,imageUrl} и мульти-формат {w,h,parts:[...]}.
  * У части мульти-формата опционально: offset, scale и clip {x0?,x1?,y0?,y1?} в общих координатах.
  */
-function normalizeLevel(level) {
+export function normalizeLevel(level) {
   if (!level || typeof level !== 'object') {
     return { error: { code: 'INVALID_LEVEL', message: 'Некорректные данные этажа' } };
   }
@@ -422,6 +507,7 @@ function normalizeLevel(level) {
     let ox = 0;
     let oy = 0;
     let sc = 1;
+    let rot = 0;
     if (isMulti) {
       if (rp.offset != null) {
         if (!Array.isArray(rp.offset) || rp.offset.length < 2) {
@@ -439,19 +525,35 @@ function normalizeLevel(level) {
           return { error: { code: 'INVALID_LEVEL', message: 'Некорректный масштаб части этажа' } };
         }
       }
+      // rp.rotate: 0/90/180/270° по часовой (X→, Y↓) вокруг начала, перенос в +квадрант,
+      // затем scale и offset. interior сохраняется только при повороте 0 (ручные 3D-планы
+      // 78/103/121 в сборке 9104); повёрнутые части (90/180/270, напр. клуб 69) — растр/плита + метки.
+      if (rp.rotate != null) {
+        rot = parseRotate(rp.rotate);
+        if (!Number.isFinite(rot)) {
+          return { error: { code: 'INVALID_LEVEL', message: 'Некорректный поворот части этажа' } };
+        }
+      }
     }
+    const [pwRot, phRot] = rotatedSize(pw, ph, rot); // размеры листа в локальной системе части
     let slabs = cleanPolys(rp.slabs, pw, ph);
     let walls = cleanPolys(rp.walls, pw, ph);
     if (!isMulti && !slabs.length) return { error: { code: 'EMPTY_LEVEL', message: 'В уровне нет плит и стен' } };
+    if (rot !== 0) {
+      slabs = slabs.map((poly) => poly.map(([px, py]) => rotatePoint(px, py, pw, ph, rot)));
+      walls = walls.map((poly) => poly.map(([px, py]) => rotatePoint(px, py, pw, ph, rot)));
+    }
     if (!rp.imageUrl || typeof rp.imageUrl !== 'string') {
       return { error: { code: 'IMAGE_LOAD_FAILED', message: 'Не удалось загрузить подслой этажа' } };
     }
-    const part = { w: pw, h: ph, ox, oy, s: sc, slabs, walls, netRooms: [] };
-    if (Array.isArray(rp.netRooms)) {
-      part.netRooms = rp.netRooms.filter((r) => r && typeof r.name === 'string' && r.name.trim() && Array.isArray(r.center || r.point) && Number.isFinite(Number((r.center || r.point)[0])) && Number.isFinite(Number((r.center || r.point)[1])))
-        .map((r) => { const c = r.center || r.point; return { id: r.id != null ? String(r.id) : null, name: r.name.trim(), center: [clamp(Number(c[0]), 0, pw), clamp(Number(c[1]), 0, ph)] }; });
-    }
-    if (rp.interior != null) {
+    // w/h — размеры в повёрнутой локальной системе (slabs/walls/netRooms, world());
+    // rw/rh — исходный лист webp (обратный маппинг растра и UV).
+    const part = { w: pwRot, h: phRot, rw: pw, rh: ph, rot, ox, oy, s: sc, slabs, walls, netRooms: [] };
+    part.netRooms = normalizeNetRooms(rp.netRooms, pw, ph, rot);
+    if (rp.interior != null && rot === 0) {
+      // Ручные 3D-планы (одиночные листы и части 78/103/121 сборки 9104, у которых rotate=0)
+      // сохраняют объёмные стены/пороги; у повёрнутых частей (69, rotate 270 и т.п.) interior
+      // отбрасывается — только растр/плита и метки.
       const vi = validateInteriorData(rp.interior);
       if (vi.interior && vi.interior.w === pw && vi.interior.h === ph) part.interior = vi.interior;
     }
@@ -465,6 +567,16 @@ function normalizeLevel(level) {
         if (!part.slabs.length) {
           return { error: { code: 'INVALID_LEVEL', message: 'Обрезка части этажа не оставила плит' } };
         }
+        // Явный шов joints.md (clip) сохраняем отдельно: им режется растр полного листа
+        // (в общих координатах), тогда как автостены/slabs растр не обрезают.
+        part.clip = { x0: clip.x0, y0: clip.y0, x1: clip.x1, y1: clip.y1 };
+        const lc = {
+          x0: Number.isFinite(clip.x0) ? (clip.x0 - ox) / sc : -Infinity,
+          x1: Number.isFinite(clip.x1) ? (clip.x1 - ox) / sc : Infinity,
+          y0: Number.isFinite(clip.y0) ? (clip.y0 - oy) / sc : -Infinity,
+          y1: Number.isFinite(clip.y1) ? (clip.y1 - oy) / sc : Infinity,
+        };
+        part.rasterClip = clipPolyRect([[0, 0], [pwRot, 0], [pwRot, phRot], [0, phRot]], lc);
       }
     }
     slabs = part.slabs;
@@ -474,8 +586,8 @@ function normalizeLevel(level) {
     totalWalls += walls.length;
     urls.push(rp.imageUrl);
     parts.push(part);
-    if (ox + pw * sc > derivedW) derivedW = ox + pw * sc;
-    if (oy + ph * sc > derivedH) derivedH = oy + ph * sc;
+    if (ox + pwRot * sc > derivedW) derivedW = ox + pwRot * sc;
+    if (oy + phRot * sc > derivedH) derivedH = oy + phRot * sc;
   }
   if (totalSlabs === 0) return { error: { code: 'EMPTY_LEVEL', message: 'В уровне нет плит и стен' } };
   if (emptySlabParts > 0) return { error: { code: 'INVALID_LEVEL', message: 'Некорректные данные части этажа' } };
@@ -502,7 +614,7 @@ function normalizeLevel(level) {
   return {
     norm: { W, H, SW: 100 / Math.max(W, H), parts, meters: manual, U },
     urls,
-    counts: { walls: totalWalls, slabs: totalSlabs, parts: parts.length, manualParts: parts.filter((p) => p.interior).length },
+    counts: { walls: totalWalls, slabs: totalSlabs, parts: parts.length, manualParts: parts.filter((p) => p.interior).length, rasterParts: parts.filter((p) => !p.interior).length },
     manual,
   };
 }
@@ -761,6 +873,22 @@ function createCanvasBackend(container) {
   let ch = 1;
   let dpr = 1;
   let level = null;
+  let lastFrame = null; // { k, tx, tz, cw, ch } последнего отрисованного кадра (для projectPoint меток)
+
+  /** Рисует исходный растр части с учётом rp.rotate: CTM переводит пиксель листа сразу в CSS-px экрана. */
+  function drawRotatedImage(part, img, norm, k, tx, tz) {
+    const rw = part.rw || part.w;
+    const rh = part.rh || part.h;
+    const wf = norm.meters ? 1 / (norm.U || 1) : norm.SW; // мировая единица: метры (ручной разбор) или SW
+    const ppu = part.s * wf * k; // CSS-px на локальный пиксель повёрнутой части
+    const cx = cw / 2 + (((part.ox - norm.W / 2) * wf) - tx) * k;
+    const cy = ch / 2 + (((part.oy - norm.H / 2) * wf) - tz) * k;
+    const m = rasterScreenMatrix(rasterAffine(rw, rh, part.rot || 0), ppu, cx, cy);
+    ctx.save();
+    ctx.transform(m.a, m.b, m.c, m.d, m.e, m.f);
+    try { ctx.drawImage(img, 0, 0, rw, rh); } catch (e) { /* ignore */ }
+    ctx.restore();
+  }
 
   function resize(w, h, d) {
     cw = Math.max(1, w);
@@ -771,7 +899,8 @@ function createCanvasBackend(container) {
   }
 
   function buildLevel(norm, imgs) {
-    return { norm, imgs };
+    // метки те же, что в WebGL: collectLabels даёт мировые координаты под projectPoint Canvas2D
+    return { norm, imgs, labels: collectLabels(norm) };
   }
 
   function commitLevel(res) {
@@ -788,12 +917,13 @@ function createCanvasBackend(container) {
 
   function buildPath(norm, pick, k, tx, tz) {
     const p = new Path2D();
+    const wf = norm.meters ? 1 / (norm.U || 1) : norm.SW;
     for (const part of norm.parts) {
       const polys = pick(part);
       for (const poly of polys) {
         for (let i = 0; i < poly.length; i++) {
-          const wx = ((part.ox + poly[i][0] * part.s) - norm.W / 2) * norm.SW;
-          const wz = ((part.oy + poly[i][1] * part.s) - norm.H / 2) * norm.SW;
+          const wx = ((part.ox + poly[i][0] * part.s) - norm.W / 2) * wf;
+          const wz = ((part.oy + poly[i][1] * part.s) - norm.H / 2) * wf;
           const sx = cw / 2 + (wx - tx) * k;
           const sy = ch / 2 + (wz - tz) * k;
           if (i === 0) p.moveTo(sx, sy);
@@ -821,11 +951,13 @@ function createCanvasBackend(container) {
     g.addColorStop(1, '#DCE5F0');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, cw, ch);
-    if (!level) return;
+    if (!level) { lastFrame = null; return; }
     const { norm, imgs } = level;
     const k = ch / ((fr.H0 || 100) / (fr.zoom || 1)); // CSS-пикселей на мировую единицу
     const tx = fr.tx;
     const tz = fr.tz;
+    const wf = norm.meters ? 1 / (norm.U || 1) : norm.SW; // ручной разбор — метры (как в WebGL), иначе SW
+    lastFrame = { k, tx, tz, cw, ch };
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -833,12 +965,12 @@ function createCanvasBackend(container) {
       /* Одиночный лист: скан целиком на тонком основании/окантовке — маску slab НЕ применяем */
       const part = norm.parts[0];
       const img = imgs[0];
-      const px0 = (part.ox - norm.W / 2) * norm.SW;
-      const pz0 = (part.oy - norm.H / 2) * norm.SW;
+      const px0 = (part.ox - norm.W / 2) * wf;
+      const pz0 = (part.oy - norm.H / 2) * wf;
       const ix0 = cw / 2 + (px0 - tx) * k;
       const iy0 = ch / 2 + (pz0 - tz) * k;
-      const iw = part.w * part.s * norm.SW * k;
-      const ih = part.h * part.s * norm.SW * k;
+      const iw = part.w * part.s * wf * k;
+      const ih = part.h * part.s * wf * k;
       ctx.save();
       ctx.shadowColor = 'rgba(21,32,55,0.24)';
       ctx.shadowBlur = 22 * dpr;
@@ -847,7 +979,10 @@ function createCanvasBackend(container) {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(ix0, iy0, iw, ih);
       ctx.restore();
-      if (img) { try { ctx.drawImage(img, ix0, iy0, iw, ih); } catch (e) { /* ignore */ } }
+      if (img) {
+        if (part.rot) drawRotatedImage(part, img, norm, k, tx, tz);
+        else { try { ctx.drawImage(img, ix0, iy0, iw, ih); } catch (e) { /* ignore */ } }
+      }
       ctx.save();
       ctx.strokeStyle = 'rgba(70,85,112,0.38)';
       ctx.lineWidth = Math.max(1, Math.min(2, 0.14 * k));
@@ -855,48 +990,62 @@ function createCanvasBackend(container) {
       ctx.restore();
       return;
     }
-    /* Составной уровень (склейка): маски slab — только для перекрытий на швах */
-    const slabPath = buildPath(norm, (p) => p.slabs, k, tx, tz);
+    /* Составной уровень (склейка): без .clip по контурам автостен — печатный штрих не режется.
+       Белый лист на весь габарит + растры частей целиком, белое складывается через multiply
+       (как jmap-parts в journey-map.js): подложки не затирают дворец, клуб и крылья друг друга. */
+    const fx0 = cw / 2 + ((norm.W / 2) * -wf - tx) * k;
+    const fy0 = ch / 2 + ((norm.H / 2) * -wf - tz) * k;
+    const fw = norm.W * wf * k;
+    const fh = norm.H * wf * k;
     ctx.save();
     ctx.shadowColor = 'rgba(21,32,55,0.24)';
     ctx.shadowBlur = 22 * dpr;
     ctx.shadowOffsetX = 3 * dpr;
     ctx.shadowOffsetY = 9 * dpr;
-    ctx.fillStyle = '#F1F4F8';
-    ctx.fill(slabPath, 'nonzero');
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(fx0, fy0, fw, fh);
     ctx.restore();
     for (let i = 0; i < norm.parts.length; i++) {
       const part = norm.parts[i];
       const img = imgs[i];
       if (!img) continue;
-      const pth = new Path2D();
-      for (const poly of part.slabs) {
-        for (let j = 0; j < poly.length; j++) {
-          const wx = ((part.ox + poly[j][0] * part.s) - norm.W / 2) * norm.SW;
-          const wz = ((part.oy + poly[j][1] * part.s) - norm.H / 2) * norm.SW;
+      ctx.save();
+      if (Array.isArray(part.rasterClip) && part.rasterClip.length >= 3) {
+        // Явный шов joints.md (clip из composites.json/app.js): режем растр ТОЛЬКО по общей
+        // границе части (XL/XR), не по контурам автостен — печатные штрихи не теряются.
+        const cp = new Path2D();
+        part.rasterClip.forEach(([lx, ly], j) => {
+          const wx = ((part.ox + lx * part.s) - norm.W / 2) * wf;
+          const wz = ((part.oy + ly * part.s) - norm.H / 2) * wf;
           const sx = cw / 2 + (wx - tx) * k;
           const sy = ch / 2 + (wz - tz) * k;
-          if (j === 0) pth.moveTo(sx, sy);
-          else pth.lineTo(sx, sy);
-        }
-        pth.closePath();
+          if (j === 0) cp.moveTo(sx, sy); else cp.lineTo(sx, sy);
+        });
+        cp.closePath();
+        ctx.clip(cp, 'nonzero');
       }
-      ctx.save();
-      ctx.clip(pth, 'nonzero');
-      const px0 = (part.ox - norm.W / 2) * norm.SW;
-      const pz0 = (part.oy - norm.H / 2) * norm.SW;
-      const ix0 = cw / 2 + (px0 - tx) * k;
-      const iy0 = ch / 2 + (pz0 - tz) * k;
-      const iw = part.w * part.s * norm.SW * k;
-      const ih = part.h * part.s * norm.SW * k;
-      try { ctx.drawImage(img, ix0, iy0, iw, ih); } catch (e) { /* ignore */ }
+      ctx.globalCompositeOperation = 'multiply';
+      try {
+        if (part.rot) {
+          // повёрнутая часть: исходный растр целиком через CTM (та же математика rasterScreenMatrix)
+          drawRotatedImage(part, img, norm, k, tx, tz);
+        } else {
+          const px0 = (part.ox - norm.W / 2) * wf;
+          const pz0 = (part.oy - norm.H / 2) * wf;
+          const ix0 = cw / 2 + (px0 - tx) * k;
+          const iy0 = ch / 2 + (pz0 - tz) * k;
+          const iw = part.w * part.s * wf * k;
+          const ih = part.h * part.s * wf * k;
+          ctx.drawImage(img, ix0, iy0, iw, ih);
+        }
+      } catch (e) { /* ignore */ }
       ctx.restore();
     }
     ctx.save();
     ctx.strokeStyle = 'rgba(70,85,112,0.34)';
     ctx.lineWidth = Math.max(1, Math.min(2, 0.14 * k));
     ctx.lineJoin = 'round';
-    ctx.stroke(slabPath, 'nonzero');
+    ctx.strokeRect(fx0, fy0, fw, fh);
     ctx.restore();
   }
 
@@ -921,6 +1070,14 @@ function createCanvasBackend(container) {
     disposeLevel,
     clearLevel,
     render,
+    projectPoint(x, y, z, w, h) {
+      if (!lastFrame) return { x: 0, y: 0, z: 2 };
+      return {
+        x: (w || lastFrame.cw) / 2 + (x - lastFrame.tx) * lastFrame.k,
+        y: (h || lastFrame.ch) / 2 + (z - lastFrame.tz) * lastFrame.k,
+        z: 0,
+      };
+    },
     dispose,
   };
 }
@@ -1096,6 +1253,11 @@ function createWebGLBackend(THREE, container) {
       const maxAniso = renderer.capabilities.getMaxAnisotropy ? renderer.capabilities.getMaxAnisotropy() : 1;
       const meters = !!norm.meters;
       const singleSheet = norm.parts.length === 1;
+      // Составной растровый этаж (не одиночный лист и не ручной 3D): растры частей — целиком
+      // (только явный шов joints.md), без обрезки по автостенам/slabs, белое — multiply поверх листа.
+      const compositeRaster = !meters && !singleSheet;
+      // Смешанная сборка (9104): ручные 3D-части (78/103/121, interior) + чертёжная подложка клуба 69.
+      const mixedManual = meters && !singleSheet && norm.parts.some((p) => !!p.interior) && norm.parts.some((p) => !p.interior);
       const fullRect = (part) => [[0, 0], [part.w, 0], [part.w, part.h], [0, part.h]];
       const U = norm.U || 1;
       const world = meters
@@ -1140,6 +1302,45 @@ function createWebGLBackend(THREE, container) {
         g.translate(0, y, 0);
         return g;
       };
+
+      if (compositeRaster) {
+        // белый лист на весь габарит сборки — подложка под multiply-растры (как jmap-sheet-bg в journey-map.js)
+        const paperShape = new THREE.Shape();
+        [[0, 0], [norm.W, 0], [norm.W, norm.H], [0, norm.H]].forEach(([px, py], i) => {
+          const X = (px - norm.W / 2) * norm.SW, Z = (py - norm.H / 2) * norm.SW;
+          if (i) paperShape.lineTo(X, -Z); else paperShape.moveTo(X, -Z);
+        });
+        paperShape.closePath();
+        const paperGeo = new THREE.ShapeGeometry(paperShape, 1);
+        paperGeo.rotateX(-Math.PI / 2);
+        paperGeo.translate(0, TABLET_SLAB + 0.015, 0);
+        const paperMat = new THREE.MeshBasicMaterial({ color: 0xFFFFFF, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        res.mats.push(paperMat);
+        res.geoms.push(paperGeo);
+        const paperMesh = new THREE.Mesh(paperGeo, paperMat);
+        paperMesh.renderOrder = 0;
+        scanGroup.add(paperMesh);
+      }
+      if (mixedManual) {
+        // 2D-режим смешанной сборки: белый лист на весь габарит (виден только в 2D, в 3D — реальные стены)
+        const p2Shape = new THREE.Shape();
+        [[0, 0], [norm.W, 0], [norm.W, norm.H], [0, norm.H]].forEach(([px, py], i) => {
+          const X = (px - norm.W / 2) / U, Z = (py - norm.H / 2) / U;
+          if (i) p2Shape.lineTo(X, -Z); else p2Shape.moveTo(X, -Z);
+        });
+        p2Shape.closePath();
+        const p2Geo = new THREE.ShapeGeometry(p2Shape, 1);
+        p2Geo.rotateX(-Math.PI / 2);
+        p2Geo.translate(0, 0.002, 0);
+        const p2Mat = new THREE.MeshBasicMaterial({ color: 0xFFFFFF, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+        res.mats.push(p2Mat);
+        res.geoms.push(p2Geo);
+        const p2Mesh = new THREE.Mesh(p2Geo, p2Mat);
+        p2Mesh.renderOrder = 1;
+        p2Mesh.userData.only2d = true;
+        scanGroup.add(p2Mesh);
+        res.scanMeshes.push(p2Mesh);
+      }
 
       for (let pi = 0; pi < norm.parts.length; pi++) {
         const part = norm.parts[pi];
@@ -1212,6 +1413,22 @@ function createWebGLBackend(THREE, container) {
             }
           }
           if (stF.length) { const sm = addTo(reliefGroup, mergeFactory(stF), stairMat); sm.castShadow = true; sm.receiveShadow = true; }
+        } else if (mixedManual) {
+          /* ── растровая часть смешанной сборки (клуб 69, rotate 270): чертёжная подложка на полу
+                в общем масштабе метров, позади/под объёмными стенами 78+103+121; без тёмного планшета ── */
+          const polyPts = part.rasterClip || fullRect(part);
+          const pShape = new THREE.Shape();
+          polyPts.forEach(([px, py], i) => { const [X, Z] = world(part, px, py); if (i) pShape.lineTo(X, -Z); else pShape.moveTo(X, -Z); });
+          pShape.closePath();
+          const pg = new THREE.ShapeGeometry(pShape, 1);
+          pg.rotateX(-Math.PI / 2);
+          pg.translate(0, 0.003, 0);
+          const pm = new THREE.MeshBasicMaterial({ color: 0xFFFFFF, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+          res.mats.push(pm);
+          res.geoms.push(pg);
+          const paperMesh = new THREE.Mesh(pg, pm);
+          paperMesh.renderOrder = 1;
+          scanGroup.add(paperMesh);
         } else {
           /* ── авто-лист без ручной проверки: тонкое прямоугольное основание/окантовка под целый лист ── */
           const d = meters ? M_SLAB : TABLET_SLAB;
@@ -1237,8 +1454,12 @@ function createWebGLBackend(THREE, container) {
           tex.wrapT = THREE.ClampToEdgeWrapping;
           tex.needsUpdate = true;
           res.textures.push(tex);
-          // Одиночный лист: скан целиком (без маски slab). Составной: маски slab — только для перекрытий на швах.
-          const overlayPolys = singleSheet ? [fullRect(part)] : part.slabs;
+          // Одиночный лист, составной растровый и смешанный (9104) этажи: скан целиком, без обрезки
+          // по автостенам; у частей с явным швом joints.md — только этот шов (rasterClip).
+          // Прежние чисто ручные склейки без шва — старая маска slab.
+          const overlayPolys = (compositeRaster || mixedManual)
+            ? [part.rasterClip || fullRect(part)]
+            : (singleSheet ? [fullRect(part)] : (part.rasterClip ? [part.rasterClip] : part.slabs));
           const overGeo = mergeFactory(overlayPolys.map((pts) => () => {
             const shape = new THREE.Shape();
             pts.forEach(([px, py], i) => {
@@ -1250,76 +1471,81 @@ function createWebGLBackend(THREE, container) {
             g.rotateX(-Math.PI / 2);
             const pos = g.attributes.position;
             const uv = new Float32Array(pos.count * 2);
+            const rw = part.rw || part.w, rh = part.rh || part.h, rot = part.rot || 0;
+            const setUv = (i, lx, ly) => {
+              // локальные px повёрнутой части → исходный лист webp (u,v) → UV (tex.flipY = true)
+              const [u0, v0] = toOriginal(lx, ly, rw, rh, rot);
+              uv[i * 2] = u0 / rw;
+              uv[i * 2 + 1] = 1 - v0 / rh;
+            };
             if (meters) {
               const Wm = norm.W / U, Hm = norm.H / U;
               for (let i = 0; i < pos.count; i++) {
                 const cx = pos.getX(i) + Wm / 2, cz = pos.getZ(i) + Hm / 2;
-                const px = ((cx * U) - part.ox) / part.s;
-                const py = ((cz * U) - part.oy) / part.s;
-                uv[i * 2] = px / part.w;
-                uv[i * 2 + 1] = 1 - py / part.h;
+                setUv(i, ((cx * U) - part.ox) / part.s, ((cz * U) - part.oy) / part.s);
               }
             } else {
               for (let i = 0; i < pos.count; i++) {
-                const px = (pos.getX(i) / norm.SW + norm.W / 2 - part.ox) / part.s;
-                const py = (pos.getZ(i) / norm.SW + norm.H / 2 - part.oy) / part.s;
-                uv[i * 2] = px / part.w;
-                uv[i * 2 + 1] = 1 - py / part.h;
+                setUv(i, (pos.getX(i) / norm.SW + norm.W / 2 - part.ox) / part.s, (pos.getZ(i) / norm.SW + norm.H / 2 - part.oy) / part.s);
               }
             }
             g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
             return g;
           }));
           res.geoms.push(overGeo);
-          const mat = new THREE.MeshBasicMaterial({
-            map: tex,
-            color: inter ? 0xFFFFFF : 0xF3F6FB,
-            toneMapped: false,
-            polygonOffset: true,
-            polygonOffsetFactor: -3,
-            polygonOffsetUnits: -3,
-          });
+          const useMultiply = compositeRaster || mixedManual;
+          const matOpts = useMultiply
+            ? {
+                map: tex,
+                color: 0xFFFFFF,
+                toneMapped: false,
+                transparent: true,
+                premultipliedAlpha: true, // требуется three.js для MultiplyBlending
+                blending: THREE.MultiplyBlending,
+                depthWrite: false,
+                polygonOffset: true,
+                polygonOffsetFactor: -3,
+                polygonOffsetUnits: -3,
+              }
+            : {
+                map: tex,
+                color: inter ? 0xFFFFFF : 0xF3F6FB,
+                toneMapped: false,
+                polygonOffset: true,
+                polygonOffsetFactor: -3,
+                polygonOffsetUnits: -3,
+              };
+          const mat = new THREE.MeshBasicMaterial(matOpts);
           res.mats.push(mat);
-          const oy = meters ? 0.008 + pi * 0.003 : topY + 0.03 + pi * 0.012;
+          let oy, renderOrder;
+          if (compositeRaster) {
+            oy = topY + 0.03 + pi * 0.012;
+            renderOrder = 2 + pi;
+          } else if (mixedManual) {
+            if (inter) {
+              // ручные части в 2D: полный скан по явному шву поверх 2D-листа; в 3D скрыт (объёмные стены)
+              oy = 0.012 + pi * 0.002;
+              renderOrder = 4 + pi;
+            } else {
+              // клуб 69: чертёжная подложка на полу (0.005) поверх белого листа части (0.003), видна и в 3D
+              oy = 0.005 + pi * 0.0003;
+              renderOrder = 2 + pi;
+            }
+          } else {
+            oy = meters ? 0.008 + pi * 0.003 : topY + 0.03 + pi * 0.012;
+            renderOrder = 1 + pi;
+          }
           const overlayMesh = new THREE.Mesh(overGeo, mat);
           overlayMesh.position.y = oy;
-          overlayMesh.renderOrder = 1 + pi;
+          overlayMesh.renderOrder = renderOrder;
           overlayMesh.userData.only2d = !!inter;
           scanGroup.add(overlayMesh);
           res.scanMeshes.push(overlayMesh);
         }
       }
 
-      // Номера на листе: ТОЛЬКО узлы сети данного листа (netRooms) с полной идентичностью id + sheet.
-      // Геометрия ручных комнат без узла сети остаётся без подписи; суффиксы (ю/л) сохраняются как есть.
-      for (let pi = 0; pi < norm.parts.length; pi++) {
-        const part = norm.parts[pi];
-        if (!Array.isArray(part.netRooms) || !part.netRooms.length) continue;
-        const interRooms = part.interior ? part.interior.rooms : [];
-        const usedRooms = new Set();
-        for (const r of part.netRooms) {
-          if (!r || !r.name) continue;
-          const nameL = r.name.toLowerCase();
-          // сопоставить с архитектурной комнатой ровно по имени (с суффиксом), использовать её один раз
-          let arch = null;
-          for (let ri = 0; ri < interRooms.length; ri++) {
-            if (usedRooms.has(ri)) continue;
-            if ((interRooms[ri].name || '').trim().toLowerCase() === nameL) { arch = interRooms[ri]; usedRooms.add(ri); break; }
-          }
-          let wx, wz, size;
-          if (arch) {
-            [wx, wz] = world(part, arch.center[0], arch.center[1]);
-            let rx0 = Infinity, rx1 = -Infinity, rz0 = Infinity, rz1 = -Infinity;
-            for (const [px, py] of arch.polygon) { const [X, Z] = world(part, px, py); if (X < rx0) rx0 = X; if (X > rx1) rx1 = X; if (Z < rz0) rz0 = Z; if (Z > rz1) rz1 = Z; }
-            size = Math.max(1.2, Math.min(rx1 - rx0, rz1 - rz0));
-          } else {
-            [wx, wz] = world(part, r.center[0], r.center[1]);
-            size = meters ? 2.8 : 3.4;
-          }
-          const y = part.interior ? M_SLAB + 0.02 : (meters ? 0.02 : TABLET_SLAB + 0.03);
-          res.labels.push({ key: r.id ? `n:${r.id}` : `n:${pi}:${r.name}`, id: r.id || null, name: r.name, x: wx, z: wz, y, size });
-        }
-      }
+      // Метки листа — общая collectLabels(norm): узлы сети частей, повёрнутые center, флаги uncertain/inferred.
+      res.labels = collectLabels(norm);
       const group = new THREE.Group();
       group.add(baseGroup, reliefGroup, scanGroup);
       res.baseGroup = baseGroup;
@@ -1327,6 +1553,16 @@ function createWebGLBackend(THREE, container) {
       res.scanGroup = scanGroup;
       res.group = group;
       res.manual = meters;
+      const countMeshes = (g) => { let n = 0; g.traverse((o) => { if (o.isMesh) n++; }); return n; };
+      res.layers = {
+        mode: compositeRaster ? 'composite-raster' : (mixedManual ? 'mixed-manual' : (meters ? 'manual' : 'single-raster')),
+        base: countMeshes(baseGroup),
+        relief: countMeshes(reliefGroup),
+        scan: countMeshes(scanGroup),
+        paper2d: mixedManual ? 1 : 0,
+        manualParts: norm.parts.filter((p) => !!p.interior).length,
+        rasterParts: norm.parts.filter((p) => !p.interior).length,
+      };
       return res;
     } catch (e) {
       disposeLevelRes(res);
@@ -1489,6 +1725,9 @@ function createWebGLBackend(THREE, container) {
     clearLevel,
     render,
     projectPoint,
+    layers() {
+      return current && current.layers ? { ...current.layers } : null;
+    },
     dispose,
   };
 }
@@ -2209,6 +2448,7 @@ export function createFloorViewer(container, opts = {}) {
       ...st,
       fallback: !!backendIsFallback,
       mode: effectiveMode(),
+      layers: backend && typeof backend.layers === 'function' ? backend.layers() : null,
       insets: { ...insets },
       manual: !!currentManual,
       roomLabels: labelRooms.length,
@@ -2245,38 +2485,46 @@ export function createFloorViewer(container, opts = {}) {
     renderNow();
   }
 
-  /* ── экранные номера комнат ручного разбора (прямые, без наклона, с прореживанием) ── */
+  /* ── экранные метки комнат (прямые, без наклона, с прореживанием; якорь — projectPoint) ── */
   function updateLabels() {
     if (!labelsEl) return;
-    const ok = !backendIsFallback && labelRooms.length && backend && typeof backend.projectPoint === 'function' && bbox;
+    // метки работают и в WebGL (2D/3D), и в Canvas2D-fallback: оба backend дают projectPoint
+    const ok = labelRooms.length && backend && typeof backend.projectPoint === 'function' && bbox;
     if (!ok) { labelsEl.style.display = 'none'; return; }
     labelsEl.style.display = 'block';
     const w = size.w, h = size.h;
     const cx = (bbox.x0 + bbox.x1) / 2, cz = (bbox.z0 + bbox.z1) / 2;
     const c0 = backend.projectPoint(cx, 0, cz, w, h);
     const c1 = backend.projectPoint(cx + 1, 0, cz, w, h);
-    const k = c0 && c1 ? Math.hypot(c1.x - c0.x, c1.y - c0.y) : 0; // CSS-пикселей на метр
+    const k = c0 && c1 ? Math.hypot(c1.x - c0.x, c1.y - c0.y) : 0; // CSS-пикселей на единицу мира
     const items = [];
     const spare = [];
     const selRef = selectedRoom;
-    const isRoomRef = (r) => !!selRef && (r.id ? String(r.id) === String(selRef) : r.name === selRef);
+    const isRoomRef = (r) => !!selRef && !r.uncertain && (r.id ? String(r.id) === String(selRef) : r.name === selRef);
     for (const r of labelRooms) {
-      const isActive = isRoomRef(r);
+      const disp = roomDisplay(r);
+      if (!disp) continue;
+      const isActive = disp.interactive && isRoomRef(r);
       const pr = backend.projectPoint(r.x, r.y != null ? r.y : 0.05, r.z, w, h);
       if (!pr || pr.z < -1 || pr.z > 1) continue;
+      // опора вне кадра — не «прибиваем» плашку к краю: скрываем до возвращения опоры в кадр
+      if (pr.x < 0 || pr.x > w || pr.y < 0 || pr.y > h) continue;
+      const wl = disp.text.length * 7.2 + 12;
       if (!isActive) {
         if (pr.x < insets.left - 24 || pr.x > w - insets.right + 24 || pr.y < insets.top - 24 || pr.y > h - insets.bottom + 24) continue;
         // прореживание при малом масштабе: мелкие на экране комнаты не подписываем,
         // но если подписей совсем мало (мобильный/мелкий экран) — оставляем несколько самых крупных
-        if (k > 0 && r.size * k < 13) { spare.push({ r, x: pr.x, y: pr.y, w: r.name.length * 7.2 + 12, h: 17, active: false }); continue; }
+        if (k > 0 && r.size * k < 13) { spare.push({ r, disp, x: pr.x, y: pr.y, w: wl, h: 17, active: false }); continue; }
       }
-      items.push({ r, x: pr.x, y: pr.y, w: r.name.length * 7.2 + 12, h: 17, active: isActive });
+      items.push({ r, disp, x: pr.x, y: pr.y, w: wl, h: 17, active: isActive });
     }
     if (items.length < 4 && spare.length) {
-      spare.sort((a, b) => b.r.size - a.r.size || a.r.name.localeCompare(b.r.name, 'ru'));
+      spare.sort((a, b) => (a.r.uncertain ? 1 : 0) - (b.r.uncertain ? 1 : 0) || b.r.size - a.r.size || a.r.name.localeCompare(b.r.name, 'ru'));
       for (const it of spare) { if (items.length >= 4) break; items.push(it); }
     }
-    items.sort((a, b) => (a.active === b.active ? (b.r.size - a.r.size || a.r.name.localeCompare(b.r.name, 'ru')) : (a.active ? -1 : 1)));
+    items.sort((a, b) => (a.active === b.active
+      ? ((a.r.uncertain ? 1 : 0) - (b.r.uncertain ? 1 : 0) || b.r.size - a.r.size || a.r.name.localeCompare(b.r.name, 'ru'))
+      : (a.active ? -1 : 1)));
     const placed = [];
     const live = new Set();
     let activeItem = null;
@@ -2285,25 +2533,58 @@ export function createFloorViewer(container, opts = {}) {
       if (!it.active && placed.some((p) => !(rc.x1 < p.x0 || rc.x0 > p.x1 || rc.y1 < p.y0 || rc.y0 > p.y1))) continue;
       placed.push(rc);
       let el = labelEls.get(it.r.key);
+      const wantButton = it.disp.interactive;
+      if (el && ((el.tagName === 'BUTTON') !== wantButton)) {
+        try { el.remove(); } catch (e) { /* ignore */ }
+        labelEls.delete(it.r.key);
+        el = null;
+      }
       if (!el) {
-        el = document.createElement('button');
-        el.type = 'button';
-        el.className = 'floor-room-lbl';
-        el.textContent = it.r.name;
-        el.setAttribute('aria-label', `Номер ${it.r.name}: показать на плане`);
-        el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
-        el.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          const ref = it.r.id || it.r.name;
-          showRoom(ref);
-          if (typeof opts.onRoomSelect === 'function') {
-            try { opts.onRoomSelect(ref); } catch (e) { /* ignore */ }
-          }
-        });
+        if (wantButton) {
+          el = document.createElement('button');
+          el.type = 'button';
+          el.className = 'floor-room-lbl';
+          el.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+          el.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const cur = labelRooms.find((x) => x.key === it.r.key) || it.r;
+            if (cur.uncertain) return; // «?» не интерактивна и не строит маршрут
+            const ref = cur.id || cur.name;
+            showRoom(ref);
+            if (typeof opts.onRoomSelect === 'function') {
+              try { opts.onRoomSelect(ref); } catch (e) { /* ignore */ }
+            }
+          });
+        } else {
+          // uncertain: неинтерактивная серая «?» с доступным текстом «Номер не подтверждён»
+          el = document.createElement('span');
+          el.className = 'floor-room-lbl is-uncertain';
+          el.setAttribute('role', 'img');
+        }
         labelsEl.appendChild(el);
         labelEls.set(it.r.key, el);
       }
-      el.classList.toggle('is-active', !!it.active);
+      el.textContent = it.disp.text;
+      if (wantButton) {
+        el.className = `floor-room-lbl${it.active ? ' is-active' : ''}${it.disp.inferred ? ' is-inferred' : ''}`;
+        el.setAttribute('aria-label', it.disp.ariaLabel);
+        if (it.disp.title) el.setAttribute('title', it.disp.title); else el.removeAttribute('title');
+        const tint = it.disp.inferred && !it.active;
+        el.style.color = tint ? '#66758E' : '';
+        el.style.background = tint ? 'rgba(244,247,251,.9)' : '';
+        el.style.borderColor = tint ? 'rgba(28,45,78,.18)' : '';
+        el.style.pointerEvents = '';
+        el.style.cursor = '';
+      } else {
+        el.className = 'floor-room-lbl is-uncertain';
+        el.setAttribute('aria-label', it.disp.ariaLabel);
+        el.setAttribute('title', it.disp.title || it.disp.ariaLabel);
+        el.style.color = '#6B7689';
+        el.style.background = 'rgba(236,240,246,.92)';
+        el.style.borderColor = 'rgba(107,118,137,.5)';
+        el.style.pointerEvents = 'none';
+        el.style.cursor = 'default';
+      }
       el.style.display = 'block';
       el.style.left = `${Math.round(it.x - it.w / 2)}px`;
       el.style.top = `${Math.round(it.y - it.h / 2)}px`;
@@ -2314,7 +2595,7 @@ export function createFloorViewer(container, opts = {}) {
     // приоритетная плашка выбранной аудитории с действиями «Отсюда» / «Сюда»
     if (activeItem && selectedRoom) {
       const nm = roomPop.querySelector('.frp-name');
-      if (nm) nm.textContent = activeItem.it.r.name;
+      if (nm) nm.textContent = activeItem.it.disp.text;
       roomPop.hidden = false;
       const pw = roomPop.offsetWidth || 200, ph = roomPop.offsetHeight || 30;
       const ax = activeItem.px + activeItem.it.w / 2;
@@ -2336,10 +2617,11 @@ export function createFloorViewer(container, opts = {}) {
     if (ref == null) return null;
     const key = String(ref).trim();
     if (!key) return null;
-    const byId = labelRooms.find((r) => r.id && String(r.id) === key);
+    // «?» (uncertain) не выбирается и не ведёт маршрут; inferred выбирается по id/имени без «≈»
+    const byId = labelRooms.find((r) => !r.uncertain && r.id && String(r.id) === key);
     if (byId) return byId;
-    const low = key.toLowerCase();
-    const byName = labelRooms.filter((r) => r.name.toLowerCase() === low);
+    const low = key.replace(/^≈\s*/, '').toLowerCase();
+    const byName = labelRooms.filter((r) => !r.uncertain && r.name.toLowerCase() === low);
     // имя без id — только если однозначно (не подменять 420↔420ю и не искать по глобальному списку)
     return byName.length === 1 ? byName[0] : null;
   }
@@ -2373,7 +2655,11 @@ export function createFloorViewer(container, opts = {}) {
     return { ok: true, name: hit.name, id: hit.id || null, zoom: Math.round(z * 100) / 100 };
   }
   function getRooms() {
-    return labelRooms.map((r) => ({ id: r.id || r.name, name: r.name, sheet: r.sheet || null }));
+    // «?» (uncertain) в список выбора/маршрутов не попадает; inferred показывается с «≈»
+    return labelRooms.filter((r) => !r.uncertain).map((r) => {
+      const disp = roomDisplay(r);
+      return { id: r.id || r.name, name: disp ? disp.text : r.name, sheet: r.sheet || null };
+    });
   }
   function getSelectedRoom() {
     return selectedRoom;

@@ -41,7 +41,11 @@
     <aside id="panel" class="panel" aria-label="Маршрут">
       <div class="sheet-grip" aria-hidden="true"><span></span></div>
       <button class="sheet-toggle" id="sheet-toggle" type="button" aria-expanded="false" aria-controls="panel-body">
-        <span class="st-route" id="sheet-route">420 → 427ю</span>
+        <span class="st-main">
+          <span class="st-route" id="sheet-route">420 → 427ю</span>
+          <span class="st-gate" id="sheet-gate" hidden></span>
+          <span class="st-step" id="sheet-step" hidden></span>
+        </span>
         <span class="st-sub"><span id="sheet-sub">5 шагов</span><span class="chev" id="sheet-chev"></span></span>
       </button>
       <div class="panel-head">
@@ -61,12 +65,12 @@
           <div class="od-fields">
             <div class="field" data-side="from">
               <label for="input-from">Откуда</label>
-              <input id="input-from" class="od-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="listbox" placeholder="Номер, корпус или место">
+              <input id="input-from" class="od-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="listbox" placeholder="Номер, корпус, КПП или место">
               <button class="field-clear" type="button" data-side="from" aria-label="Очистить поле «Откуда»" tabindex="-1" hidden></button>
             </div>
             <div class="field" data-side="to">
               <label for="input-to">Куда</label>
-              <input id="input-to" class="od-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="listbox" placeholder="Номер, корпус или место">
+              <input id="input-to" class="od-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="listbox" placeholder="Номер, корпус, КПП или место">
               <button class="field-clear" type="button" data-side="to" aria-label="Очистить поле «Куда»" tabindex="-1" hidden></button>
             </div>
           </div>
@@ -82,6 +86,8 @@
           </div>
           <ul class="listbox" id="listbox" role="listbox" aria-label="Подсказки поиска" hidden></ul>
         </div>
+        <!-- Карточка выбора КПП: сразу после полей маршрута, внутри прокручиваемой части листа -->
+        <div id="gate-slot" class="gate-slot" hidden></div>
         <div id="notice-slot"></div>
         <div id="summary-slot" aria-live="polite"></div>
         <div id="route-opts" class="route-opts" hidden></div>
@@ -126,7 +132,7 @@
       </div>
       <div class="campus-search" id="campus-search">
         <span class="cs-ico" id="campus-search-ico" aria-hidden="true"></span>
-        <input id="campus-q" class="campus-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="campus-listbox" placeholder="Корпус, номер или адрес">
+        <input id="campus-q" class="campus-input" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="campus-listbox" placeholder="Корпус, номер, КПП или адрес">
         <button class="field-clear" id="campus-q-clear" type="button" aria-label="Очистить поиск" tabindex="-1" hidden></button>
         <ul id="campus-listbox" class="listbox campus-listbox" role="listbox" aria-label="Поиск по кампусу" hidden></ul>
       </div>

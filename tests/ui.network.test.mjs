@@ -46,7 +46,12 @@ test('Дом физики · Клубный корпус: совместное �
     assert.ok(src.includes('[4.5, -117]') && src.includes('[52.7, -100.45]') && src.includes('[45.3, -78.5]') && src.includes('[-3.1, -96.7]'));
     assert.ok(!src.includes('Клубный корпус · стр. 2'), 'старая раздельная подпись');
   }
-  assert.ok(c3.includes('CLUB_ROOF_Y') && c3.includes('roofGeometry([{ outer: CLUB_ROOF_QUAD'));
+  // Новая геометрия: подсветка Дома физики «драпируется» по фактическому профилю кровли Северного крыла
+  // (скос + площадка внутри CLUB_ROOF_QUAD), а не плоским квадом на фиксированной высоте; второй объём запрещён.
+  assert.ok(c3.includes('CLUB_ROOF_Y') && /CLUB_ROOF_Y\s*=\s*byKey\.get\('atlas:21'\)\.roof\.topY/.test(c3), 'высота подсветки привязана к фактической кровле Северного крыла');
+  assert.ok(c3.includes('function clubHighlightGeometry') && /function clubHighlightGeometry[\s\S]{0,900}pointInRing\(x, z, q\) \? roofHeightAt\(plans, baseY, rise, x, z\) : null/.test(c3), 'подсветка клуба повторяет рельеф кровли (draped) в пределах CLUB_ROOF_QUAD');
+  assert.ok(!/new THREE\.Mesh\([^\n]*roofGeometry\(\[\{ outer: CLUB_ROOF_QUAD/.test(c3), 'нет плоского квада-подсветки на фиксированной высоте');
+  assert.ok(/} else if \(id === 17\) \{[\s\S]{0,400}?\} else if \(id === 3\) \{/.test(c3) && !/} else if \(id === 17\) \{[\s\S]{0,400}?wallsGeometry/.test(c3), 'для Дома физики не строится отдельный объём/стены');
   assert.ok(!c3.includes('SphereGeometry(1.5'), 'у клуба не должно быть отдельной точки-маркера');
   assert.ok(c2.includes("pathOf(CLUB_ROOF_QUAD)") && c2.includes('data-club-roof'));
   // legacy-запись pl:dom_fiziki удалена из plan.json и build_plan.py

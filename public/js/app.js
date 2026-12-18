@@ -3,6 +3,7 @@ import * as core from './core.js';
 import { icon, logomark } from './icons.js';
 import { mountCampus } from './campus.js';
 import * as journey from './journey.js';
+import * as gateUi from './gate-ui.js';
 import { loadAtlasIndex, loadLevelGeometry, levelImageUrl, AtlasError, loadInteriorsIndex, loadInterior } from './atlas-api.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -19,18 +20,35 @@ let c3d = null, c3dFailed = false, campus3dModule = null;
 let floorViewer = null, floor3dModule = null, floorViewerFailed = false;
 let floorLoadToken = 0, floorAbort = null;
 let floorState = { loading: false, error: null, level: null, item: null };
+// Постоянная справка floorOnly над картой/планом: { id, kind:'sheet'|'hint', text, levelId }
+let floorOnlyNote = null;
 // ручной разбор интерьеров (/interiors/): index — какие листы есть; ID.json грузим лениво при открытии этажа
 const interiors = { set: new Set(), cache: new Map(), loading: new Map() };
 let toastTimer = null, lastFocusBeforePopover = null, urlTimer = null, campusNotice = null;
 let campusSwitchSeq = 0, campusActionSeq = 0; // campusActionSeq — последнее явное действие пользователя в кампусе побеждает стартовые загрузки
 let levelLabels = {};
 const composites = { list: [], byId: new Map(), sheets: [], compBySheet: new Map(), anchors: { left: [102, 785], right: [3184, 785] }, raw: null };
-const NET_FILES = ['guk', 'tower', 'ulk', 'street', 'other'];
+// Порядок слоёв сети: базовые пять, затем восемь независимых слоёв контракта p2 (недоступный не ломает остальные).
+const NET_FILES = ['guk', 'tower', 'ulk', 'street', 'other', 'access', 'palace', 'links', 'halls', 'extra', 'upper', 'rooms', 'letters'];
 const net = { index: null, chunks: [], missing: [], defects: [], error: null };
 let journeyMap = null, journeyMapLoading = null;
 let campusScene = null;
 const atlas = { index: null, error: null, items: [], byKey: new Map(), byLevel: new Map(), totalLevels: 0 };
-const GUK_ORDER = [15, 19, 21, 22, 17, 2, 5, 8, 13, 14, 3, 4];
+// ГУК — единый комплекс только из пяти частей: 15 дворец, 17 клубный (Дом физики), 19 высотка, 21 север, 22 юг.
+const GUK_ORDER = [15, 19, 21, 22, 17];
+const GUK_COMPLEX_IDS = new Set([15, 17, 19, 21, 22]);
+// Известные буквы/коды ЛКС (letters.json / room-codes.js) для бейджа корпуса в каталоге.
+const LKS_BUILDING_CODES = { 7: 'М', 8: 'МТ', 11: 'C1', 12: 'Э', 20: 'Л', 28: 'БМ', 38: 'Х', 39: 'B9', 45: 'B4', 47: 'B2' };
+const BUILDING_DISPLAY = {
+  8: { name: 'ИБМ · Учебное здание на 2-й Бауманской, 7', full: 'Учебный корпус ИБМ' },
+};
+/** Блок корпуса без ошибочной метки «ГУК» у строений, не входящих в комплекс 15/17/19/21/22. */
+function cleanBlockLabel(block, isGuk) {
+  const s = String(block || '').trim();
+  if (!s) return '';
+  if (!isGuk && /(^|\s)ГУК(\s|$)/i.test(s)) return s.replace(/(^|\s)ГУК(\s|$)/gi, ' ').replace(/\s+/g, ' ').trim();
+  return s;
+}
 
 const S = {
   scene: 'b', mode: 'campus', mapMode: '3d', floor: '4',
@@ -38,6 +56,7 @@ const S = {
   fromText: '', toText: '',
   fromNotice: null, toNotice: null,
   route: null, jroute: null, via: [], legacy: { origin: null, dest: null }, preferLift: false, activeStep: -1,
+  gateId: null, gateOpen: false, destPicked: false,
   sheet: 'collapsed',
   favs: [],
   lb: null,
@@ -77,8 +96,15 @@ async function boot() {
       composites.sheets = Array.isArray(cmp.sheets) ? cmp.sheets : [];
       composites.compBySheet = new Map();
       if (cmp.anchors) composites.anchors = cmp.anchors;
+      // части сборок — основной источник (любое число частей и ролей), sheets — совместимый запасной
+      const mapPart = (lid, info) => { if (lid != null) composites.compBySheet.set(Number(lid), info); };
+      composites.list.forEach((c) => {
+        (Array.isArray(c.parts) ? c.parts : []).forEach((p) => { if (p && p.level != null) mapPart(p.level, { floor: c.floor, compositeId: c.id, role: p.role || null }); });
+      });
       composites.sheets.forEach((sh) => {
-        [['south', sh.south], ['tower', sh.tower], ['north', sh.north]].forEach(([role, lid]) => composites.compBySheet.set(lid, { floor: sh.floor, compositeId: sh.composite, role }));
+        [['south', sh.south], ['tower', sh.tower], ['north', sh.north], ['palace', sh.palace], ['club', sh.club], ['physics', sh.physics]].forEach(([role, lid]) => {
+          if (lid != null && !composites.compBySheet.has(Number(lid))) mapPart(lid, { floor: sh.floor, compositeId: sh.composite, role });
+        });
       });
     }
   } catch (err) {
@@ -108,7 +134,7 @@ async function boot() {
   } catch (e) {
     interiors.set = new Set();
   }
-  // Сеть маршрутов: 5 независимых JSON (guk, tower, ulk, street, other); отсутствие любого не ломает UI
+  // Сеть маршрутов: 13 независимых JSON в порядке контракта (5 базовых + 8 слоёв p2); отсутствие любого не ломает UI
   try {
     const chunks = await Promise.all(NET_FILES.map((name) => fetch(`network/${name}.json`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null)).catch(() => null)));
@@ -136,8 +162,9 @@ async function boot() {
   }
   $('#loading').classList.add('is-hidden');
   updateUrl();
+  scheduleRevealActiveStep({ onlyFar: true });
   window.addEventListener('popstate', onPopState);
-  window.__NAV__ = { S, atlas, app, net, journey, getScene: () => scene, getPlan: () => plan, getC3D: () => c3d, getFloorViewer: () => floorViewer, getCampus: () => campus, getJourneyMap: () => journeyMap };
+  window.__NAV__ = { S, atlas, app, net, journey, gateUi, getScene: () => scene, getPlan: () => plan, getC3D: () => c3d, getFloorViewer: () => floorViewer, getCampus: () => campus, getJourneyMap: () => journeyMap };
 }
 
 function loadFavs() {
@@ -165,7 +192,7 @@ function initStaticDom() {
     inputFrom: $('#input-from'), inputTo: $('#input-to'), listbox: $('#listbox'),
     journeyRoot: $('#journey-root'), viaRow: $('#via-row'), viaChips: $('#via-chips'), viaField: $('#via-field'),
     btnViaAdd: $('#btn-via-add'), inputVia: $('#input-via'), viaFieldClear: $('#via-field-clear'), routeOpts: $('#route-opts'),
-    noticeSlot: $('#notice-slot'), summarySlot: $('#summary-slot'), stepsSlot: $('#steps-slot'),
+    gateSlot: $('#gate-slot'), noticeSlot: $('#notice-slot'), summarySlot: $('#summary-slot'), stepsSlot: $('#steps-slot'),
     actionsSlot: $('#actions-slot'), sourceLine: $('#source-line'), floorGroup: $('#floor-group'),
     btnSave: $('#btn-save'), btnShare: $('#btn-share'), btnBuilding: $('#btn-building'),
     cRotateGroup: $('#campus-rotate-group'),
@@ -212,7 +239,7 @@ function buildHelpPopover() {
   $('#popover-help').innerHTML = `
     <div class="pop-head"><h2 class="pop-title">Как читать навигатор</h2><button class="pop-close" type="button" data-close-pop aria-label="Закрыть">${icon('close', '', 16)}</button></div>
     <p><b>Кампус</b> — объёмная карта МГТУ: 27 корпусов и 153 плана, Яуза, улицы, парки и кварталы. Нажмите корпус на карте или выберите в каталоге/поиске — откроются его этажи. Кнопка 3D/2D переключает объём и плоский план. Здания №6 и №9 — архивные (снесены) и на карту не выносятся.</p>
-    <p><b>Маршрут</b> — поиск по номерам, корпусам и ориентирам; путь по размеченным проходам на настоящих планах и карте кампуса. Можно добавить остановку «Через» и включить «Предпочесть лифт» (только там, где лифт есть в данных; его работа не гарантируется). Неразмеченные участки показываются как разрывы — маршрут не считается проверенным целиком. Для номеров «Только на плане» доступно «Показать на плане». GPS не используется: шаги переключаются кнопками «Назад / Дальше / Завершить».</p>
+    <p><b>Маршрут</b> — поиск по номерам, корпусам, КПП и ориентирам; путь по размеченным проходам на настоящих планах и карте кампуса. На подходе к Главному корпусу карточка после полей показывает КПП («Вход в ГУК» или «Выход из ГУК»): можно выбрать № 1, № 2, Портал или довериться автовыбору. Для входа нужен пропуск; режим прохода не гарантируется. Внутреннему маршруту по ГУК КПП не подставляется. Можно добавить остановку «Через» и включить «Предпочесть лифт» (только там, где лифт есть в данных; его работа не гарантируется). Неразмеченные участки показываются как разрывы — маршрут не считается проверенным целиком. Для номеров «Только на плане» доступно «Показать на плане». Если у номера стоит пометка «Точное место не подтверждено», показаны сам номер с буквой, корпус и этаж (если известен), а лист этажа открывается только там, где он действительно есть; маршрут ведётся максимум до ориентира корпуса, не к двери. Точки «Номер не подтверждён» на плане не ищутся и не маршрутизируются. GPS не используется: шаги переключаются кнопками «Назад / Дальше / Завершить».</p>
     <p><b>Управление:</b> перетаскивание — сдвиг/поворот, колесо или щипок — масштаб, клик по корпусу или номеру — выбрать. Клавиатура: <b>Tab</b>, <b>↑ ↓</b> по подсказкам, <b>Enter</b> — выбрать, <b>Esc</b> — закрыть.</p>
     <h3>Точность</h3>
     <div class="acc">${acc.map(([k, v], i) => `<span class="${i === 0 ? 'key' : ''}" title="${esc(v)}">${esc(k)}</span>`).join('')}</div>
@@ -247,6 +274,7 @@ function urlState() {
     scene: S.scene, mode: 'route', mapMode: S.mapMode,
     fromRef, toRef,
     via: S.via.map(refForUrl),
+    gate: gateUi.normalizeGateId(S.gateId) || null,
     floor: S.route && S.route.ok ? S.floor : (S.floor || null),
     step: S.activeStep >= 0 ? S.activeStep : null,
   };
@@ -254,12 +282,10 @@ function urlState() {
 function updateUrl() {
   if (urlTimer) { clearTimeout(urlTimer); urlTimer = null; }
   let qs = core.buildSearchString(urlState());
-  if (S.mode === 'route' && S.via.length) {
-    qs += `${qs.includes('?') ? '&' : '?'}via=${encodeURIComponent(S.via.map(refForUrl).join(','))}`;
-  }
-  if (S.mode === 'route' && S.preferLift) {
-    qs += `${qs.includes('?') ? '&' : '?'}lift=1`;
-  }
+  const addParam = (k, v) => { qs += `${qs.includes('?') ? '&' : '?'}${k}=${encodeURIComponent(v)}`; };
+  if (S.mode === 'route' && S.via.length) addParam('via', S.via.map(refForUrl).join(','));
+  if (S.mode === 'route' && S.preferLift) addParam('lift', '1');
+  if (S.mode === 'route' && gateUi.normalizeGateId(S.gateId)) addParam('gate', gateUi.normalizeGateId(S.gateId));
   try { history.replaceState(null, '', qs); } catch (e) { /* file:// */ }
 }
 function scheduleUrl() {
@@ -272,11 +298,49 @@ function scheduleUrl() {
 /* ------------------------------------------------------------------ */
 
 function isNet(x) { return !!(x && x.__net); }
+/** Поиск по сети: uncertain не ищутся; floorOnly не дублирует реальную точку с тем же номером в том же корпусе. */
+function searchNet(q, limit = 12) {
+  if (!net.index) return [];
+  let list;
+  try { list = journey.searchJourney(net.index, q, limit + 8) || []; } catch (e) { return []; }
+  list = list.filter((n) => n && !n.uncertain);
+  const realKeys = new Set();
+  for (const n of list) {
+    if (n.floorOnly) continue;
+    const lab = normLite(n.displayLabel || n.label || '');
+    const bid = Number(n.building);
+    if (lab && n.building != null && Number.isFinite(bid)) realKeys.add(`${lab}|${bid}`);
+  }
+  const out = [];
+  const seen = new Set();
+  for (const n of list) {
+    if (n.floorOnly && n.building != null) {
+      const lab = normLite(n.displayLabel || n.label || '');
+      const bid = Number(n.building);
+      if (lab && Number.isFinite(bid) && realKeys.has(`${lab}|${bid}`)) continue;
+    }
+    if (seen.has(n.id)) continue;
+    seen.add(n.id);
+    out.push(n);
+  }
+  return out.slice(0, limit);
+}
+function netNodeLabels(n) {
+  if (!n) return [];
+  return [n.displayLabel, n.label, ...(Array.isArray(n.aliases) ? n.aliases : [])]
+    .filter((v) => typeof v === 'string' && v.trim())
+    .map((v) => normLite(v));
+}
+/** Отображаемое имя: displayLabel (канон letters) важнее исходного label; у КПП — единые названия. */
 function refLabel(x) {
   if (!x) return '';
   if (isNet(x)) {
+    if (gateUi.isGateNode(x)) return gateUi.gateTitle(x);
+    if (x.uncertain) return 'Номер не подтверждён';
+    const dl = typeof x.displayLabel === 'string' ? x.displayLabel.trim() : '';
+    if (dl) return dl;
     if (Number(x.building) === 17 && x.kind === 'poi') return 'Дом физики · Клубный корпус';
-    return x.label || x.title || x.id;
+    return x.label || x.title || 'Ориентир';
   }
   return x.number || x.short || x.title || x.id;
 }
@@ -295,9 +359,9 @@ function legacyNetNode(entry) {
   const cands = [];
   for (const n of net.index.byId.values()) {
     if (!['room', 'poi', 'building'].includes(n.kind)) continue;
-    const nl = normLite(n.label || '');
-    const als = (n.aliases || []).map(normLite);
-    if (labels.includes(nl) || labels.some((l) => als.includes(l))) cands.push(n);
+    if (n.uncertain || n.floorOnly || gateUi.isGateNode(n)) continue;
+    const nl = netNodeLabels(n);
+    if (labels.some((l) => nl.includes(l))) cands.push(n);
   }
   if (!cands.length) return null;
   cands.sort((a, b) => (a.kind === wantKind ? 0 : 1) - (b.kind === wantKind ? 0 : 1));
@@ -307,8 +371,8 @@ function legacyNetNode(entry) {
 function netLegacyEntry(node) {
   if (!node) return null;
   if (!isNet(node)) return node;
-  if (node.kind === 'building') return null;
-  const qs = [node.label, ...(node.aliases || [])].filter(Boolean);
+  if (node.kind === 'building' || node.uncertain || node.floorOnly || gateUi.isGateNode(node)) return null;
+  const qs = [node.displayLabel, node.label, ...(node.aliases || [])].filter(Boolean);
   for (const q of qs) {
     try {
       const r = core.resolveRef(q, plan, directory);
@@ -335,20 +399,18 @@ function resolveRouteInput(str) {
   if (!s) return null;
   if (net.index) {
     if (net.index.byId.has(s)) { const n = net.index.byId.get(s); if (isNet(n)) return { entry: n }; }
-    if (/:/.test(s)) {
-      const n = net.index.byId.get(s);
-      if (n) return { entry: n };
-    }
+  }
+  // Сначала настоящая сеть: точное совпадение по displayLabel/label/aliases, затем старая схема.
+  const found = net.index ? searchNet(s, 6) : [];
+  if (found.length) {
+    const qn = normLite(s);
+    const exact = found.find((n) => netNodeLabels(n).includes(qn));
+    if (exact) return { entry: exact };
   }
   const old = core.resolveRef(s, plan, directory);
   if (old && old.entry) return old;
-  if (net.index) {
-    const found = journey.searchJourney(net.index, s, 4);
-    if (found.length) {
-      const exact = found.find((n) => normLite(n.label) === normLite(s)) || found[0];
-      return { entry: exact };
-    }
-  }
+  if (found.length) return { entry: found[0] };
+  if (net.index && net.index.byId.has(s)) { const n = net.index.byId.get(s); if (n) return { entry: n }; }
   return old || { raw: s };
 }
 /** Единый список поиска: узлы сети + старые записи плана + (при необходимости) расшифровка. */
@@ -367,6 +429,54 @@ function floorLabelText(lab) {
   if (/этаж/i.test(v)) return v;
   return v;
 }
+/* ---- Сборные листы ГУК: число частей берём из composites.json, без старых подписей секций ---- */
+const ROLE_TITLES = { south: 'Южное крыло', tower: 'Высотка', north: 'Северное крыло', palace: 'Слободской дворец', club: 'Клубный корпус · Дом физики', physics: 'Клубный корпус · Дом физики' };
+function partTitle(p) {
+  if (!p) return 'Часть этажа';
+  const t = typeof p.title === 'string' ? p.title.trim() : '';
+  if (t) return t;
+  return ROLE_TITLES[p.role] || 'Часть этажа';
+}
+function compositePartCount(comp) { return comp && Array.isArray(comp.parts) ? comp.parts.length : 0; }
+function partsWord(n) { return `${n} ${plural(n, ['часть', 'части', 'частей'])}`; }
+function partsWordTitle(n) {
+  const words = ['Ноль', 'Одна', 'Две', 'Три', 'Четыре', 'Пять', 'Шесть', 'Семь', 'Восемь', 'Девять', 'Десять', 'Одиннадцать', 'Двенадцать'];
+  return `${words[n] || String(n)} ${plural(n, ['часть', 'части', 'частей'])}`;
+}
+function compositesMaxParts() { return composites.list.reduce((m, c) => Math.max(m, compositePartCount(c)), 0); }
+function compositeName() {
+  const n = compositesMaxParts();
+  return n ? `Главный корпус · ${partsWordTitle(n)}` : 'Главный корпус';
+}
+function floorsRangeLabel(floors) {
+  const nums = [...new Set(floors.map(Number).filter(Number.isFinite))].sort((a, b) => a - b);
+  if (!nums.length) return '';
+  const parts = [];
+  let a = nums[0], b = nums[0];
+  for (let i = 1; i <= nums.length; i++) {
+    if (nums[i] === b + 1) { b = nums[i]; continue; }
+    parts.push(a === b ? `${a} этаж` : `${a}–${b} этажи`);
+    a = nums[i]; b = nums[i];
+  }
+  return parts.join(', ');
+}
+function compositeSummaryText() {
+  const by = new Map();
+  composites.list.forEach((c) => { const n = compositePartCount(c); if (!n) return; if (!by.has(n)) by.set(n, []); by.get(n).push(c.floor); });
+  if (!by.size) return '';
+  return [...by.entries()].sort((x, y) => Math.min(...x[1]) - Math.min(...y[1]))
+    .map(([n, floors]) => `${floorsRangeLabel(floors)} — ${partsWord(n)}`)
+    .join('; ');
+}
+function compNote(comp) {
+  const parts = Array.isArray(comp.parts) ? comp.parts : [];
+  let s = `Собрано по проверенной привязке: ${partsWord(parts.length)} на одном листе.`;
+  const allTitles = [...new Set(composites.list.flatMap((c) => (Array.isArray(c.parts) ? c.parts : []).map(partTitle)))];
+  const here = new Set(parts.map(partTitle));
+  const missing = allTitles.filter((t) => !here.has(t));
+  if (missing.length) s += ` В эту сборку не входят: ${missing.join(', ')}.`;
+  return s;
+}
 function sheetFloorText(sheet) {
   if (sheet == null) return '';
   const n = Number(sheet);
@@ -374,12 +484,128 @@ function sheetFloorText(sheet) {
   const found = atlas.byLevel.get(n);
   if (found) return floorLabelText(found.level.label);
   const comp = composites.byId.get(n);
-  if (comp) return `${comp.floor} этаж · 3 секции`;
+  if (comp) return `${comp.floor} этаж · ${partsWord(compositePartCount(comp))}`;
   return '';
+}
+/** Корпус в атласе для floorOnly (по номеру корпуса), иначе null. */
+function floorOnlyAtlasBuilding(n) {
+  const bid = Number(n && n.building);
+  if (!n || n.building == null || !Number.isFinite(bid) || !atlas.index || !Array.isArray(atlas.index.buildings)) return null;
+  return atlas.index.buildings.find((b) => Number(b.id) === bid) || null;
+}
+/** Реально существующий лист этажа для floorOnly (К 525к — 224, 306ю — 120); иначе null (без выдуманных ссылок). */
+function floorOnlySheetLevel(n) {
+  if (!n || !n.floorOnly) return null;
+  if (n.hasPoint === false && n.building == null) return null; // корпус вне атласа (Т, корпус 27)
+  const b = floorOnlyAtlasBuilding(n);
+  if (!b || !Array.isArray(b.levels)) return null;
+  const normFloor = (s) => String(s == null ? '' : s).toLowerCase().replace(/ё/g, 'е').replace(/этаж/g, '').replace(/\s+/g, ' ').trim();
+  const want = normFloor(n.floor);
+  if (!want) return null;
+  const lv = b.levels.find((l) => normFloor(l.label) === want);
+  if (!lv) return null;
+  return atlas.byLevel.has(lv.id) ? lv.id : null;
+}
+/** Название корпуса для floorOnly: из атласа, а для корпуса вне атласа (Т, 27) — из канона без служебных id. */
+function floorOnlyBuildingName(n) {
+  if (!n) return '';
+  if (n.building != null) {
+    const bn = buildingNameById(n.building);
+    if (bn) return bn;
+  }
+  const schedRaw = n.scheduleBuildingId != null ? n.scheduleBuildingId : n.canonScheduleBuildingId;
+  if (schedRaw != null && Number.isFinite(Number(schedRaw))) {
+    const schedNo = Number(schedRaw);
+    let name = typeof n.scheduleBuildingName === 'string' ? n.scheduleBuildingName.trim() : '';
+    if (!name) {
+      const note = typeof n.canonNote === 'string' ? n.canonNote : '';
+      const m = note.match(/([А-ЯЁ][а-яё]+(?:\s+[а-яё]+)*\s+корпус)/) || note.match(/^([^(:]+?)\s*\(/);
+      if (m) name = m[1].trim();
+    }
+    if (!name) return `Корпус ${schedNo} (в атласе нет)`;
+    return /корпус/i.test(name) ? `${name} (№ ${schedNo}, в атласе нет)` : `${name} · корпус ${schedNo} (в атласе нет)`;
+  }
+  return '';
+}
+/** Подпись floorOnly: номер с буквой (в заголовке), корпус, этаж если известен. */
+function floorOnlyPlaceText(n) {
+  if (!n) return '';
+  const parts = [];
+  const bn = floorOnlyBuildingName(n);
+  if (bn) parts.push(bn);
+  const fl = floorLabelText(n.floor);
+  if (fl) parts.push(fl);
+  return parts.join(' · ');
+}
+/** Имя корпуса для постоянной справки floorOnly — без технических оговорок в скобках. */
+function floorOnlyBuildingPlain(n) {
+  if (!n) return '';
+  if (n.building != null) {
+    const bn = buildingNameById(n.building);
+    if (bn) return bn;
+  }
+  if (typeof n.scheduleBuildingName === 'string' && n.scheduleBuildingName.trim()) return n.scheduleBuildingName.trim();
+  return floorOnlyBuildingName(n).replace(/\s*\([^)]*в атласе нет[^)]*\)\s*$/i, '').trim();
+}
+/** Строка над планом для floorOnly с реально существующим листом: «525к · 5 этаж. Точное место не подтверждено». */
+function floorOnlySheetNoteText(n) {
+  const fl = floorLabelText(n.floor);
+  return `${refLabel(n)}${fl ? ` · ${fl}` : ''}. Точное место не подтверждено`;
+}
+/** Постоянная справка для floorOnly без листа/с hintOnly: «525т · Технологический корпус · 5 этаж. В атласе нет плана этого корпуса». */
+function floorOnlyHintNoteText(n) {
+  const place = [floorOnlyBuildingPlain(n), floorLabelText(n.floor)].filter(Boolean).join(' · ');
+  const b = floorOnlyAtlasBuilding(n);
+  const tail = (n.hintOnly === true || n.building == null || !b)
+    ? 'В атласе нет плана этого корпуса'
+    : 'В атласе нет плана этого этажа';
+  return `${refLabel(n)}${place ? ` · ${place}` : ''}. ${tail}`;
+}
+function clearFloorOnlyNote() {
+  floorOnlyNote = null;
+  hideFloorNote();
+}
+function showFloorOnlyBanner() {
+  const el = ui.floorNote;
+  if (!el || !floorOnlyNote) return;
+  el.hidden = false;
+  el.className = `floor-note ${floorOnlyNote.kind === 'sheet' ? 'is-info' : 'is-flooronly'}`;
+  el.innerHTML = `${icon(floorOnlyNote.kind === 'sheet' ? 'info' : 'layers', '', 16)}<span>${esc(floorOnlyNote.text)}</span>`;
+  el.dataset.floorOnly = floorOnlyNote.id || '';
+}
+/** Корпус и этаж точки — для ориентиров этажа, сообщений и адресов (без служебных id). */
+function netPlaceText(n) {
+  if (!n) return '';
+  if (n.floorOnly) return floorOnlyPlaceText(n);
+  const parts = [];
+  const bn = buildingNameById(n.building);
+  if (bn) parts.push(bn);
+  let fl = floorLabelText(n.floor);
+  if (!fl) {
+    const found = atlas.byLevel.get(Number(n.sheet));
+    if (found) fl = floorLabelText(found.level.label);
+    else {
+      const comp = composites.byId.get(Number(n.sheet));
+      if (comp) fl = `${comp.floor} этаж`;
+    }
+  }
+  if (fl && !parts.includes(fl)) parts.push(fl);
+  return parts.join(' · ');
 }
 /** Адрес для выдачи/выбора: «Фанагорийские казармы · 1 этаж», без дубля имени и тех. путей. */
 function netAddress(n) {
   if (!n) return '';
+  if (gateUi.isGateNode(n)) {
+    // У КПП всегда видим сторону/адрес и пропуск (без обещаний режима)
+    const meta = gateUi.gateMeta(n.id);
+    const side = (typeof n.side === 'string' && n.side.trim()) || (meta ? meta.landmark : '');
+    const pass = typeof n.pass === 'string' && n.pass.trim() ? n.pass.trim() : '';
+    return [side, pass].filter(Boolean).join(' · ');
+  }
+  if (n.floorOnly) {
+    // «Ориентир · кампус» для floorOnly запрещён: корпус и этаж (номер с буквой — в заголовке, пометка — в бейдже)
+    return floorOnlyPlaceText(n) || 'Точное место не подтверждено';
+  }
   if (Number(n.sheet) === 0) {
     if (n.kind === 'building') return 'Корпус · кампус';
     if (n.kind === 'entrance') return 'Вход · кампус';
@@ -397,6 +623,8 @@ function netAddress(n) {
 }
 function netKindWord(n) {
   if (!n) return '';
+  if (gateUi.isGateNode(n)) return 'КПП';
+  if (n.floorOnly) return 'Точное место не подтверждено';
   if (n.notation === 'sheet') return 'Метка на чертеже';
   if (n.kind === 'building') return 'Корпус';
   if (n.kind === 'poi') return 'Ориентир';
@@ -405,11 +633,18 @@ function netKindWord(n) {
 }
 function netBadges(n) {
   const out = [];
+  if (gateUi.isGateNode(n)) return '<span class="lb-badge iu">КПП</span>';
+  if (n.uncertain) out.push('<span class="lb-badge warn">Номер не подтверждён</span>');
   if (n.notation === 'sheet') out.push('<span class="lb-badge">Метка на чертеже</span>');
-  if (n.access === 'plan' && n.notation !== 'sheet') out.push('<span class="lb-badge warn">Только на плане</span>');
-  if (n.kind === 'building') out.push('<span class="lb-badge ok">Корпус</span>');
-  else if (n.kind === 'poi') out.push('<span class="lb-badge iu">Ориентир</span>');
-  else if (n.kind === 'entrance') out.push('<span class="lb-badge ok">Вход</span>');
+  if (n.inferred) out.push('<span class="lb-badge warn" title="Положение на плане указано приблизительно">Метка неточная</span>');
+  if (n.floorOnly) out.push('<span class="lb-badge warn" title="Известны номер, корпус и этаж; точное место в корпусе не подтверждено">Точное место не подтверждено</span>');
+  else if (n.access === 'plan' && n.notation !== 'sheet' && !n.uncertain) out.push('<span class="lb-badge warn">Только на плане</span>');
+  if (gateUi.isGateNode(n)) out.push('<span class="lb-badge iu">КПП</span>');
+  else if (!n.floorOnly) {
+    if (n.kind === 'building') out.push('<span class="lb-badge ok">Корпус</span>');
+    else if (n.kind === 'poi') out.push('<span class="lb-badge iu">Ориентир</span>');
+    else if (n.kind === 'entrance') out.push('<span class="lb-badge ok">Вход</span>');
+  }
   return out.join('');
 }
 function netSubtitle(node) {
@@ -419,7 +654,7 @@ function levelTitle(level) {
   if (level == null) return '';
   if (Number(level) === 0) return 'Кампус и улицы';
   const comp = composites.byId.get(Number(level));
-  if (comp) return `ГУК · ${comp.floor} этаж · 3 секции`;
+  if (comp) return `Главный корпус · ${comp.floor} этаж · ${partsWord(compositePartCount(comp))}`;
   const found = atlas.byLevel.get(Number(level));
   if (found) return `${found.item.name} · ${floorLabelText(found.level.label)}`;
   return 'План';
@@ -428,7 +663,7 @@ function levelTitle(level) {
 function unifiedItems(raw, limit = 10) {
   const q = String(raw || '').trim();
   const items = [];
-  const pushNet = (n) => { if (n && !items.some((x) => x.type === 'net' && x.node.id === n.id)) items.push({ type: 'net', node: n }); };
+  const pushNet = (n) => { if (n && !n.uncertain && !items.some((x) => x.type === 'net' && x.node.id === n.id)) items.push({ type: 'net', node: n }); };
   if (!q) {
     const popIds = ['p:103:420', 'p:121:427ю', 'p:78:433', 'b:19', 'b:20'];
     if (net.index) popIds.forEach((id) => pushNet(net.index.byId.get(id)));
@@ -439,11 +674,15 @@ function unifiedItems(raw, limit = 10) {
     }
     return items.slice(0, limit);
   }
-  if (net.index) for (const n of journey.searchJourney(net.index, q, limit + 4)) pushNet(n);
+  // displayLabel/aliases важнее старой схемы: сетевые подсказки идут первыми, старые дубли не добавляются
+  for (const n of searchNet(q, limit + 4)) pushNet(n);
   const res = core.searchEntries(q, plan, directory, { limit: 8 });
   for (const e of res.entries) {
+    const nn = legacyNetNode(e.entry);
+    if (nn) { pushNet(nn); continue; }
     const lab = normLite(refLabel(e.entry));
-    if (items.some((x) => x.type === 'net' && normLite(refLabel(x.node)) === lab)) continue;
+    if (items.some((x) => x.type === 'net' && (normLite(refLabel(x.node)) === lab || netNodeLabels(x.node).includes(lab)))) continue;
+    if (items.some((x) => x.type === 'entry' && x.entry.id === e.entry.id)) continue;
     items.push({ type: 'entry', entry: e.entry });
   }
   if (res.decoded && !items.length) items.push({ type: 'decoded', info: res.decoded });
@@ -454,7 +693,13 @@ function showOnPlanNodes() {
   const out = [];
   for (const x of [S.origin, S.dest]) {
     const n = toNetNode(x);
-    if (!n || n.sheet == null) continue;
+    if (!n || n.sheet == null || gateUi.isGateNode(n)) continue; // КПП точкой на плане не показываем
+    if (n.floorOnly) {
+      // floorOnly: ссылка на лист этажа только если он реально есть в атласе (525к → 224, 306ю → 120)
+      if (floorOnlySheetLevel(n) == null) continue;
+      if (!out.some((u) => u.id === n.id)) out.push(n);
+      continue;
+    }
     if (!(Array.isArray(n.center) || Array.isArray(n.point))) continue;
     if (!out.some((u) => u.id === n.id)) out.push(n);
   }
@@ -463,10 +708,16 @@ function showOnPlanNodes() {
 function planButtonsHtml() {
   const nodes = showOnPlanNodes();
   if (!nodes.length) return '';
-  return `<div class="plan-only-actions">${nodes.map((n) => `<button class="cc-btn soft" type="button" data-show-on-plan="${esc(n.id)}">${icon('layers', '', 15)}Показать на плане: ${esc(refLabel(n))}</button>`).join('')}</div>`;
+  return `<div class="plan-only-actions">${nodes.map((n) => {
+    if (n.floorOnly) {
+      const fl = floorLabelText(n.floor) || 'план этажа';
+      return `<button class="cc-btn soft" type="button" data-show-on-plan="${esc(n.id)}">${icon('layers', '', 15)}Открыть лист этажа: ${esc(fl)}</button>`;
+    }
+    return `<button class="cc-btn soft" type="button" data-show-on-plan="${esc(n.id)}">${icon('layers', '', 15)}Показать на плане: ${esc(n.uncertain ? '?' : refLabel(n))}</button>`;
+  }).join('')}</div>`;
 }
 
-/** Бейджи концов «Только на плане» / «Метка на чертеже» в панели маршрута. */
+/** Бейджи концов: «Только на плане» / «Метка на чертеже» / неуверенная метка / floorOnly. */
 function planBadgesHtml() {
   const parts = [];
   const seen = new Set();
@@ -474,8 +725,16 @@ function planBadgesHtml() {
     const n = toNetNode(x);
     if (!n || seen.has(n.id)) continue;
     seen.add(n.id);
+    if (gateUi.isGateNode(n)) continue; // проходная показана отдельной строкой КПП
+    if (n.uncertain) { parts.push('<span class="end-badge"><span class="lb-badge warn">Номер не подтверждён</span></span>'); continue; }
+    if (n.floorOnly) {
+      const place = floorOnlyPlaceText(n);
+      parts.push(`<span class="end-badge"><span class="lb-badge warn">Точное место не подтверждено</span> ${esc(refLabel(n))}${place ? ` · ${esc(place)}` : ''}</span>`);
+      continue;
+    }
     if (n.notation === 'sheet') parts.push(`<span class="end-badge"><span class="lb-badge">Метка на чертеже</span> ${esc(refLabel(n))}</span>`);
     else if (n.access === 'plan') parts.push(`<span class="end-badge"><span class="lb-badge warn">Только на плане</span> ${esc(refLabel(n))}</span>`);
+    if (n.inferred) parts.push(`<span class="end-badge"><span class="lb-badge warn">Метка неточная</span> ${esc(refLabel(n))}</span>`);
   }
   return parts.length ? `<div class="end-badges">${parts.join('')}</div>` : '';
 }
@@ -499,7 +758,53 @@ function syncRoomPick(roomId) {
 async function showNodeOnPlan(id) {
   const node = net.index && net.index.byId.get(id);
   if (!node) return;
+  clearToast(); // новый выбор точки — старый связанный toast убираем
+  if (gateUi.isGateNode(node)) { handleCampusGate(node.id); return; }
   const act = ++campusActionSeq;
+  // floorOnly — ориентир этажа: лист открываем только если он реально есть (525к → 224, 306ю → 120),
+  // без точки и showRoom; если листа нет (525т, hintOnly) — карта без чужого фокуса и постоянная справка.
+  if (node.floorOnly) {
+    const foLevel = floorOnlySheetLevel(node);
+    if (foLevel == null) {
+      closePopovers(); closeListbox();
+      if (S.mode !== 'campus') await switchMode('campus');
+      if (S.campus.view === 'floor') closeFloor({ silent: true });
+      // Убираем прежний план, выбранный корпус/маркер и фокус (например, оставшиеся от 535к и листа 224)
+      S.campus.view = 'map'; S.campus.levelId = null; S.campus.buildingKey = null;
+      S.campus.cam = { az: null, el: null, zoom: null, d: null };
+      S.campus.fcam = { az: null, tilt: null, zoom: null };
+      campusNotice = null;
+      applyCampusLayers();
+      if (c3d && !ui.campus3dRoot.hidden) {
+        try { c3d.setSelected(null); c3d.overview({ instant: true }); } catch (e) { /* ignore */ }
+      }
+      if (campus && !ui.campusRoot.hidden) {
+        try { campus.setInsets(campusInsets()); campus.resize(); campus.overview(null); } catch (e) { /* ignore */ }
+      }
+      floorOnlyNote = { id: node.id, kind: 'hint', text: floorOnlyHintNoteText(node), levelId: null };
+      renderCampusPanel();
+      updateCampusControls();
+      updateUrl();
+      showFloorOnlyBanner();
+      return;
+    }
+    closePopovers(); closeListbox();
+    if (S.mode !== 'campus') await switchMode('campus');
+    S.campus.cview = '2d';
+    updateCampusControls();
+    const foundFo = atlas.byLevel.get(foLevel);
+    if (foundFo && foundFo.item) S.campus.buildingKey = foundFo.item.key;
+    floorOnlyNote = { id: node.id, kind: 'sheet', text: floorOnlySheetNoteText(node), levelId: foLevel };
+    const loaded = await openLevelById(foLevel, { floorOnlyId: node.id });
+    if (loaded !== true || act !== campusActionSeq || S.mode !== 'campus') return;
+    if (floorOnlyNote && floorOnlyNote.id === node.id) {
+      // Прежний выбор/pin (например, 535к) не должен оставаться на листе
+      try { if (floorViewer && typeof floorViewer.selectRoom === 'function') floorViewer.selectRoom(null); } catch (e) { /* ignore */ }
+      showFloorOnlyBanner(); // постоянная строка над планом; отдельный toast не нужен
+    }
+    return;
+  }
+  floorOnlyNote = null; // обычная точка — прежнюю справку floorOnly убираем
   const jp = journey.journeyPoint(net.index, node);
   let levelId = jp && jp.level != null ? jp.level : null;
   if (levelId == null) levelId = Number(node.sheet);
@@ -530,6 +835,7 @@ function setSideFromResolved(side, resolved) {
   }
   if (resolved.entry) {
     const e = resolved.entry;
+    if (isNet(e) && gateUi.isGateNode(e)) S.gateId = null; // явная проходная как конец маршрута — без выбора КПП
     const lab = refLabel(e);
     const notice = isNet(e) ? null : (e.routable ? null : { kind: 'unroutable', entry: e });
     if (side === 'from') { S.origin = e; S.fromText = lab; S.fromNotice = notice; }
@@ -564,11 +870,18 @@ function applyUrl(search, { initial = false } = {}) {
     setSideFromResolved('from', u.from ? resolveRouteInput(u.from) : null);
     setSideFromResolved('to', u.to ? resolveRouteInput(u.to) : null);
   } else if (initial) {
-    S.origin = core.entryById(plan, 'r:420');
-    S.dest = core.entryById(plan, 'r:427ю');
-    S.fromText = '420'; S.toText = '427ю'; S.fromNotice = null; S.toNotice = null;
+    // Демо по умолчанию: если обе сетевые комнаты есть — берём их (реальные планы), иначе старую схему.
+    const r420 = resolveRouteInput('420'), r427 = resolveRouteInput('427ю');
+    const e420 = r420 && r420.entry ? r420.entry : core.entryById(plan, 'r:420');
+    const e427 = r427 && r427.entry ? r427.entry : core.entryById(plan, 'r:427ю');
+    setSideFromResolved('from', e420 ? { entry: e420 } : null);
+    setSideFromResolved('to', e427 ? { entry: e427 } : null);
   }
+  // «Действительный финиш» = выбран пользователем или пришёл из ссылки/избранного (а не стартовое демо 420→427ю).
+  S.destPicked = !!(u.to && S.dest && S.dest.id != null && (isNet(S.dest) ? !(S.dest.uncertain || S.dest.floorOnly) : S.dest.routable !== false));
   S.preferLift = q.get('lift') === '1';
+  S.gateId = gateUi.normalizeGateId(q.get('gate'));
+  S.gateOpen = false;
   const viaParam = q.get('via');
   if (viaParam && net.index) {
     viaParam.split(',').map((x) => x.trim()).filter(Boolean).forEach((str) => {
@@ -578,12 +891,15 @@ function applyUrl(search, { initial = false } = {}) {
   }
   S.activeStep = u.step != null ? u.step : -1;
   recompute({ keepStep: true, floorOverride: u.floor });
+  // Границы выделенной инструкции — по активному маршруту (сеть S.jroute или старая схема S.route):
+  // иначе шаг сбрасывался, когда работает S.jroute, а не S.route.
+  const stepsActive = activeSteps();
+  if (S.activeStep >= stepsActive.length || S.activeStep < 0) S.activeStep = -1;
   if (u.floor && plan.floors[u.floor]) S.floor = u.floor;
   else if (S.route && S.route.ok) S.floor = S.route.floors[0];
   else if (!S.floor || !plan.floors[String(S.floor)]) S.floor = '4';
-  if (S.route && S.route.ok) {
-    if (S.activeStep >= S.route.steps.length) S.activeStep = -1;
-    if (S.activeStep >= 0 && S.route.steps[S.activeStep]) S.floor = S.route.steps[S.activeStep].floor;
+  if (S.activeStep >= 0 && stepsActive[S.activeStep]) {
+    if (S.route && S.route.ok) S.floor = stepsActive[S.activeStep].floor;
   } else S.activeStep = -1;
   S.sheet = 'collapsed';
   // кампус
@@ -609,6 +925,7 @@ function applyUrl(search, { initial = false } = {}) {
 }
 
 async function onPopState() {
+  clearFloorOnlyNote();
   applyUrl(location.search, { initial: false });
   closePopovers();
   S.lb = null;
@@ -618,6 +935,7 @@ async function onPopState() {
   } else {
     await loadScene(S.scene);
     syncScene(S.activeStep >= 0 ? { step: true, instant: true } : { route: true, instant: true });
+    scheduleRevealActiveStep({ onlyFar: true });
   }
 }
 
@@ -629,8 +947,46 @@ function recompute({ keepStep = false, floorOverride = null } = {}) {
   S.route = null; S.jroute = null; S.legacy = { origin: null, dest: null };
   const o = S.origin, d = S.dest;
   let legacyFail = null;
-  // 1) Старая схема ГУК: ровно 2 конца, без «Через», обе точки есть в старом плане, и старый маршрут строится.
-  if (!S.via.length && o && d) {
+  const ro = o ? toNetNode(o) : null;
+  const rd = d ? toNetNode(d) : null;
+  const viaN = S.via.map(toNetNode);
+  const netRefsOk = !!(o && d && net.index && ro && rd && viaN.every(Boolean));
+
+  // 1) Настоящая сеть (реальные планы) — приоритетнее старой схемы, в т.ч. для 420→427ю.
+  if (o && d) {
+    if (net.index) {
+      if (netRefsOk) {
+        // uncertain не маршрутизируется вовсе; floorOnly обрабатывает journey.js (только до ориентира корпуса, без двери и фиктивных точек)
+        const blocked = [ro, ...viaN, rd].find((n) => n && n.uncertain);
+        if (blocked) {
+          S.jroute = { status: 'none', steps: [], message: 'Номер не подтверждён — маршрут к этой точке не строится.' };
+        } else {
+          // КПП передаём только для внешнего подхода к ГУК; внутреннему маршруту КПП не подставляем.
+          const hasGateEnd = [ro, ...viaN, rd].some((n) => n && gateUi.isGateNode(n));
+          const side = gateUi.gateSideFor({ origin: ro, dest: rd });
+          const gateOpt = (!hasGateEnd && side && gateUi.isGateId(S.gateId)) ? S.gateId : null;
+          try {
+            S.jroute = journey.planJourney(net.index, [ro.id, ...viaN.map((n) => n.id), rd.id], { preferLift: !!S.preferLift, gateId: gateOpt });
+          } catch (e) {
+            S.jroute = { status: 'none', steps: [], message: 'Не удалось построить маршрут по сети: ' + (e && e.message ? e.message : 'ошибка') };
+          }
+        }
+      } else {
+        S.jroute = { status: 'none', steps: [], message: 'Для этой точки пока нет размеченного прохода — маршрут не строится.' };
+      }
+    } else {
+      S.jroute = { status: 'none', steps: [], message: 'Данные для маршрута пока недоступны.' };
+    }
+  }
+  if (journeyActive()) {
+    if (!keepStep) S.activeStep = -1;
+    if (S.activeStep >= S.jroute.steps.length) S.activeStep = -1;
+    return;
+  }
+  // 2) Старая схема ГУК — только запасной путь, если сеть не дала маршрута и это не пара сетевых точек
+  //    (старое демо не подменяет реальные планы, когда обе сетевые комнаты уже есть).
+  const bothNetPoints = !!(ro && rd && !['building', 'entrance'].includes(ro.kind) && !['building', 'entrance'].includes(rd.kind));
+  if (!S.via.length && o && d && !bothNetPoints) {
     const lo = toLegacyEntry(o), ld = toLegacyEntry(d);
     if (lo && ld) {
       let lr = null;
@@ -646,30 +1002,7 @@ function recompute({ keepStep = false, floorOverride = null } = {}) {
     if (S.activeStep >= S.route.steps.length) S.activeStep = -1;
     return;
   }
-  // 2) Новая сеть (настоящий граф): любые пары, корпуса, улица, «Через», одиночные и сборные листы.
-  if (o && d) {
-    if (net.index) {
-      const ro = toNetNode(o), rd = toNetNode(d);
-      const viaN = S.via.map(toNetNode);
-      if (ro && rd && viaN.every(Boolean)) {
-        try {
-          S.jroute = journey.planJourney(net.index, [ro.id, ...viaN.map((n) => n.id), rd.id], { preferLift: !!S.preferLift });
-        } catch (e) {
-          S.jroute = { status: 'none', steps: [], message: 'Не удалось построить маршрут по сети: ' + (e && e.message ? e.message : 'ошибка') };
-        }
-      } else {
-        S.jroute = { status: 'none', steps: [], message: 'Для этой точки пока нет размеченного прохода — маршрут не строится.' };
-      }
-    } else {
-      S.jroute = { status: 'none', steps: [], message: 'Данные для маршрута пока недоступны.' };
-    }
-  }
-  if (legacyFail && !(S.jroute && (S.jroute.status === 'ok' || S.jroute.status === 'partial'))) S.route = legacyFail;
-  if (journeyActive()) {
-    if (!keepStep) S.activeStep = -1;
-    if (S.activeStep >= S.jroute.steps.length) S.activeStep = -1;
-    return;
-  }
+  if (legacyFail) S.route = legacyFail;
   if (S.route && !S.route.ok) {
     S.activeStep = -1;
     const e = S.dest || S.origin;
@@ -682,19 +1015,172 @@ function journeyActive() {
   return !(S.route && S.route.ok) && !!(S.jroute && (S.jroute.status === 'ok' || S.jroute.status === 'partial') && Array.isArray(S.jroute.steps) && S.jroute.steps.length);
 }
 /** Нет связи между точками: показываем целевой лист в карте пути без линии (вместо старой схемы ГУК). */
+/** Один явный КПП без второй точки: показываем улицу/двор (level 0) с одиночной меткой КПП, без маршрута. */
+function singleGateFallback() {
+  const o = S.origin, d = S.dest;
+  if (o && d) return null;
+  const one = o || d;
+  if (!one || !isNet(one) || !gateUi.isGateNode(one)) return null;
+  if (S.via && S.via.length) return null;
+  return { level: 0, node: one, gateOnly: true };
+}
 function journeyPlanFallback() {
+  const sg = singleGateFallback();
+  if (sg) return sg;
   if (journeyActive() || !net.index || !S.jroute || S.jroute.status !== 'none') return null;
   if (S.route && S.route.ok) return null;
   for (const x of [S.dest, S.origin]) {
-    if (!isNet(x)) continue;
+    if (!isNet(x) || gateUi.isGateNode(x)) continue;
     if (x.sheet == null) continue;
-    const jp = journey.journeyPoint(net.index, x);
-    let level = jp && jp.level != null ? jp.level : null;
-    if (level == null) level = Number(x.sheet);
+    let level = null;
+    if (x.floorOnly) {
+      // ориентир этажа: только реально существующий лист этажа (525к → 224, 306ю → 120), без координаты и journeyPoint
+      level = floorOnlySheetLevel(x);
+    } else {
+      const jp = journey.journeyPoint(net.index, x);
+      level = jp && jp.level != null ? jp.level : null;
+      if (level == null) level = Number(x.sheet);
+    }
     if (level == null) continue;
     if (level === 0 || atlas.byLevel.has(level) || composites.byId.has(level)) return { level, node: x };
   }
   return null;
+}
+/** Состояние карточки КПП для текущего маршрута (null — карточку не показываем). */
+function gateUiState() {
+  const o = toNetNode(S.origin), d = toNetNode(S.dest);
+  if (!o && !d) return null;
+  if (!o || !d) {
+    // Одна явная проходная без второй точки — та же статичная строка с ориентиром, без списка
+    const one = o || d;
+    if (!isNet(one) || !gateUi.isGateNode(one)) return null;
+    return { kind: 'explicit', gateId: one.id, side: 'in', title: gateUi.gateTitle(one), landmark: gateUi.gateLandmark(one) };
+  }
+  const oGate = isNet(o) && gateUi.isGateNode(o);
+  const dGate = isNet(d) && gateUi.isGateNode(d);
+  if (oGate || dGate) {
+    // Явная проходная как начало или конец — та же строка с ориентиром, без списка.
+    const gate = dGate ? d : o;
+    const other = dGate ? o : d;
+    // Если вторая точка ещё не выбрана, старт/финиш у КПП трактуем как вход в ГУК (не «выход»)
+    const side = dGate
+      ? (gateUi.nodeInGukComplex(other) ? 'out' : 'in')
+      : (other ? (gateUi.nodeInGukComplex(other) ? 'in' : 'out') : 'in');
+    return { kind: 'explicit', gateId: gate.id, side, title: gateUi.gateTitle(gate), landmark: gateUi.gateLandmark(gate) };
+  }
+  if (!S.jroute || S.jroute.status === 'same') return null;
+  const side = gateUi.gateSideFor({ origin: o, dest: d });
+  if (!side) return null; // внутренний маршрут по ГУК или маршрут без ГУК — КПП не подставляем
+  const jr = S.jroute;
+  const gateIds = Array.isArray(jr.gateIds) ? jr.gateIds.filter((g) => gateUi.isGateId(g)) : [];
+  const explicit = gateUi.normalizeGateId(S.gateId);
+  const autoId = gateIds[0] || null;
+  // Если явно выбранный КПП не дал пути, journey.js подставил другой и вернул его в gateIds[0]:
+  // показываем фактический КПП (пометка о замене есть в сообщении маршрута), а не переназначенный втихую.
+  const fellBack = !!(explicit && autoId && autoId !== explicit);
+  const shownId = fellBack ? autoId : (explicit || autoId);
+  if (!shownId) return null;
+  return { kind: 'select', side, selectedId: shownId, autoId: shownId, isAuto: !explicit || fellBack };
+}
+function renderGate() {
+  const slot = ui.gateSlot;
+  if (!slot) return;
+  const gs = gateUiState();
+  if (!gs) {
+    S.gateOpen = false;
+    if (slot.innerHTML) slot.innerHTML = '';
+    slot.hidden = true;
+    return;
+  }
+  slot.hidden = false;
+  const sideText = gateUi.GATE_SIDE_TEXT[gs.side] || '';
+  if (gs.kind === 'explicit') {
+    S.gateOpen = false;
+    slot.innerHTML = `<div class="gate-card is-static">
+      <div class="gate-row">
+        <span class="gate-ico" aria-hidden="true">${icon('door', '', 20)}</span>
+        <span class="gate-main">
+          <span class="gate-kicker">${esc(sideText)}</span>
+          <span class="gate-title">${esc(gs.title)}</span>
+          <span class="gate-sub">${esc(gs.landmark || '')}</span>
+        </span>
+      </div>
+    </div>`;
+    return;
+  }
+  const meta = gateUi.gateMeta(gs.selectedId);
+  const open = !!S.gateOpen;
+  const options = [
+    { id: '', title: 'Автовыбор', sub: 'Подберём удобный вход по маршруту' },
+    ...gateUi.GATE_IDS.map((id) => { const m = gateUi.gateMeta(id); return { id, title: m.title, sub: m.landmark }; }),
+  ];
+  slot.innerHTML = `<div class="gate-card${open ? ' is-open' : ''}">
+    <button class="gate-row" type="button" id="gate-toggle" aria-expanded="${open}" aria-controls="gate-list" aria-label="${esc(`${sideText}: ${meta.title}. Изменить КПП`)}">
+      <span class="gate-ico" aria-hidden="true">${icon('door', '', 20)}</span>
+      <span class="gate-main">
+        <span class="gate-kicker">${esc(sideText)}</span>
+        <span class="gate-title">${esc(meta.title)}</span>
+      </span>
+      <span class="gate-chev" aria-hidden="true">${icon('chevronDown', '', 18)}</span>
+    </button>
+    <div class="gate-list-wrap" id="gate-list" role="radiogroup" aria-label="Проходная в ГУК"${open ? '' : ' inert'} aria-hidden="${open ? 'false' : 'true'}">
+      <div class="gate-list-inner"><div class="gate-list">
+        ${options.map((o) => {
+          const checked = gs.isAuto ? o.id === '' : o.id === gs.selectedId;
+          return `<label class="gate-opt${checked ? ' is-checked' : ''}">
+            <input class="gate-radio" type="radio" name="gate-choice" value="${esc(o.id)}"${checked ? ' checked' : ''}>
+            <span class="gate-radio-dot" aria-hidden="true"></span>
+            <span class="gate-opt-body"><span class="gate-opt-title">${esc(o.title)}</span>${o.sub ? `<span class="gate-opt-sub">${esc(o.sub)}</span>` : ''}</span>
+          </label>`;
+        }).join('')}
+      </div></div>
+    </div>
+  </div>`;
+}
+/** Раскрытый список КПП прокручиваем внутри листа к первой строке выбора: №2 и Портал не прячутся под CTA. */
+function revealGateList() {
+  const body = $('#panel-body');
+  const card = ui.gateSlot && ui.gateSlot.querySelector('.gate-card');
+  if (!body || !card) return;
+  const opts = Array.from(card.querySelectorAll('.gate-opt'));
+  if (!opts.length) return;
+  const br = body.getBoundingClientRect();
+  const first = opts[0].getBoundingClientRect();
+  const last = opts[opts.length - 1].getBoundingClientRect();
+  const pad = 8;
+  const listH = last.bottom - first.top;
+  const visibleH = br.height - pad * 2;
+  const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
+  // A — первая строка выбора у верха видимой области; B — последняя строка у низа (над CTA)
+  const A = body.scrollTop + (first.top - br.top) - pad;
+  const B = body.scrollTop + (last.bottom - (br.bottom - pad));
+  let target = listH <= visibleH ? Math.max(A, B) : A;
+  target = Math.max(0, Math.min(maxScroll, target));
+  if (Math.abs(target - body.scrollTop) > 1) {
+    try { body.scrollTo({ top: target, behavior: reducedMotion() ? 'auto' : 'smooth' }); }
+    catch (e) { body.scrollTop = target; }
+  }
+}
+/** Фокус на актуальную кнопку ведения (Дальше → Завершить → Начать маршрут), не на body. */
+function focusGuidance() {
+  for (const sel of ['#btn-next', '#btn-finish', '#btn-start', '#btn-prev']) {
+    const el = $(sel);
+    if (!el || el.disabled) continue;
+    if (!el.getClientRects().length) continue;
+    try { el.focus({ preventScroll: true }); } catch (e) { try { el.focus(); } catch (e2) { /* ignore */ } }
+    return;
+  }
+}
+function applyGateChoice(rawValue) {
+  const val = gateUi.normalizeGateId(rawValue);
+  S.gateId = val || null;
+  S.gateOpen = false;
+  recompute({ keepStep: false });
+  renderAll();
+  syncScene({ route: true });
+  updateUrl();
+  const btn = $('#gate-toggle');
+  if (btn) btn.focus({ preventScroll: true });
 }
 function journeyStageActive() { return journeyActive() || !!journeyPlanFallback(); }
 function activeSteps() {
@@ -734,6 +1220,47 @@ function journeyView() {
   if (level == null) { const f = steps.find(valid); level = f ? f.level : 0; }
   return { level, activeStep: i };
 }
+let gateMarkerRaf = 0;
+function ensureSingleGateMarker() {
+  if (!ui.journeyRoot) return null;
+  let el = document.getElementById('gate-single-marker');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'gate-single-marker';
+    el.className = 'gate-single-marker';
+    el.hidden = true;
+    ui.journeyRoot.appendChild(el);
+  }
+  return el;
+}
+/** Одиночная визуальная метка выбранного КПП на улице/дворе (level 0), без шагов маршрута. */
+function updateSingleGateMarker() {
+  const el = ensureSingleGateMarker();
+  if (!el) return;
+  const fb = S.mode === 'route' && !journeyActive() ? singleGateFallback() : null;
+  if (!fb || !journeyMap || typeof journeyMap.getState !== 'function') { el.hidden = true; return; }
+  const st = journeyMap.getState();
+  if (!st || st.level !== 0) { el.hidden = true; return; }
+  const node = fb.node;
+  const jp = journey.journeyPoint(net.index, node);
+  const pt = jp && Array.isArray(jp.point) ? jp.point : node.point;
+  if (!pt || !Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) { el.hidden = true; return; }
+  const meta = gateUi.gateMeta(node.id);
+  const title = meta ? meta.title : gateUi.gateTitle(node);
+  el.hidden = false;
+  el.dataset.gate = node.id;
+  el.style.left = `${(st.tx + pt[0] * st.k).toFixed(1)}px`;
+  el.style.top = `${(st.ty + pt[1] * st.k).toFixed(1)}px`;
+  if (el.dataset.title !== title) {
+    el.dataset.title = title;
+    el.innerHTML = `<span class="gsm-label">${esc(title)}</span><span class="gsm-pin">${icon('door', '', 18)}</span>`;
+  }
+}
+function scheduleSingleGateMarker() {
+  if (gateMarkerRaf) return;
+  const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+  gateMarkerRaf = raf(() => { gateMarkerRaf = 0; updateSingleGateMarker(); });
+}
 async function ensureJourneyMap() {
   if (journeyMap) return journeyMap;
   if (journeyMapLoading) return journeyMapLoading;
@@ -743,8 +1270,9 @@ async function ensureJourneyMap() {
       journeyMap = mod.mountJourneyMap(ui.journeyRoot, {
         atlas: { index: atlas.index }, composites, siteData, osmData, campusScene, reducedMotion,
         labelFor: (id) => { const n = net.index && net.index.byId.get(id); return n ? refLabel(n) : ''; },
-        onPanZoom: () => {},
+        onPanZoom: () => scheduleSingleGateMarker(),
       });
+      ensureSingleGateMarker();
       if (journeyMap && typeof journeyMap.setInsets === 'function') {
         try { journeyMap.setInsets(sceneInsets()); } catch (e) { /* ignore */ }
       }
@@ -775,10 +1303,13 @@ function syncScene(focus, { instant = false } = {}) {
       try {
         jm.show({ level, steps: act ? S.jroute.steps : [], activeStep: act ? S.activeStep : -1, mode: S.mapMode });
       } catch (e) { console.warn('journey map show:', e); }
+      updateSingleGateMarker();
+      scheduleSingleGateMarker();
     });
     return;
   }
   setJourneyVisible(false);
+  updateSingleGateMarker();
   if (!scene) return;
   try {
     if (sceneModeApplied !== S.mapMode) { scene.setMode(S.mapMode); sceneModeApplied = S.mapMode; }
@@ -848,8 +1379,10 @@ function handleRoomClick(roomId) {
   if (S.mode !== 'route' || journeyActive()) return;
   const entry = core.entryById(plan, roomId);
   if (!entry) return;
+  clearToast();
   if (S.dest && S.dest.id === entry.id) { showToast(`«${entry.short}» уже выбран как «Куда»`); return; }
   S.dest = entry;
+  S.destPicked = true;
   S.toText = entry.number || entry.short;
   S.toNotice = entry.routable ? null : { kind: 'unroutable', entry };
   closeListbox();
@@ -901,12 +1434,46 @@ function entrySubtitle(e) {
   return parts.join(' · ');
 }
 
+/** Список подсказок не обрезается прокручиваемой частью листа: фиксируем его под полями,
+ *  ограничивая высоту доступным местом до низа листа/окна (все адреса КПП видны сразу). */
+function positionListbox() {
+  const box = ui.listbox;
+  if (!box || box.hidden) return;
+  const od = box.closest('.od');
+  if (!od) return;
+  const r = od.getBoundingClientRect();
+  const panel = ui.panel ? ui.panel.getBoundingClientRect() : null;
+  const mobile = isMobile();
+  const top = Math.round(r.bottom + 6);
+  const bottomLimit = mobile && panel && panel.height
+    ? Math.min(window.innerHeight - 8, panel.bottom - 6)
+    : window.innerHeight - 16;
+  const maxH = Math.max(120, Math.round(bottomLimit - top));
+  box.style.position = 'fixed';
+  box.style.left = `${Math.round(r.left)}px`;
+  box.style.right = 'auto';
+  box.style.width = `${Math.round(r.width)}px`;
+  box.style.top = `${top}px`;
+  box.style.maxHeight = `${Math.min(mobile ? Math.round(window.innerHeight * 0.62) : 360, maxH)}px`;
+}
+function resetListboxPosition() {
+  const box = ui.listbox;
+  if (!box) return;
+  box.style.position = '';
+  box.style.left = '';
+  box.style.right = '';
+  box.style.width = '';
+  box.style.top = '';
+  box.style.maxHeight = '';
+}
+
 function renderListbox() {
   const box = ui.listbox;
   const lb = S.lb;
   if (!lb) {
     box.hidden = true;
     box.innerHTML = '';
+    resetListboxPosition();
     ui.inputFrom.setAttribute('aria-expanded', 'false');
     ui.inputTo.setAttribute('aria-expanded', 'false');
     return;
@@ -921,7 +1488,7 @@ function renderListbox() {
       if (it.type === 'net') {
         const n = it.node;
         return `<li class="lb-item${act}" role="option" aria-selected="${i === lb.active}" data-idx="${i}" data-kind="net">
-          <span class="lb-ico${lb.side === 'to' ? ' is-dest' : ''}">${icon(n.kind === 'building' ? 'building' : n.kind === 'poi' ? 'star' : 'door', '', 16)}</span>
+          <span class="lb-ico${lb.side === 'to' ? ' is-dest' : ''}${gateUi.isGateNode(n) ? ' is-gate' : ''}">${icon(gateUi.isGateNode(n) ? 'door' : n.kind === 'building' ? 'building' : n.kind === 'poi' ? 'star' : 'door', '', 16)}</span>
           <span class="lb-body"><span class="lb-main"><b>${esc(refLabel(n))}</b>${netBadges(n)}</span><span class="lb-sub">${esc(netAddress(n))}</span></span>
         </li>`;
       }
@@ -947,18 +1514,21 @@ function renderListbox() {
     }).join('');
   }
   box.hidden = false;
+  positionListbox();
   const actEl = box.querySelector('.is-active');
   if (actEl && actEl.scrollIntoView) actEl.scrollIntoView({ block: 'nearest' });
 }
 
 function chooseItem(idx) {
   if (!S.lb || idx < 0 || idx >= S.lb.items.length) return;
+  clearToast();
   const side = S.lb.side;
   const item = S.lb.items[idx];
   const input = listboxInput(side);
   if (side === 'via') {
     if (item.type === 'net') {
       const n = item.node;
+      if (n.uncertain) { showToast('Номер не подтверждён'); return; }
       if (S.via.length >= 3) showToast('Можно добавить не больше трёх остановок «Через»');
       else if (S.via.some((v) => v.id === n.id)) showToast('Эта остановка уже добавлена');
       else S.via.push(n);
@@ -979,6 +1549,8 @@ function chooseItem(idx) {
   }
   if (item.type === 'net') {
     const n = item.node;
+    if (n.uncertain) { showToast('Номер не подтверждён'); return; }
+    if (gateUi.isGateNode(n)) S.gateId = null; // явная проходная как конец маршрута
     if (side === 'from') { S.origin = n; S.fromText = refLabel(n); S.fromNotice = null; }
     else { S.dest = n; S.toText = refLabel(n); S.toNotice = null; }
   } else if (item.type === 'entry') {
@@ -993,6 +1565,7 @@ function chooseItem(idx) {
   }
   S.lb = null;
   if (input) input.blur();
+  if (side === 'to') S.destPicked = !!(S.dest && S.dest.id != null);
   recompute({ keepStep: false });
   renderAll();
   syncScene({ route: true });
@@ -1026,32 +1599,95 @@ function renderChrome() {
   const ja = S.mode === 'route' && journeyStageActive();
   if (ui.journeyRoot) ui.journeyRoot.hidden = !ja;
   if (ui.sceneRoot) ui.sceneRoot.style.visibility = ja ? 'hidden' : '';
+  if (S.mode !== 'route') updateSheetSpace();
   applyCampusLayers();
 }
 
+/** Текущий шаг для свёрнутого листа: номер/всего + текст действия (заголовок и деталь). */
+function currentStepInfo() {
+  if (S.activeStep < 0) return null;
+  const steps = activeSteps();
+  if (!steps.length || S.activeStep >= steps.length) return null;
+  const st = steps[S.activeStep] || {};
+  const title = String(st.title || st.text || '').trim();
+  let detail = String(st.detail || st.landmark || '').trim();
+  // Дубли формата «A» → «B» после полного самодостаточного title не выводим в мобильном листе
+  if (detail && /«[^»]*»\s*→\s*«[^»]*»/.test(detail)) detail = '';
+  return { idx: S.activeStep, total: steps.length, title, detail };
+}
+/** Строка КПП для свёрнутого листа: «Вход: Портал · набережная Яузы» / «Выход: КПП № 2 · …». */
+function sheetGateLine() {
+  const gs = gateUiState();
+  if (!gs) return '';
+  const sideWord = gs.side === 'out' ? 'Выход' : 'Вход';
+  const meta = gs.kind === 'explicit' ? null : gateUi.gateMeta(gs.selectedId);
+  const title = gs.kind === 'explicit' ? gs.title : (meta ? meta.title : '');
+  return title ? `${sideWord}: ${title}` : '';
+}
+/** На мобильном карта заканчивается выше нижнего листа: высота листа меняется — пины и стрелки не прячутся. */
+function updateSheetSpace() {
+  if (!ui.app) return;
+  if (!isMobile() || S.mode !== 'route') { ui.app.style.removeProperty('--sheet-space'); return; }
+  if (S.sheet !== 'collapsed') { ui.app.style.setProperty('--sheet-space', '128px'); return; }
+  const h = Math.round((ui.panel && ui.panel.getBoundingClientRect().height) || 0);
+  ui.app.style.setProperty('--sheet-space', `${Math.max(128, h + 8 + 12)}px`);
+}
 function renderSheet() {
   ui.app.dataset.sheet = isMobile() ? S.sheet : 'expanded';
   const st = $('#sheet-toggle');
-  st.setAttribute('aria-expanded', String(S.sheet === 'expanded'));
+  if (st) st.setAttribute('aria-expanded', String(S.sheet === 'expanded'));
+  const routeEl = $('#sheet-route'), gateEl = $('#sheet-gate'), stepEl = $('#sheet-step'), subEl = $('#sheet-sub');
   const o = S.origin, d = S.dest;
-  const routeTxt = (o || d) ? `${o ? refLabel(o) : '…'} → ${d ? refLabel(d) : '…'}`
-    : (S.fromNotice || S.toNotice ? 'Нет плана этажа' : 'Выберите маршрут');
-  $('#sheet-route').textContent = routeTxt;
-  if (hasActiveRoute()) {
-    const n = routeStepCount();
-    let f = '';
-    if (journeyActive()) {
-      const lv = [...new Set(S.jroute.steps.map((st) => st.level).filter((l) => l != null))];
-      f = lv.length === 1 ? levelTitle(lv[0]) : (lv.length > 1 ? `${lv.length} лист.` : '');
+  const stepInfo = currentStepInfo();
+  if (routeEl) {
+    if (stepInfo) {
+      routeEl.textContent = `Шаг ${stepInfo.idx + 1} из ${stepInfo.total}`;
+      routeEl.classList.add('is-step');
     } else {
-      f = S.route.floors.length === 1 ? `${S.route.floors[0]} этаж` : S.route.floors.join('→') + ' эт.';
+      const routeTxt = (o || d) ? `${o ? refLabel(o) : '…'} → ${d ? refLabel(d) : '…'}`
+        : (S.fromNotice || S.toNotice ? 'Нет плана этажа' : 'Выберите маршрут');
+      routeEl.textContent = routeTxt;
+      routeEl.classList.remove('is-step');
     }
-    $('#sheet-sub').textContent = `${f ? f + ' · ' : ''}${n} ${plural(n, ['шаг', 'шага', 'шагов'])}`;
-  } else if (S.fromNotice || S.toNotice) {
-    $('#sheet-sub').textContent = 'без маршрута';
-  } else {
-    $('#sheet-sub').textContent = 'выберите точки';
   }
+  if (stepEl) {
+    if (stepInfo) {
+      stepEl.hidden = false;
+      stepEl.textContent = '';
+      const t = document.createElement('span');
+      t.className = 'st-step-title';
+      // Точку добавляем только перед продолжением с заглавной; «от …» со строчной — без точки
+      const needDot = !!(stepInfo.detail && !/[.!?…]$/.test(stepInfo.title) && /^[A-ZА-ЯЁ0-9«"(]/.test(stepInfo.detail));
+      t.textContent = stepInfo.title + (needDot ? '.' : '');
+      stepEl.appendChild(t);
+      if (stepInfo.detail) {
+        stepEl.appendChild(document.createTextNode(' '));
+        const dd = document.createElement('span');
+        dd.className = 'st-step-detail';
+        dd.textContent = stepInfo.detail;
+        stepEl.appendChild(dd);
+      }
+    } else { stepEl.hidden = true; stepEl.textContent = ''; }
+  }
+  if (gateEl) {
+    const gl = stepInfo ? '' : sheetGateLine();
+    if (gl) { gateEl.hidden = false; gateEl.textContent = gl; } else { gateEl.hidden = true; gateEl.textContent = ''; }
+  }
+  if (subEl) {
+    if (stepInfo) subEl.textContent = '';
+    else if (hasActiveRoute()) {
+      const n = routeStepCount();
+      subEl.textContent = `${n} ${plural(n, ['шаг', 'шага', 'шагов'])}`;
+    } else if (S.fromNotice || S.toNotice) subEl.textContent = 'без маршрута';
+    else subEl.textContent = 'выберите точки';
+  }
+  updateSheetSpace();
+  const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+  raf(() => {
+    updateSheetSpace();
+    if (journeyMap && journeyStageActive()) { try { journeyMap.resize(); } catch (e) { /* ignore */ } }
+    updateSingleGateMarker();
+  });
 }
 
 function plural(n, forms) {
@@ -1092,6 +1728,7 @@ function renderPanel() {
   setInput(ui.inputTo, S.toText);
   renderVia();
   renderRouteOpts();
+  renderGate();
   $$('.field-clear').forEach((b) => {
     const side = b.dataset.side;
     const has = side === 'from' ? !!(S.fromText || S.origin || S.fromNotice) : !!(S.toText || S.dest || S.toNotice);
@@ -1187,7 +1824,7 @@ function renderSummary() {
   ui.summarySlot.innerHTML = `<div class="summary"><div class="summary-main is-muted">${esc(text)}</div></div>${planBadgesHtml()}${planButtonsHtml()}`;
 }
 
-const JSTEP_ICON = { walk: 'walk', street: 'walk', stairs: 'stairs-up', lift: 'navigation', exit: 'external', guide: 'info', gap: 'info', stop: 'pin' };
+const JSTEP_ICON = { walk: 'walk', street: 'walk', yard: 'walk', gate: 'door', stairs: 'stairs-up', lift: 'navigation', exit: 'external', guide: 'info', gap: 'info', stop: 'pin' };
 
 function renderSteps() {
   if (journeyActive()) {
@@ -1239,8 +1876,7 @@ function renderActions() {
 function renderSaveButton() {
   const btn = ui.btnSave;
   const ref = favRef();
-  const sameFav = (f) => !!ref && f.from === ref.from && f.to === ref.to && JSON.stringify(f.via || []) === JSON.stringify(ref.via || []);
-  const saved = !!ref && S.favs.some(sameFav);
+  const saved = !!ref && S.favs.some((f) => sameFavAs(f, ref));
   btn.disabled = !hasActiveRoute();
   btn.setAttribute('aria-pressed', String(saved));
   btn.title = saved ? 'Убрать из избранного' : 'Сохранить маршрут в избранное';
@@ -1292,24 +1928,32 @@ function renderControls() {
 
 function favRef() {
   if (!S.origin || !S.dest) return null;
-  return { from: refForUrl(S.origin), to: refForUrl(S.dest), via: S.via.map(refForUrl) };
+  return {
+    from: refForUrl(S.origin), to: refForUrl(S.dest), via: S.via.map(refForUrl),
+    gate: gateUi.normalizeGateId(S.gateId) || null,
+  };
+}
+function sameFavAs(f, ref) {
+  return !!f && !!ref && f.from === ref.from && f.to === ref.to
+    && JSON.stringify(f.via || []) === JSON.stringify(ref.via || [])
+    && (gateUi.normalizeGateId(f.gate) || null) === (gateUi.normalizeGateId(ref.gate) || null);
 }
 
 function toggleFav() {
   if (!hasActiveRoute()) return;
   const ref = favRef();
   if (!ref) return;
-  const sameFav = (f) => f.from === ref.from && f.to === ref.to && JSON.stringify(f.via || []) === JSON.stringify(ref.via || []);
-  const idx = S.favs.findIndex(sameFav);
+  const idx = S.favs.findIndex((f) => sameFavAs(f, ref));
   if (idx >= 0) {
     S.favs.splice(idx, 1);
     showToast('Маршрут убран из избранного');
   } else {
     const n = routeStepCount();
+    const gateNote = ref.gate ? ` · ${gateUi.gateTitle(ref.gate)}` : '';
     const sub = journeyActive()
-      ? `${n} ${plural(n, ['шаг', 'шага', 'шагов'])}${S.jroute.status === 'partial' ? ' · не полностью размечен' : ''}${S.via.length ? ' · через ' + S.via.map(refLabel).join(', ') : ''}`
-      : core.routeSummary(S.route, plan);
-    S.favs.unshift({ from: ref.from, to: ref.to, via: ref.via, label: `${refLabel(S.origin)} → ${refLabel(S.dest)}`, sub, ts: Date.now() });
+      ? `${n} ${plural(n, ['шаг', 'шага', 'шагов'])}${S.jroute.status === 'partial' ? ' · не полностью размечен' : ''}${S.via.length ? ' · через ' + S.via.map(refLabel).join(', ') : ''}${gateNote}`
+      : `${core.routeSummary(S.route, plan)}${gateNote}`;
+    S.favs.unshift({ from: ref.from, to: ref.to, via: ref.via, gate: ref.gate, label: `${refLabel(S.origin)} → ${refLabel(S.dest)}`, sub, ts: Date.now() });
     showToast('Маршрут сохранён в избранном');
   }
   saveFavs();
@@ -1338,6 +1982,11 @@ function openFavorite(i) {
     const r = resolveRouteInput(str);
     if (r && r.entry && isNet(r.entry) && S.via.length < 3 && !S.via.some((v) => v.id === r.entry.id)) S.via.push(r.entry);
   });
+  // выбранный КПП хранится в избранном; у явной проходной в концах маршрута список КПП не нужен
+  S.gateId = gateUi.normalizeGateId(f.gate);
+  if ([S.origin, S.dest].some((x) => isNet(x) && gateUi.isGateNode(x))) S.gateId = null;
+  S.gateOpen = false;
+  S.destPicked = !!(S.dest && S.dest.id != null && (isNet(S.dest) ? !(S.dest.uncertain || S.dest.floorOnly) : S.dest.routable !== false));
   closePopovers();
   if (S.mode !== 'route') switchMode('route');
   recompute({ keepStep: false });
@@ -1351,6 +2000,14 @@ function openFavorite(i) {
 /* ------------------------------------------------------------------ */
 
 function normLite(s) { return String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^a-zа-я0-9]+/g, ' ').trim(); }
+
+/** Ключ выбора на картах (2D/3D): сборный ГУК → group:guk, остальные с посадкой → ключ корпуса. */
+function mapSelectionKey(it) {
+  if (!it) return null;
+  if (it.key === 'guk3' || (it.composite && it.group === 'guk')) return 'group:guk';
+  if (it.site) return it.key;
+  return null;
+}
 
 function buildCatalog() {
   const items = [];
@@ -1374,15 +2031,19 @@ function buildCatalog() {
     const blockFull = ab ? String(ab.block || '').trim() : '';
     const blockCode = blockFull ? blockFull.split(/[\s,]+/)[0] : (b.code || b.key);
     const letter = (blockCode[0] || '').toUpperCase();
-    const isGuk = b.group === 'guk' || b.group === 'e1' || /^A1\b/i.test(blockFull) || GUK_ORDER.includes(b.atlasId);
-    const isUlk = !isGuk && (b.atlasId === 20 || /^E1\b/i.test(blockFull));
+    const aid = Number(b.atlasId);
+    // Комплекс ГУК — только 15/17/19/21/22; Сварочный (5), ИБМ (8) и другие не маркируем как ГУК.
+    const isGuk = GUK_COMPLEX_IDS.has(aid) || b.group === 'guk';
+    const isUlk = !isGuk && (aid === 20 || /^E1\b/i.test(blockFull));
     const cluster = isGuk ? 'guk' : isUlk ? 'ulk' : (['A', 'B', 'C', 'D', 'E', 'F', 'G'].includes(letter) ? letter : (b.cluster || 'atlas'));
-    const siteCode = isGuk ? 'ГУК' : isUlk ? 'УЛК' : blockCode;
-    const rank = isGuk ? GUK_ORDER.indexOf(b.atlasId) : (b.atlasId || 999);
+    const lksCode = LKS_BUILDING_CODES[aid] || '';
+    const siteCode = isGuk ? 'ГУК' : (lksCode || (isUlk ? 'УЛК' : blockCode));
+    const disp = BUILDING_DISPLAY[aid] || null;
+    const rank = isGuk ? GUK_ORDER.indexOf(aid) : (aid || 999);
     items.push({
-      key: String(b.key), code: b.code || siteCode, block: blockFull || b.block || b.key,
-      name: Number(b.atlasId) === 17 ? 'Клубный корпус · Дом физики' : b.name,
-      full: Number(b.atlasId) === 17 ? 'Клубный корпус · Дом физики' : ((ab && ab.name) || b.full || b.name), cluster, rank,
+      key: String(b.key), code: b.code || siteCode, block: cleanBlockLabel(blockFull || b.block || b.key, isGuk || isUlk),
+      name: aid === 17 ? 'Клубный корпус · Дом физики' : (disp && disp.name ? disp.name : b.name),
+      full: aid === 17 ? 'Клубный корпус · Дом физики' : (disp && disp.full ? disp.full : ((ab && ab.name) || b.full || b.name)), cluster, rank,
       group: isGuk ? 'guk' : (isUlk ? 'ulk' : null), site: b, atlas: ab || null, levels: ab ? ab.levels : [], unplaced: false,
       address: (ab && ab.address) || (b.addressConfirmed ? '' : ''), addressConfirmed: !!b.addressConfirmed,
       yandex: b.yandex || null, howTo: b.howTo || '', note: b.note || '', plan: b.plan || null,
@@ -1394,8 +2055,10 @@ function buildCatalog() {
     const blk = String(ab.block || '').trim();
     const bcode = blk ? blk.split(/[\s,]+/)[0] : `B${String(ab.id).padStart(2, '0')}`;
     const blett = (bcode[0] || '').toUpperCase();
+    const abIsGuk = GUK_COMPLEX_IDS.has(Number(ab.id));
+    const abCode = LKS_BUILDING_CODES[Number(ab.id)] || bcode;
     items.push({
-      key: `atlas:${ab.id}`, code: bcode, block: blk || bcode,
+      key: `atlas:${ab.id}`, code: abCode, block: cleanBlockLabel(blk || bcode, abIsGuk),
       name: Number(ab.id) === 17 ? 'Клубный корпус · Дом физики' : ab.name, full: Number(ab.id) === 17 ? 'Клубный корпус · Дом физики' : ab.name, cluster: archive ? null : (['A', 'B', 'C', 'D', 'E', 'F', 'G'].includes(blett) ? blett : 'atlas'), site: null, atlas: ab, levels: ab.levels, unplaced: !archive, archive,
       address: ab.address || '', addressConfirmed: false, yandex: null, howTo: '', note: '', plan: null,
     });
@@ -1405,15 +2068,19 @@ function buildCatalog() {
   atlas.byLevel = new Map();
   items.forEach((it) => it.levels.forEach((l) => atlas.byLevel.set(l.id, { item: it, level: l })));
   atlas.totalLevels = items.reduce((sum, it) => sum + it.levels.length, 0);
-  // Собранный ГУК · 3 секции (Высотка и оба крыла) — 5 композитных уровней (id 9101–9105)
+  // Единый Главный корпус: сборные этажи из composites.json (число частей — по факту, без «секций»)
   if (composites.list.length) {
+    const cname = compositeName();
+    const summary = compositeSummaryText();
     const levels = composites.list.map((c) => ({ id: c.id, label: String(c.floor), composite: true, w: c.w, h: c.h }));
     const item = {
-      key: 'guk3', code: 'ГУК', block: 'A1 ГУК', name: 'ГУК · 3 секции', full: 'Высотка и оба крыла · собранные листы',
-      cluster: 'guk', rank: -1, group: 'guk', site: null, atlas: { id: null, block: 'A1 ГУК', name: 'ГУК · 3 секции' },
+      key: 'guk3', code: 'ГУК', block: 'A1 ГУК', name: cname, full: 'Единый комплекс · собранные листы',
+      cluster: 'guk', rank: -1, group: 'guk', site: null, atlas: { id: null, block: 'A1 ГУК', name: cname },
       levels, unplaced: false, archive: false, composite: true,
       address: '', addressConfirmed: false, yandex: null, howTo: '',
-      note: 'Собранные листы трёх секций (Высотка и оба крыла). 4 этаж: 437 — слева от центральной части, 431а — справа. Дворец и клубный корпус в сборку не входят.',
+      note: summary
+        ? `Собрано по проверенной привязке: ${summary}. Состав каждого этажа — в карточке этажа.`
+        : 'Собранные листы комплекса. Состав каждого этажа — в карточке этажа.',
       plan: null,
     };
     items.unshift(item);
@@ -1486,12 +2153,14 @@ async function ensureCampus3D() {
     c3d = campus3dModule.createCampus3D(ui.campus3dRoot, {
       campus: campusData, site: siteData, osm: osmData, scene: campusScene, materialsBase: 'materials/', reducedMotion,
       onSelect: (key) => selectCampusBuilding(key, { fromMap: true }),
+      onGate: (id) => handleCampusGate(id),
       onViewChange: (v) => { S.campus.cam = { az: v.az, el: v.el, zoom: v.zoom, d: v.d }; scheduleUrl(); },
     });
     if (!c3d) { c3dFailed = true; return null; }
     c3d.setInsets(campusInsets());
     const c = S.campus;
-    if (c.buildingKey && atlas.byKey.get(c.buildingKey)?.site) c3d.setSelected(c.buildingKey);
+    const initKey = mapSelectionKey(c.buildingKey ? atlas.byKey.get(c.buildingKey) : null);
+    if (initKey) c3d.setSelected(initKey);
     const cam = c.cam;
     if (cam.az != null || cam.el != null || cam.zoom != null || cam.d != null) {
       c3d.setView({ az: cam.az != null ? cam.az : undefined, el: cam.el != null ? cam.el : undefined, zoom: cam.zoom != null ? cam.zoom : undefined, d: cam.d != null ? cam.d : undefined });
@@ -1519,6 +2188,7 @@ async function enterCampus({ initial = false, fromPop = false } = {}) {
   if (!campus) {
     campus = mountCampus(ui.campusRoot, { campus: campusData, site: siteData, osm: osmData, scene: campusScene }, {
       onSelect: (key) => selectCampusBuilding(key, { fromMap: true }),
+      onGate: (id) => handleCampusGate(id),
     });
   }
   applyCampusLayers();
@@ -1532,11 +2202,16 @@ async function enterCampus({ initial = false, fromPop = false } = {}) {
   if (use3d) {
     c3d.setInsets(campusInsets());
     c3d.resize();
-    const hasSite = c.buildingKey && atlas.byKey.get(c.buildingKey) && atlas.byKey.get(c.buildingKey).site;
-    c3d.setSelected(hasSite ? c.buildingKey : null);
+    const item = c.buildingKey ? atlas.byKey.get(c.buildingKey) : null;
+    const mapKey = mapSelectionKey(item);
+    c3d.setSelected(mapKey);
     const cam = c.cam;
     if (cam.az != null || cam.el != null || cam.zoom != null || cam.d != null) {
       c3d.setView({ az: cam.az != null ? cam.az : undefined, el: cam.el != null ? cam.el : undefined, zoom: cam.zoom != null ? cam.zoom : undefined, d: cam.d != null ? cam.d : undefined });
+    } else if (mapKey) {
+      // выбран ГУК (group:guk) или корпус — сразу фокус на нём, а не обзор/hero (иначе подписи КПП не видны)
+      c3d._navEntered = true;
+      c3d.focusBuilding(mapKey, { instant: initial });
     } else if (!c3d._navEntered) {
       c3d._navEntered = true;
       if (typeof c3d.heroView === 'function') c3d.heroView({ instant: true }); else c3d.overview({ instant: true });
@@ -1545,8 +2220,14 @@ async function enterCampus({ initial = false, fromPop = false } = {}) {
     campus.setInsets(campusInsets());
     campus.resize();
     const item = c.buildingKey ? atlas.byKey.get(c.buildingKey) : null;
-    const selKey = item && !item.archive && !item.unplaced ? item.key : null;
-    campus.overview(selKey);
+    const mapKey = mapSelectionKey(item);
+    if (mapKey === 'group:guk') {
+      campus.overview(null);
+      campus.selectBuilding('group:guk', { focus: true, animate: !initial });
+    } else {
+      const selKey = item && !item.archive && !item.unplaced && mapKey ? mapKey : null;
+      campus.overview(selKey);
+    }
   }
   renderCampusPanel();
   updateCampusControls();
@@ -1557,6 +2238,7 @@ async function switchMode(mode) {
   closePopovers();
   closeListbox();
   closeCampusListbox();
+  if (mode !== 'campus') clearFloorOnlyNote();
   S.mode = mode;
   S.sheet = 'collapsed';
   if (mode === 'campus') {
@@ -1574,34 +2256,44 @@ async function switchMode(mode) {
 }
 
 function selectCampusBuilding(key, { fromMap = false, focus = true } = {}) {
+  clearToast();
   campusActionSeq++;
   if (String(key).startsWith('group:')) {
     const g = String(key).slice(6).toLowerCase();
-    const cand = atlas.items.find((x) => (x.group && String(x.group).toLowerCase() === g) || (x.site && x.site.group && String(x.site.group).toLowerCase() === g));
-    if (!cand) return;
-    key = cand.key;
+    // Группа ГУК с карт ведёт строго на карточку сборного комплекса guk3, а не на первый корпус
+    if (g === 'guk' && atlas.byKey.has('guk3')) key = 'guk3';
+    else {
+      const cand = atlas.items.find((x) => x.group && String(x.group).toLowerCase() === g);
+      if (!cand) return;
+      key = cand.key;
+    }
   }
   const it = atlas.byKey.get(key);
   if (!it) return;
   if (S.campus.view === 'floor') closeFloor({ silent: true });
+  clearFloorOnlyNote();
   S.campus.buildingKey = key;
   S.campus.levelId = null;
   S.campus.view = 'map';
+  // новый выбор — камера следует за выбранным объектом (в т.ч. после переключения 2D/3D)
+  S.campus.cam = { az: null, el: null, zoom: null, d: null };
   campusNotice = null;
+  const mapKey = mapSelectionKey(it);
   applyCampusLayers();
   if (c3d && !ui.campus3dRoot.hidden) {
-    if (it.site) {
-      c3d.setSelected(key);
-      if (focus) c3d.focusBuilding(key, {});
+    if (mapKey) {
+      // Для guk3 (it.site == null) — штатные команды группы ГУК: подсветка, фокус и три таблички КПП
+      c3d.setSelected(mapKey);
+      if (focus) c3d.focusBuilding(mapKey, {});
     } else {
       c3d.setSelected(null);
       if (it.archive) showToast('Архив: здание снесено — на действующую карту не выносится');
       else showToast('Корпус есть в атласе этажей; посадка на 3D-карту ещё не передана');
     }
   } else if (campus && !ui.campusRoot.hidden) {
-    if (it.site) {
+    if (mapKey) {
       campus.overview(null);
-      campus.selectBuilding(key, { focus, animate: true });
+      campus.selectBuilding(mapKey, { focus, animate: true });
     }
   }
   renderCampusPanel();
@@ -1637,7 +2329,7 @@ function levelChips(it, activeId) {
   return `<div class="level-chips">${it.levels.map((l) => {
     const dup = counts[l.label] > 1;
     const active = activeId === l.id;
-    return `<button class="level-chip${active ? ' is-active' : ''}" type="button" data-level="${l.id}" aria-pressed="${active}" title="Уровень ${l.id}${it.atlas ? ' · корпус ' + esc(it.atlas.block) : ''}">${esc(l.label)}${dup ? ` <span class="lvl-id">${l.id}</span>` : ''}</button>`;
+    return `<button class="level-chip${active ? ' is-active' : ''}" type="button" data-level="${l.id}" aria-pressed="${active}" title="Уровень ${l.id}${it.block ? ' · корпус ' + esc(it.block) : ''}">${esc(l.label)}${dup ? ` <span class="lvl-id">${l.id}</span>` : ''}</button>`;
   }).join('')}</div>`;
 }
 
@@ -1662,14 +2354,19 @@ function campusCardHtml(it, { floorMode = false } = {}) {
     levelsBlock = `<div class="cc-note">Поэтажный план этого корпуса ещё не подключён к атласу.</div>`;
   }
   const how = it.howTo ? `<div class="cc-label">Как дойти</div><div class="cc-row">${icon('walk', '', 17)}<span>${esc(it.howTo)}</span></div>` : '';
-  return `<div class="campus-card${it.archive ? ' is-archive' : ''}">
+  // ГУК — единый комплекс: компактный блок «Входы» из трёх кнопок (выбор КПП как старта маршрута).
+  const gukEntrances = (it.composite || it.group === 'guk') && !floorMode
+    ? `<div class="cc-label">Входы</div><div class="level-chips gate-chips">${gateUi.GATE_IDS.map((g) => { const m = gateUi.gateMeta(g); return `<button class="level-chip gate-chip" type="button" data-gate="${esc(g)}" title="${esc(`${m.title} · ${m.landmark}`)}">${icon('door', '', 15)}${esc(m.short)}</button>`; }).join('')}</div>`
+    : '';
+  return `<div class="campus-card${it.archive ? ' is-archive' : ''}${it.composite ? ' is-composite' : ''}">
     <div class="cc-head"><span class="cc-code${it.archive ? ' is-archive' : ''}">${esc(it.code)}</span><div><div class="cc-title">${esc(it.name)}${it.archive ? ' <span class="lb-badge warn">Архив</span>' : ''}</div>${it.full && it.full !== it.name ? `<div class="cc-full">${esc(it.full)}</div>` : ''}</div></div>
     ${archiveNote}
     ${it.key === 'atlas:17' ? `<div class="cc-note">Между Северным крылом и Слободским дворцом. Ориентир на втором этаже — круглый холл рядом с 249.3–249.6.</div>` : ''}
-    ${it.archive ? '' : addr}
+    ${it.archive || it.composite ? '' : addr}
     ${it.archive ? '' : how}
+    ${gukEntrances}
     ${!floorMode ? levelsBlock : ''}
-    ${it.note && it.plan === 'guk' ? `<div class="cc-note">${esc(it.note)}</div>` : ''}
+    ${it.note && (it.plan === 'guk' || it.composite) ? `<div class="cc-note">${esc(it.note)}</div>` : ''}
     ${!floorMode ? `<div class="cc-actions">${routeBtn}${it.archive ? '' : `<button class="cc-btn soft" type="button" data-bld-route="from" data-bid-route="${esc(it.key)}">Отсюда</button><button class="cc-btn soft" type="button" data-bld-route="to" data-bid-route="${esc(it.key)}">Сюда</button>`}${it.archive ? '' : yandex}${it.plan === 'guk' ? official : ''}</div>` : ''}
   </div>`;
 }
@@ -1699,19 +2396,21 @@ function renderCampusPanel() {
     const sheetOf = composites.compBySheet.get(c.levelId);
     let compHtml = '';
     if (comp) {
-      const sheet = composites.sheets.find((x) => x.composite === comp.id);
-      if (sheet) {
-        const lab = (lid) => (atlas.byLevel.get(lid) && atlas.byLevel.get(lid).level.label) || String(lid);
-        compHtml = `<div class="cc-label">Секции · отдельные листы</div><div class="level-chips comp-chips">
-          <button class="level-chip is-active" type="button" aria-pressed="true" disabled>Этаж целиком · 3 секции</button>
-          <button class="level-chip" type="button" data-level="${sheet.south}">Южное крыло · ${esc(lab(sheet.south))}</button>
-          <button class="level-chip" type="button" data-level="${sheet.tower}">Высотка · ${esc(lab(sheet.tower))}</button>
-          <button class="level-chip" type="button" data-level="${sheet.north}">Северное крыло · ${esc(lab(sheet.north))}</button>
+      // «Весь этаж» + отдельные части из composites.json (число частей — по факту)
+      const parts = Array.isArray(comp.parts) ? comp.parts : [];
+      const lab = (lid) => (atlas.byLevel.get(lid) && atlas.byLevel.get(lid).level.label) || '';
+      compHtml = `<div class="cc-label">Части этажа · отдельные листы</div><div class="level-chips comp-chips">
+          <button class="level-chip is-active" type="button" aria-pressed="true" disabled>Весь этаж</button>
+          ${parts.map((p) => {
+            const t = partTitle(p);
+            const l = lab(p.level);
+            return `<button class="level-chip" type="button" data-level="${esc(String(p.level))}" title="Открыть отдельный лист: ${esc(t)}">${esc(t)}${l ? ` · ${esc(l)}` : ''}</button>`;
+          }).join('')}
         </div>
-        <div class="cc-note">Собрано по проверенной привязке 15 листов (3 секции × 5 этажей). Дворец и клубный корпус в сборку не входят.</div>`;
-      }
+        <div class="cc-note">${esc(compNote(comp))}</div>`;
     } else if (sheetOf && composites.byId.has(sheetOf.compositeId)) {
-      compHtml = `<div class="cc-label">Сборка</div><div class="level-chips comp-chips"><button class="level-chip" type="button" data-level="${sheetOf.compositeId}">Собрать весь этаж · 3 секции</button></div>`;
+      const ccomp = composites.byId.get(sheetOf.compositeId);
+      compHtml = `<div class="cc-label">Сборка</div><div class="level-chips comp-chips"><button class="level-chip" type="button" data-level="${sheetOf.compositeId}">Собрать весь этаж · ${esc(partsWord(compositePartCount(ccomp)))}</button></div>`;
     }
     const note4 = (comp && comp.floor === 4)
       ? `<div class="notice info comp-note" role="note"><span class="n-ic">${icon('info', '', 18)}</span><span><b>4 этаж</b><div class="n-note">437 — слева от центральной части, 431а — справа. 420 и 420ю не взаимозаменяемы. <button class="link-btn" type="button" data-open-route-420>Открыть маршрут 420 → 427ю</button></div></span></div>`
@@ -1730,7 +2429,7 @@ function renderCampusPanel() {
     }
     if (it) {
       html += `<div class="campus-card floor-card">
-        <div class="cc-head"><span class="cc-code${it.archive ? ' is-archive' : ''}">${esc(it.code)}</span><div><div class="cc-title">${esc(it.composite ? `${it.name.replace(/ · 3 секции$/, '')} · ${f.level ? f.level.label + ' этаж' : ''}` : (f.level ? `${f.level.label} · ${it.name}` : it.name))}${it.archive ? ' <span class="lb-badge warn">Архив</span>' : ''}</div>${it.full && it.full !== it.name ? `<div class="cc-full">${esc(it.full)}</div>` : ''}</div></div>
+        <div class="cc-head"><span class="cc-code${it.archive ? ' is-archive' : ''}">${esc(it.code)}</span><div><div class="cc-title">${esc(it.composite ? `Главный корпус · ${f.level ? (comp ? `${comp.floor} этаж` : f.level.label + ' этаж') : ''}` : (f.level ? `${f.level.label} · ${it.name}` : it.name))}${it.archive ? ' <span class="lb-badge warn">Архив</span>' : ''}</div>${it.composite && comp ? `<div class="cc-full">${esc(partsWordTitle(compositePartCount(comp)))} · собрано по проверенной привязке</div>` : (it.full && it.full !== it.name ? `<div class="cc-full">${esc(it.full)}</div>` : '')}</div></div>
         <div class="cc-label">Уровень · переключение</div>${levelChips(it, c.levelId)}
         ${compHtml}
         ${note4}
@@ -1802,7 +2501,7 @@ function catalogItemHtml(it) {
   const sub = [];
   if (it.key === 'atlas:17') sub.push('стр. 2 · Дом физики · часть ГУК');
   if (lv) sub.push(`${lv} ${plural(lv, ['уровень', 'уровня', 'уровней'])}`);
-  if (it.atlas && it.atlas.block && it.atlas.block !== it.code) sub.push(it.atlas.block);
+  if (it.block && it.block !== it.code) sub.push(it.block);
   if (!lv && it.unplaced) sub.push('в атласе этажей');
   if (it.archive) sub.push('архив · снесено');
   if (!lv && !it.unplaced && !it.archive && it.full && it.full !== it.name) sub.push(it.full);
@@ -1843,7 +2542,7 @@ function campusSearch(raw) {
   const qc = core.normCompact(q);
   const out = [];
   const rl = core.roomLike(q);
-  const netItems = () => (net.index ? journey.searchJourney(net.index, q, 8).map((n) => ({ type: 'net', node: n })) : []);
+  const netItems = () => searchNet(q, 8).map((n) => ({ type: 'net', node: n }));
   const netFloorLabel = (n) => {
     const found = atlas.byLevel.get(Number(n.sheet));
     return found ? String(found.level.label) : (n.floor != null ? String(n.floor) : '');
@@ -1854,7 +2553,7 @@ function campusSearch(raw) {
     const lab = normLite(entry.number || '');
     const bid = legacyWingBuilding(entry.wing);
     const fl = String(entry.floor != null ? entry.floor : '');
-    return nodes.some((n) => n.kind === 'room' && normLite(n.label || '') === lab
+    return nodes.some((n) => n.kind === 'room' && !n.uncertain && netNodeLabels(n).includes(lab)
       && (bid == null || Number(n.building) === bid) && (!fl || netFloorLabel(n) === fl));
   };
   if (rl) {
@@ -1918,7 +2617,7 @@ function renderCampusListbox() {
     const n = it.node;
     const act = idx === lb.active ? ' is-active' : '';
     html += `<li class="lb-item${act}" role="option" aria-selected="${idx === lb.active}" data-cidx="${idx}" data-kind="net">
-      <span class="lb-ico">${icon(n.kind === 'building' ? 'building' : n.kind === 'poi' ? 'star' : 'door', '', 16)}</span>
+      <span class="lb-ico${gateUi.isGateNode(n) ? ' is-gate' : ''}">${icon(gateUi.isGateNode(n) ? 'door' : n.kind === 'building' ? 'building' : n.kind === 'poi' ? 'star' : 'door', '', 16)}</span>
       <span class="lb-body"><span class="lb-main"><b>${esc(refLabel(n))}</b>${netBadges(n)}</span>
       <span class="lb-sub">${esc(netAddress(n))}</span></span></li>`;
     idx++;
@@ -1937,7 +2636,7 @@ function renderCampusListbox() {
       html += `<li class="lb-item${act}" role="option" aria-selected="${gi === lb.active}" data-cidx="${gi}" data-kind="building">
         <span class="lb-ico">${icon('building', '', 16)}</span>
         <span class="lb-body"><span class="lb-main"><b>${esc(x.code)}</b><span class="lb-soft">${esc(x.name)}</span>${badges.join('')}</span>
-        <span class="lb-sub">${esc([x.atlas ? x.atlas.block : '', x.address].filter(Boolean).join(' · ') || 'Кампус МГТУ')}</span></span></li>`;
+        <span class="lb-sub">${esc([x.block || '', x.address].filter(Boolean).join(' · ') || 'Кампус МГТУ')}</span></span></li>`;
     } else if (it.type === 'guk') {
       const e = it.entry;
       html += `<li class="lb-item${act}" role="option" aria-selected="${gi === lb.active}" data-cidx="${gi}" data-kind="guk">
@@ -1992,11 +2691,16 @@ function chooseCampusItem(idx) {
   const res = lb.res;
   const netItems = res.net || [];
   if (idx < 0) return;
+  clearToast();
   campusActionSeq++;
+  clearFloorOnlyNote();
   if (idx < netItems.length) {
     const n = netItems[idx].node;
     closeCampusListbox();
     ui.campusQ.blur();
+    if (n.uncertain) { showToast('Номер не подтверждён'); return; }
+    // КПП из поиска кампуса: сразу старт у выбранной проходной, финиш — в поле «Куда».
+    if (gateUi.isGateNode(n)) { handleCampusGate(n.id); return; }
     // В режиме «Кампус» сетевой номер/ориентир сразу открывает свой лист (фокус/подсветка номера, «Отсюда/Сюда»),
     // сетевое здание — карточку и выбор корпуса на карте; маршрут без просьбы не строится.
     if (n.kind === 'room' || n.kind === 'poi') { showNodeOnPlan(n.id); return; }
@@ -2009,6 +2713,7 @@ function chooseCampusItem(idx) {
     // прочие точки (входы/переходы): если есть лист — показать на плане, иначе оставить прежний путь выбора
     if (n.sheet != null && Number(n.sheet) !== 0 && atlas.byLevel.has(Number(n.sheet))) { showNodeOnPlan(n.id); return; }
     S.dest = n;
+    S.destPicked = true;
     S.toText = refLabel(n);
     S.toNotice = null;
     recompute({ keepStep: false });
@@ -2026,6 +2731,7 @@ function chooseCampusItem(idx) {
     } else if (it.type === 'guk') {
       const e = it.entry;
       S.dest = e;
+      S.destPicked = true;
       S.toText = e.number || e.short;
       S.toNotice = e.routable ? null : { kind: 'unroutable', entry: e };
       recompute({ keepStep: false });
@@ -2083,25 +2789,36 @@ function checkFullScan(levelId) {
 }
 
 /** Номера из размеченной сети для листа (координаты листа в px) — для подписей на этаже в 3D и 2D. */
+/** Номера/метки сети для листа: id, name=displayLabel||label (неуверенные — «?»), center, uncertain, inferred. */
 function netRoomsForSheet(sheetId) {
   if (!net.index) return [];
   const id = Number(sheetId);
   const out = [];
   for (const n of net.index.byId.values()) {
-    if (Number(n.sheet) !== id || !['room', 'poi'].includes(n.kind) || !n.label) continue;
+    if (Number(n.sheet) !== id || !['room', 'poi'].includes(n.kind)) continue;
+    if (n.floorOnly) continue; // ориентир этажа без точной координаты — точкой на плане не показываем
     const c = n.center || n.point;
     if (!Array.isArray(c) || !Number.isFinite(Number(c[0])) || !Number.isFinite(Number(c[1]))) continue;
-    out.push({ id: n.id, name: String(n.label), center: [Number(c[0]), Number(c[1])] });
+    const uncertain = !!n.uncertain;
+    const name = uncertain ? '?' : String(n.displayLabel || n.label || '').trim();
+    if (!name) continue;
+    out.push({ id: n.id, name, center: [Number(c[0]), Number(c[1])], uncertain, inferred: !!n.inferred });
   }
   return out;
 }
 /** «Отсюда» / «Сюда» с номера/корпуса: сначала настоящий граф сети, потом старая схема ГУК; без выдуманных маршрутов. */
 function applyRouteSide(side, entry) {
   if (!entry) return;
+  clearToast();
+  if (isNet(entry)) {
+    if (entry.uncertain) { showToast('Номер не подтверждён'); return; }
+    if (entry.floorOnly) { const p = floorOnlyPlaceText(entry); showToast(`«${refLabel(entry)}»${p ? ` — ${p}` : ''}. Точное место не подтверждено; маршрут к двери не ведётся.`); return; }
+    if (gateUi.isGateNode(entry)) S.gateId = null;
+  }
   const lab = refLabel(entry);
   const notice = isNet(entry) ? null : (entry.routable ? null : { kind: 'unroutable', entry });
   if (side === 'from') { S.origin = entry; S.fromText = lab; S.fromNotice = notice; }
-  else { S.dest = entry; S.toText = lab; S.toNotice = notice; }
+  else { S.dest = entry; S.destPicked = true; S.toText = lab; S.toNotice = notice; }
   recompute({ keepStep: false });
   if (S.mode !== 'route') switchMode('route');
   else { renderAll(); syncScene({ route: true }); updateUrl(); }
@@ -2114,12 +2831,14 @@ function routeForRoom(nodeId, side) {
     showToast('Эта точка не найдена в размеченных данных — маршрут не строится');
     return;
   }
+  if (node.uncertain) { showToast('Номер не подтверждён'); return; }
+  if (node.floorOnly) { const p = floorOnlyPlaceText(node); showToast(`«${refLabel(node)}»${p ? ` — ${p}` : ''}. Точное место не подтверждено; маршрут к двери не ведётся.`); return; }
   applyRouteSide(side, node);
 }
 
 function netBuildingNode(item) {
   if (!net.index || !item) return null;
-  const nodes = [...net.index.byId.values()];
+  const nodes = [...net.index.byId.values()].filter((n) => !n.uncertain && !n.floorOnly && !gateUi.isGateNode(n));
   const itemBid = item.atlas && item.atlas.id != null ? Number(item.atlas.id) : (item.site && item.site.atlasId != null ? Number(item.site.atlasId) : null);
   // Клубный корпус · Дом физики (17): только собственный узел, не подменять ГУК/Высоткой.
   if (itemBid === 17 || item.key === 'atlas:17') {
@@ -2127,7 +2846,7 @@ function netBuildingNode(item) {
     own.sort((a, b) => (a.kind === 'poi' ? 0 : 1) - (b.kind === 'poi' ? 0 : 1) || String(a.id).localeCompare(String(b.id)));
     return own[0] || null;
   }
-  const isGukGroup = !!(item.site && item.site.group === 'guk');
+  const isGukGroup = !!(item.composite || item.group === 'guk' || (item.site && item.site.group === 'guk'));
   const ids = new Set();
   if (item.atlas && item.atlas.id != null) ids.add(Number(item.atlas.id));
   if (item.site && item.site.atlasId != null) ids.add(Number(item.site.atlasId));
@@ -2146,11 +2865,11 @@ function netBuildingNode(item) {
     if (nb === itemBid) return true;
     return isGukGroup && [19, 21, 22].includes(itemBid) && nb === 19;
   };
-  const exact = bNodes.find((n) => fitsBuilding(n) && (normLite(n.label || '') === qn || (n.aliases || []).some((a) => normLite(a) === qn)));
+  const exact = bNodes.find((n) => fitsBuilding(n) && netNodeLabels(n).includes(qn));
   if (exact) return exact;
-  for (const n of journey.searchJourney(net.index, q, 8)) {
+  for (const n of searchNet(q, 8)) {
     if (!['building', 'poi'].includes(n.kind) || !fitsBuilding(n)) continue;
-    if ([n.label, ...(n.aliases || [])].map(normLite).includes(qn)) return n;
+    if (netNodeLabels(n).includes(qn)) return n;
   }
   return null;
 }
@@ -2163,6 +2882,49 @@ function routeForBuilding(key, side) {
   const e = core.resolveRef(item.name, plan, directory);
   if (e && e.entry && e.entry.routable) { applyRouteSide(side, e.entry); return; }
   showToast(`Корпус «${item.name}»: для маршрута пока нет размеченной точки`);
+}
+
+/** КПП из кампуса («Входы» или onGate(id) карты): старт у проходной, ранее выбранный действительный финиш сохраняем. */
+async function handleCampusGate(id) {
+  const gid = gateUi.normalizeGateId(id);
+  const node = gid && net.index ? net.index.byId.get(gid) : null;
+  if (!node) { showToast('Проходная пока не размечена в данных'); return; }
+  clearToast();
+  campusActionSeq++;
+  closeCampusListbox();
+  clearFloorOnlyNote();
+  const destOk = !!(S.dest && S.dest.id != null && (isNet(S.dest) ? !(S.dest.uncertain || S.dest.floorOnly) : S.dest.routable !== false));
+  // Не затираем только ранее выбранный пользователем (или из ссылки/избранного) действительный финиш.
+  const keepDest = S.destPicked && destOk && !(isNet(S.dest) && S.dest.id === gid);
+  if (c3d && typeof c3d.selectGate === 'function') { try { c3d.selectGate(gid); } catch (e) { /* ignore */ } }
+  if (campus && typeof campus.selectGate === 'function') { try { campus.selectGate(gid); } catch (e) { /* ignore */ } }
+  S.origin = node;
+  S.fromText = refLabel(node);
+  S.fromNotice = null;
+  if (!keepDest) { S.dest = null; S.destPicked = false; S.toText = ''; S.toNotice = null; }
+  S.via = S.via.filter((v) => !(v && v.id === gid));
+  S.gateId = null;
+  S.gateOpen = false;
+  S.activeStep = -1;
+  recompute({ keepStep: false });
+  if (S.mode !== 'route') {
+    await switchMode('route');
+  } else {
+    renderAll();
+    syncScene({ route: true });
+    updateUrl();
+  }
+  if (!keepDest) {
+    // Даём сразу ввести финиш: раскрываем лист на мобильном и фокусируем «Куда».
+    S.sheet = 'expanded';
+    renderSheet();
+    setTimeout(() => {
+      if (ui.inputTo && S.mode === 'route') {
+        ui.inputTo.focus({ preventScroll: true });
+        if (!S.lb) openListbox('to');
+      }
+    }, 60);
+  }
 }
 
 /* ---------- этажи /atlas ---------- */
@@ -2180,13 +2942,34 @@ function showFloorNote(item, level, state, extra) {
 
 function hideFloorNote() { if (ui.floorNote) { ui.floorNote.hidden = true; ui.floorNote.textContent = ''; } }
 
-async function openLevelById(levelId, { instant = false } = {}) {
+/** Граница части сборного листа: явная clip из composites.json, иначе прежние швы юг/высотка/север. */
+function clipForCompositePart(p, XL, XR) {
+  const c = p && p.clip;
+  if (c && typeof c === 'object') {
+    if (Array.isArray(c)) {
+      const v = c.map(Number);
+      if (v.length >= 4 && v.every(Number.isFinite)) return { x0: v[0], y0: v[1], x1: v[2], y1: v[3] };
+    } else {
+      const out = {};
+      for (const k of ['x0', 'y0', 'x1', 'y1']) { const n = Number(c[k]); if (Number.isFinite(n)) out[k] = n; }
+      if (Object.keys(out).length) return out;
+    }
+  }
+  if (p.role === 'south') return { x1: XL };
+  if (p.role === 'tower') return { x0: XL, x1: XR };
+  if (p.role === 'north') return { x0: XR };
+  return undefined;
+}
+
+async function openLevelById(levelId, { instant = false, floorOnlyId = null } = {}) {
   const found = atlas.byLevel.get(levelId);
   if (!found) {
     floorState = { loading: false, error: { code: 'NO_LEVEL', message: 'Этот этаж не найден в каталоге.' }, level: null, item: null };
     renderCampusPanel();
     return false;
   }
+  // Любой новый лист/этаж убирает прежнюю справку floorOnly; сохраняем её только для текущего floorOnly-листа
+  if (!floorOnlyId || !floorOnlyNote || floorOnlyNote.id !== floorOnlyId) floorOnlyNote = null;
   const c = S.campus;
   c.view = 'floor'; c.levelId = levelId; c.buildingKey = found.item.key;
   const token = ++floorLoadToken;
@@ -2233,8 +3016,9 @@ async function openLevelById(levelId, { instant = false } = {}) {
     let netRoomCount = 0;
     if (found.level.composite && composites.byId.has(levelId)) {
       const comp = composites.byId.get(levelId);
+      const compParts = Array.isArray(comp.parts) ? comp.parts : [];
       // геометрия и ручной разбор (если лист есть в /interiors/) — параллельно, лениво
-      const geos = await Promise.all(comp.parts.map(async (p) => {
+      const geos = await Promise.all(compParts.map(async (p) => {
         const [g, inter] = await Promise.all([
           loadLevelGeometry(p.level, { signal: floorAbort.signal }),
           getInterior(p.level, floorAbort.signal),
@@ -2242,22 +3026,26 @@ async function openLevelById(levelId, { instant = false } = {}) {
         return { p, g, inter };
       }));
       if (token !== floorLoadToken) return false;
-      const towerPart = comp.parts.find((pp) => pp.role === 'tower') || comp.parts[0];
-      const XL = towerPart.offset[0] + (composites.anchors.left ? composites.anchors.left[0] : 102);
-      const XR = towerPart.offset[0] + (composites.anchors.right ? composites.anchors.right[0] : 3184);
+      const towerPart = compParts.find((pp) => pp.role === 'tower') || compParts[0] || { offset: [0, 0] };
+      const tOff = Array.isArray(towerPart.offset) ? towerPart.offset : [0, 0];
+      const XL = tOff[0] + (composites.anchors.left ? composites.anchors.left[0] : 102);
+      const XR = tOff[0] + (composites.anchors.right ? composites.anchors.right[0] : 3184);
       const parts = geos.map(({ p, g, inter }) => {
         const meta = atlas.byLevel.get(p.level);
         const pw = g.w || (meta && meta.level && meta.level.w) || 0;
         const ph = g.h || (meta && meta.level && meta.level.h) || 0;
         if (!pw || !ph) throw new AtlasError('BAD_LEVEL', `У листа ${p.level} не указаны размеры (w, h)`);
-        let clip;
-        if (p.role === 'south') clip = { x1: XL };
-        else if (p.role === 'tower') clip = { x0: XL, x1: XR };
-        else if (p.role === 'north') clip = { x0: XR };
+        const clip = clipForCompositePart(p, XL, XR);
+        const off = Array.isArray(p.offset) ? p.offset : [0, 0];
         if (inter) manualSheets.push(p.level);
         const nr = netRoomsForSheet(p.level);
         netRoomCount += nr.length;
-        return { w: pw, h: ph, walls: g.walls, slabs: g.slabs, imageUrl: levelImageUrl(p.level), offset: [p.offset[0], p.offset[1]], scale: p.scale, clip, interior: inter || undefined, netRooms: nr };
+        return {
+          w: pw, h: ph, walls: g.walls, slabs: g.slabs, imageUrl: levelImageUrl(p.level),
+          offset: [off[0], off[1]], scale: Number.isFinite(Number(p.scale)) ? Number(p.scale) : 1,
+          rotate: Number.isFinite(Number(p.rotate)) ? Number(p.rotate) : 0, // градусы по часовой: 0/90/180/270
+          clip, interior: inter || undefined, netRooms: nr,
+        };
       });
       if (typeof floorViewer.setInsets === 'function') floorViewer.setInsets(floorInsets());
       floorViewer.setMode(c.cview === '2d' ? '2d' : '3d');
@@ -2299,7 +3087,13 @@ async function openLevelById(levelId, { instant = false } = {}) {
     floorState.netRooms = netRoomCount;
     const fb = floorViewer.isFallback && floorViewer.isFallback();
     if (fb && c.cview === '3d') { c.cview = '2d'; updateCampusControls(); applyCampusLayers(); }
-    showFloorNote(found.item, found.level, 'ok', fb ? 'WebGL недоступен — показан 2D-режим.' : '');
+    const foText = (floorOnlyNote && floorOnlyNote.kind === 'sheet' && floorOnlyNote.levelId === levelId) ? floorOnlyNote.text : '';
+    const okExtra = [foText, fb ? 'WebGL недоступен — показан 2D-режим.' : ''].filter(Boolean).join(' · ');
+    showFloorNote(found.item, found.level, 'ok', okExtra);
+    if (foText && ui.floorNote) {
+      ui.floorNote.classList.add('is-flooronly');
+      ui.floorNote.dataset.floorOnly = floorOnlyNote ? floorOnlyNote.id : '';
+    }
     loadOk = true;
   } catch (err) {
     if (err && err.name === 'AbortError') return false;
@@ -2321,16 +3115,21 @@ function closeFloor({ silent = false } = {}) {
   floorState = { loading: false, error: null, level: null, item: null };
   S.campus.view = 'map'; S.campus.levelId = null;
   hideFloorNote();
+  floorOnlyNote = null;
   applyCampusLayers();
   if (!silent) {
     const c = S.campus;
     const it = c.buildingKey ? atlas.byKey.get(c.buildingKey) : null;
-    if (c3d && !ui.campus3dRoot.hidden && it && it.site) {
-      c3d.setSelected(c.buildingKey);
-      c3d.focusBuilding(c.buildingKey, {});
-    } else if (campus && !ui.campusRoot.hidden && it && it.site) {
-      campus.overview(c.buildingKey);
-      campus.selectBuilding(c.buildingKey, { focus: true, animate: true });
+    const mapKey = mapSelectionKey(it); // для сборного guk3 — group:guk (фокус ГУК и три таблички КПП)
+    if (mapKey) {
+      S.campus.cam = { az: null, el: null, zoom: null, d: null };
+      if (c3d && !ui.campus3dRoot.hidden) {
+        c3d.setSelected(mapKey);
+        c3d.focusBuilding(mapKey, {});
+      } else if (campus && !ui.campusRoot.hidden) {
+        campus.overview(null);
+        campus.selectBuilding(mapKey, { focus: true, animate: true });
+      }
     }
     renderCampusPanel();
     updateCampusControls();
@@ -2416,6 +3215,45 @@ function campusResize() {
   }
 }
 
+/** Прокрутить панель (#panel-body, не страницу и не фокус) к активному шагу на десктопе. */
+function revealActiveStep({ instant = false, onlyFar = false } = {}) {
+  if (isMobile() || S.mode !== 'route') return false;
+  const body = ui.panel && ui.panel.querySelector('.panel-body');
+  const el = ui.stepsSlot && ui.stepsSlot.querySelector('.step.is-active');
+  if (!body || !el) return false;
+  const br = body.getBoundingClientRect();
+  const er = el.getBoundingClientRect();
+  if (!br.height || !er.height) return false;
+  const fullyVisible = er.top >= br.top + 4 && er.bottom <= br.bottom - 4;
+  if (fullyVisible) return false;
+  // при первичном/popstate рендере не дёргаем панель, если шаг лишь частично у края — только если он далеко за краем
+  if (onlyFar) {
+    const farBelow = er.top >= br.bottom - 8;
+    const farAbove = er.bottom <= br.top + 8;
+    if (!farBelow && !farAbove) return false;
+  }
+  const pad = 12;
+  const max = Math.max(0, body.scrollHeight - body.clientHeight);
+  const target = Math.max(0, Math.min(max, body.scrollTop + (er.top - br.top) - pad));
+  if (Math.abs(target - body.scrollTop) <= 1) return false;
+  const behavior = (instant || reducedMotion()) ? 'auto' : 'smooth';
+  try { body.scrollTo({ top: target, behavior }); } catch (e) { body.scrollTop = target; }
+  return true;
+}
+/** После первичного/popstate рендера и расчёта размеров раскрытой панели: мгновенно показать активный шаг. */
+function scheduleRevealActiveStep({ onlyFar = true } = {}) {
+  if (isMobile() || S.mode !== 'route') return;
+  const run = () => { if (!isMobile() && S.mode === 'route') revealActiveStep({ instant: true, onlyFar }); };
+  const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : (fn) => setTimeout(fn, 16);
+  raf(() => raf(() => {
+    run();
+    try {
+      if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+        document.fonts.ready.then(() => run());
+      }
+    } catch (e) { /* ignore */ }
+  }));
+}
 function setStep(i, { instant = false } = {}) {
   const steps = activeSteps();
   if (!steps.length) return;
@@ -2427,8 +3265,9 @@ function setStep(i, { instant = false } = {}) {
   renderAll();
   syncScene({ step: true, instant });
   updateUrl();
-  const activeEl = ui.stepsSlot.querySelector('.step.is-active');
-  if (activeEl && activeEl.scrollIntoView && !isMobile()) activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  // На десктопе активный шаг остаётся видимым; при reduced-motion — сразу, без плавной прокрутки
+  revealActiveStep({ instant: instant || reducedMotion(), onlyFar: false });
+  focusGuidance();
 }
 
 function startNav() {
@@ -2440,6 +3279,8 @@ function startNav() {
   renderAll();
   syncScene({ step: true });
   updateUrl();
+  revealActiveStep({ instant: reducedMotion(), onlyFar: false });
+  focusGuidance();
 }
 function finishNav() {
   if (!hasActiveRoute()) return;
@@ -2447,6 +3288,7 @@ function finishNav() {
   renderAll();
   syncScene({ route: true });
   updateUrl();
+  focusGuidance();
   showToast('Маршрут завершён');
 }
 
@@ -2466,6 +3308,7 @@ function swapSides() {
   [S.origin, S.dest] = [S.dest, S.origin];
   [S.fromText, S.toText] = [S.toText, S.fromText];
   [S.fromNotice, S.toNotice] = [S.toNotice, S.fromNotice];
+  S.destPicked = !!(S.dest && S.dest.id != null);
   closeListbox();
   recompute({ keepStep: false });
   renderAll();
@@ -2475,7 +3318,7 @@ function swapSides() {
 
 function clearSide(side) {
   if (side === 'from') { S.origin = null; S.fromText = ''; S.fromNotice = null; }
-  else { S.dest = null; S.toText = ''; S.toNotice = null; }
+  else { S.dest = null; S.destPicked = false; S.toText = ''; S.toNotice = null; }
   recompute({ keepStep: false });
   renderAll();
   syncScene({ route: true });
@@ -2514,6 +3357,7 @@ function sceneInsets() {
 function sceneFit() {
   if (journeyStageActive() && journeyMap && typeof journeyMap.fit === 'function') {
     try { journeyMap.fit(); } catch (e) { /* ignore */ }
+    scheduleSingleGateMarker();
     return;
   }
   if (!scene) return;
@@ -2548,10 +3392,17 @@ function closePopovers() {
 
 function showToast(text, ms = 2300) {
   const t = $('#toast');
+  if (!t) return;
   t.textContent = text;
   t.classList.add('is-visible');
   if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('is-visible'), ms);
+  toastTimer = setTimeout(() => { toastTimer = null; t.classList.remove('is-visible'); }, ms);
+}
+/** Убрать оставшийся старый toast при выборе новой точки (чтобы текст прежнего выбора не висел 2–3 с). */
+function clearToast() {
+  const t = $('#toast');
+  if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+  if (t) { t.classList.remove('is-visible'); t.textContent = ''; }
 }
 
 async function copyShare() {
@@ -2598,15 +3449,76 @@ function bindEvents() {
     if (!e.target.closest('#popover-fav') && !e.target.closest('#popover-help') && !e.target.closest('#building-menu') && !e.target.closest('#btn-building')) closePopovers();
     if (!e.target.closest('#od')) closeListbox();
     if (!e.target.closest('#campus-search')) closeCampusListbox();
-    if (!e.target.closest('#popover-fav') && !e.target.closest('#popover-help') && !e.target.closest('#building-menu') && !e.target.closest('#btn-building')) closePopovers();
+    if (!e.target.closest('#gate-slot') && S.gateOpen) { S.gateOpen = false; renderGate(); }
   });
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
       if (S.lb) { closeListbox(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
       if (S.campus.lb) { closeCampusListbox(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
+      if (S.gateOpen) {
+        S.gateOpen = false;
+        renderGate();
+        const gb = $('#gate-toggle');
+        if (gb) gb.focus({ preventScroll: true });
+      }
       closePopovers();
     }
   });
+  // Карточка КПП: раскрытие radio-списка, выбор (сразу пересчёт и закрытие), клик по выбранному пункту.
+  if (ui.gateSlot) {
+    ui.gateSlot.addEventListener('click', (e) => {
+      const toggle = e.target.closest('#gate-toggle');
+      if (toggle) {
+        e.stopPropagation(); // перерисовка заменяет кнопку: не даём document.click принять её за клик «мимо»
+        S.gateOpen = !S.gateOpen;
+        renderGate();
+        const btn = $('#gate-toggle');
+        if (btn) btn.focus({ preventScroll: true });
+        if (S.gateOpen) revealGateList();
+        return;
+      }
+      const opt = e.target.closest('.gate-opt');
+      if (opt && S.gateOpen) {
+        const inp = opt.querySelector('.gate-radio');
+        const gs = gateUiState();
+        const curVal = gs && gs.kind === 'select' ? (gs.isAuto ? '' : gs.selectedId) : null;
+        if (inp && curVal != null && inp.value === curVal) {
+          // повторный клик по уже выбранному пункту — просто закрываем список
+          S.gateOpen = false;
+          renderGate();
+          const btn = $('#gate-toggle');
+          if (btn) btn.focus({ preventScroll: true });
+        }
+      }
+    });
+    ui.gateSlot.addEventListener('change', (e) => {
+      const radio = e.target.closest('.gate-radio');
+      if (!radio) return;
+      applyGateChoice(radio.value);
+    });
+    // Стрелки обходят все пункты radio-списка, не закрывая его и не меняя выбор до явного Enter/Space/клика.
+    ui.gateSlot.addEventListener('keydown', (e) => {
+      if (!S.gateOpen) return;
+      const radios = Array.from(ui.gateSlot.querySelectorAll('.gate-radio'));
+      if (!radios.length) return;
+      const tgt = e.target;
+      if (tgt && tgt.classList && tgt.classList.contains('gate-radio')) {
+        const i = radios.indexOf(tgt);
+        if (i < 0) return;
+        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); radios[(i + 1) % radios.length].focus(); }
+        else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); radios[(i - 1 + radios.length) % radios.length].focus(); }
+        else if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); radios[0].focus(); }
+        else if (e.key === 'End') { e.preventDefault(); e.stopPropagation(); radios[radios.length - 1].focus(); }
+        else if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); applyGateChoice(tgt.value); }
+        return;
+      }
+      if (tgt && tgt.id === 'gate-toggle' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault(); e.stopPropagation();
+        const cur = radios.find((r) => r.checked) || radios[0];
+        if (cur) cur.focus();
+      }
+    });
+  }
   $('#popover-fav').addEventListener('click', (e) => {
     const del = e.target.closest('[data-favdel]');
     if (del) { S.favs.splice(Number(del.dataset.favdel), 1); saveFavs(); renderFavPopover(); renderSaveButton(); return; }
@@ -2662,7 +3574,9 @@ function bindEvents() {
       S.lb = { side, items: [], active: -1 };
       openListbox(side);
       ui.inputFrom.closest('.od').classList.add('is-open');
-      setTimeout(() => { if (isMobile()) input.scrollIntoView({ block: 'nearest' }); }, 200);
+      positionListbox();
+      setTimeout(() => { if (isMobile()) input.scrollIntoView({ block: 'nearest' }); positionListbox(); }, 200);
+      setTimeout(positionListbox, 260);
     });
     input.addEventListener('input', () => {
       S.lb = { side, items: [], active: -1 };
@@ -2698,10 +3612,13 @@ function bindEvents() {
     });
   });
   const pb = $('#panel-body');
-  if (pb) pb.addEventListener('click', (e) => {
-    const b = e.target.closest('[data-show-on-plan]');
-    if (b) { e.preventDefault(); showNodeOnPlan(b.dataset.showOnPlan); }
-  });
+  if (pb) {
+    pb.addEventListener('scroll', () => positionListbox(), { passive: true });
+    pb.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-show-on-plan]');
+      if (b) { e.preventDefault(); showNodeOnPlan(b.dataset.showOnPlan); }
+    });
+  }
   if (ui.routeOpts) ui.routeOpts.addEventListener('change', (e) => {
     if (e.target && e.target.id === 'prefer-lift') {
       S.preferLift = !!e.target.checked;
@@ -2734,14 +3651,20 @@ function bindEvents() {
   });
   $$('.seg[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
   $('#btn-zoom-in').addEventListener('click', () => {
-    if (journeyStageActive() && journeyMap && typeof journeyMap.zoomBy === 'function') { journeyMap.zoomBy(1.3); return; }
+    if (journeyStageActive() && journeyMap && typeof journeyMap.zoomBy === 'function') { journeyMap.zoomBy(1.3); scheduleSingleGateMarker(); return; }
     if (scene) scene.zoomBy(1.3);
   });
   $('#btn-zoom-out').addEventListener('click', () => {
-    if (journeyStageActive() && journeyMap && typeof journeyMap.zoomBy === 'function') { journeyMap.zoomBy(0.77); return; }
+    if (journeyStageActive() && journeyMap && typeof journeyMap.zoomBy === 'function') { journeyMap.zoomBy(0.77); scheduleSingleGateMarker(); return; }
     if (scene) scene.zoomBy(0.77);
   });
   $('#btn-fit').addEventListener('click', sceneFit);
+  // одиночная метка КПП следует за панорамированием/масштабом карты пути
+  if (ui.journeyRoot) {
+    ['pointermove', 'pointerup', 'pointercancel', 'wheel', 'dblclick', 'touchmove'].forEach((ev) => {
+      ui.journeyRoot.addEventListener(ev, () => scheduleSingleGateMarker(), { passive: true });
+    });
+  }
   $('#btn-building').addEventListener('click', (e) => {
     e.stopPropagation();
     const menu = $('#building-menu');
@@ -2773,7 +3696,12 @@ function bindEvents() {
   $$('.seg[data-cview]').forEach((b) => b.addEventListener('click', () => setCampusView(b.dataset.cview)));
 
   ui.campusQ.addEventListener('focus', () => { openCampusSearch(); });
-  ui.campusQ.addEventListener('input', () => { S.campus.q = ui.campusQ.value; if (ui.campusQCear) ui.campusQCear.hidden = !ui.campusQ.value.trim(); openCampusSearch(); });
+  ui.campusQ.addEventListener('input', () => {
+    S.campus.q = ui.campusQ.value;
+    if (ui.campusQCear) ui.campusQCear.hidden = !ui.campusQ.value.trim();
+    if (!ui.campusQ.value.trim()) clearFloorOnlyNote(); // очистка строки поиска убирает справку floorOnly
+    openCampusSearch();
+  });
   ui.campusQ.addEventListener('keydown', (e) => {
     const lb = S.campus.lb;
     const total = lb ? campusTotalResults(lb.res) : 0;
@@ -2806,9 +3734,12 @@ function bindEvents() {
   });
   $('#campus-q-clear').addEventListener('click', () => {
     ui.campusQ.value = ''; S.campus.q = ''; closeCampusListbox();
+    clearFloorOnlyNote(); // очистка поиска убирает справку floorOnly
     $('#campus-q-clear').hidden = true; ui.campusQ.focus();
   });
   $('#campus-panel-body').addEventListener('click', (e) => {
+    const gateBtn = e.target.closest('[data-gate]');
+    if (gateBtn) { e.preventDefault(); handleCampusGate(gateBtn.dataset.gate); return; }
     if (e.target.closest('[data-close-floor]')) { closeFloor({}); return; }
     if (e.target.closest('[data-open-route-420]')) {
       S.origin = core.entryById(plan, 'r:420'); S.dest = core.entryById(plan, 'r:427ю');
@@ -2853,9 +3784,10 @@ function bindEvents() {
   if (window.visualViewport) {
     const vv = window.visualViewport;
     const onVv = () => {
-      if (!isMobile()) { ui.app.style.removeProperty('--kb'); return; }
+      if (!isMobile()) { ui.app.style.removeProperty('--kb'); positionListbox(); return; }
       const kb = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
       ui.app.style.setProperty('--kb', `${Math.round(kb)}px`);
+      positionListbox();
     };
     vv.addEventListener('resize', onVv);
     vv.addEventListener('scroll', onVv);
@@ -2865,6 +3797,8 @@ function bindEvents() {
     if (!isMobile() && S.sheet === 'collapsed') renderSheet();
     if (isMobile()) { S.sheet = 'collapsed'; renderSheet(); }
     if (journeyMap) { try { if (typeof journeyMap.setInsets === 'function') journeyMap.setInsets(sceneInsets()); journeyMap.resize(); } catch (e) { /* ignore */ } }
+    scheduleSingleGateMarker();
+    positionListbox();
     campusResize();
   });
 }
@@ -2879,6 +3813,7 @@ const app = {
   search: (q) => core.searchEntries(q, plan, directory),
   campusSearch: (q) => campusSearch(q),
   selectCampusBuilding, openLevelById, closeFloor, setCampusView, campusRotate, campusZoom, campusFit,
+  handleCampusGate, applyGateChoice, unifiedItems, gateUiState,
 };
 
 boot();

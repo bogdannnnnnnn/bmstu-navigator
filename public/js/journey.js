@@ -1,11 +1,24 @@
 // Чистый модуль маршрутизации по размеченной сети навигатора (без DOM и сетевых запросов).
-// Контракт: .studio/nav-ref/network.md; описание поведения и коды дефектов: docs/JOURNEY.md.
+// Контракт: .studio/nav-ref/network.md, .studio/nav-ref/p2/contract.md;
+// описание поведения и коды дефектов: docs/JOURNEY.md.
 //
 // Экспорт:
 //   buildJourneyIndex(chunks, atlasIndex, composites) -> index
 //   searchJourney(index, text, limit = 12) -> Node[]
-//   planJourney(index, refs, { preferLift = false } = {}) -> { status, steps, message }
+//   planJourney(index, refs, { preferLift = false, gateId = null } = {}) -> { status, steps, message, gateIds }
 //   journeyPoint(index, node) -> { level, point }
+
+// room-codes.js — необязательный модуль расписания (слой letters): если файла нет или он сломан,
+// маршрутизация продолжает работать без канона расписания (деградация без падения импорта).
+let applyRoomCodes = null;
+try {
+  const roomCodesModule = await import('./room-codes.js');
+  if (roomCodesModule && typeof roomCodesModule.applyRoomCodes === 'function') {
+    applyRoomCodes = roomCodesModule.applyRoomCodes;
+  }
+} catch (err) {
+  applyRoomCodes = null;
+}
 
 const NODE_KINDS = new Set(['room', 'building', 'poi', 'junction', 'stairs', 'lift', 'entrance']);
 const EDGE_KINDS = new Set(['walk', 'street', 'seam', 'stairs', 'lift', 'exit', 'guide', 'gap']);
@@ -13,15 +26,30 @@ const TEXT_REQUIRED = new Set(['stairs', 'lift', 'exit', 'guide']);
 const SEARCHABLE_KINDS = new Set(['room', 'building', 'poi']);
 const ROOM_FILLERS = new Set(['ауд', 'аудитория', 'аудитории', 'аудиторию', 'каб', 'кабинет', 'кабинеты', 'комната']);
 
-// ГУК в атласе разрезан на три здания (Высотка 19, Северное крыло 21, Южное крыло 22),
-// а на улице это один ориентир b:19 (проходная №1). Остальные здания совпадают по id.
-const STREET_BUILDING_ALIAS = new Map([[19, 19], [21, 19], [22, 19]]);
+// ГУК — единый комплекс: 15 Дворец, 17 Клубный (Дом физики), 19 высотка, 21 север, 22 юг.
+// На улице остаётся ориентир b:19 (снаружи КПП №1), а на листе 0 — реальные узлы контроля gate:*.
+const GUK_BUILDINGS = new Set([15, 17, 19, 21, 22]);
+const STREET_BUILDING_ALIAS = new Map([[15, 19], [17, 19], [19, 19], [21, 19], [22, 19]]);
+const GATE_IDS = ['gate:1', 'gate:2', 'gate:portal'];
+const GATE_ID_SET = new Set(GATE_IDS);
 
 const MAX_SYNTHETIC_GAPS = 2;
 const GAP_COST = 90;
 const TUNNEL_WAY_ID = 316603147;
 const TUNNEL_TITLE = 'Подземный переход под Госпитальным переулком';
 const TUNNEL_DETAIL = 'Не переходите Яузу.';
+
+// Физическая длина: пиксели чертежей ГУК в системе склейки ≈ 55 px/м (высотка — масштаб 1),
+// координаты листа 0 (улица, двор) — приблизительно метры. Вес ребра — метры, не число узлов.
+const PX_PER_METER = 55;
+const EDGE_EPS = 0.02;
+// Небольшой приоритет адресного направления КПП (метры): если другой КПП заметно короче, выигрывает длина.
+const GATE_PRIORITY_BIAS = 45;
+const TURN_SPLIT_DEG = 30;
+// Штраф за смену вертикального режима (лифт ↔ лестница) внутри одного плеча:
+// если лифт уже неизбежен (лестница на старте недоступна/gap), остаёмся на нём до этажа назначения,
+// пока нет промежуточной остановки (новое плечо) и подтверждённый однорежимный вариант не хуже.
+const VERTICAL_SWITCH_PENALTY = 1200;
 
 function isFiniteNum(v) {
   return typeof v === 'number' && Number.isFinite(v);
@@ -87,7 +115,7 @@ function collectWayIds(value, out, depth = 0) {
 /* Построение индекса                                                          */
 /* -------------------------------------------------------------------------- */
 
-function processComposites(composites, defects) {
+function processComposites(composites, sheetInfo, defects) {
   const bySheet = new Map();
   const byId = new Map();
   if (composites == null) {
@@ -127,6 +155,27 @@ function processComposites(composites, defects) {
         addDefect(defects, 'bad-composite-offset', `У части ${level} склейки ${cid} некорректный offset.`, { composite: cid, level });
         continue;
       }
+      // Поворот части: 0/90/180/270° ПО ЧАСОВОЙ в осях X→, Y↓ вокруг начала,
+      // затем перенос в положительный квадрант (+h,0; +w,+h; 0,+w), затем scale и offset.
+      // Размеры w,h берутся из atlas/index.json (sheetInfo).
+      const rotate = part.rotate == null ? 0 : Number(part.rotate);
+      if (![0, 90, 180, 270].includes(rotate)) {
+        addDefect(defects, 'bad-composite-rotate', `У части ${level} склейки ${cid} некорректный rotate (ожидается 0/90/180/270).`, { composite: cid, level, rotate: part.rotate });
+        continue;
+      }
+      let w = null;
+      let h = null;
+      if (sheetInfo instanceof Map) {
+        const sinfo = sheetInfo.get(level);
+        if (sinfo && isFiniteNum(sinfo.w) && isFiniteNum(sinfo.h)) {
+          w = sinfo.w;
+          h = sinfo.h;
+        }
+      }
+      if (rotate !== 0 && (w == null || h == null)) {
+        addDefect(defects, 'composite-rotate-size', `У части ${level} склейки ${cid} нет размеров листа в atlas для поворота на ${rotate}°.`, { composite: cid, level });
+        continue;
+      }
       if (level === 0) {
         addDefect(defects, 'composite-street-part', `Улица (лист 0) не может входить в склейку ${cid}.`, { composite: cid, level });
         continue;
@@ -142,6 +191,9 @@ function processComposites(composites, defects) {
         level: cid,
         scale,
         offset: [part.offset[0], part.offset[1]],
+        rotate,
+        w,
+        h,
         floor: comp.floor,
         label: comp.label,
         role: part.role,
@@ -190,7 +242,7 @@ function processAtlas(atlasIndex, defects) {
   return { sheetInfo, buildings };
 }
 
-const GUK_GROUP = [19, 21, 22];
+const GUK_GROUP = [15, 17, 19, 21, 22];
 const BUILDING_WORD_STOP = new Set([
   'учебный', 'учебное', 'учебная', 'учебно', 'лабораторный', 'лабораторное', 'лаборатория', 'лаборатории',
   'корпус', 'корпуса', 'здание', 'здания', 'административное', 'административный', 'административного',
@@ -247,11 +299,11 @@ function buildBuildingTerms(atlasBuildings, byId) {
   const termsById = new Map();
 
   for (const node of byId.values()) {
-    if (node.kind !== 'building') continue;
+    if (node.kind !== 'building' || node.uncertain === true) continue;
     const bid = Number(node.building);
     if (!Number.isFinite(bid)) continue;
     const targets = new Set([bid]);
-    if (bid === 19) for (const g of GUK_GROUP) targets.add(g);
+    if (GUK_GROUP.includes(bid)) for (const g of GUK_GROUP) targets.add(g);
     const rawPhrases = [];
     if (typeof node.label === 'string') rawPhrases.push(node.label);
     if (Array.isArray(node.aliases)) {
@@ -352,6 +404,14 @@ function normalizeNode(raw, chunkIndex, defects) {
   if (!(typeof node.label === 'string' && node.label.trim()) && kind === 'room') {
     addDefect(defects, 'room-missing-label', `Аудитория ${id}: отсутствует label.`, { id });
   }
+  if (raw.displayLabel !== undefined && raw.displayLabel !== null) {
+    if (typeof raw.displayLabel === 'string') node.displayLabel = raw.displayLabel.trim();
+    else {
+      addDefect(defects, 'bad-node-display-label', `Узел ${id}: displayLabel не строка.`, { id });
+      delete node.displayLabel;
+    }
+  }
+  if (raw.uncertain !== undefined) node.uncertain = raw.uncertain === true;
   if (Array.isArray(raw.aliases)) {
     node.aliases = raw.aliases.filter((a) => typeof a === 'string' && a.trim()).map((a) => a.trim());
   } else if (raw.aliases != null) {
@@ -486,6 +546,10 @@ function normalizeEdge(raw, chunkIndex, byId, compositesBySheet, defects) {
   const wayIds = new Set();
   collectWayIds(raw, wayIds);
 
+  // Дворовый шаг: только street с zone:"yard" (направленный текст text/back).
+  const zone = kind === 'street' && raw.zone === 'yard' ? 'yard' : '';
+  const schematic = raw.schematic === true || raw.approximate === true;
+
   return {
     a,
     b,
@@ -493,6 +557,8 @@ function normalizeEdge(raw, chunkIndex, byId, compositesBySheet, defects) {
     text,
     back,
     via,
+    zone,
+    schematic,
     doorPoint,
     doorRoomId,
     wayIds: [...wayIds],
@@ -500,81 +566,257 @@ function normalizeEdge(raw, chunkIndex, byId, compositesBySheet, defects) {
   };
 }
 
+function pairKey(a, b) {
+  return a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`;
+}
+
+function mergeAliasLists(baseAliases, patchAliases) {
+  const out = [];
+  const seen = new Set();
+  const add = (value) => {
+    if (typeof value !== 'string') return;
+    const s = value.trim();
+    if (!s || seen.has(s)) return;
+    seen.add(s);
+    out.push(s);
+  };
+  if (Array.isArray(baseAliases)) for (const v of baseAliases) add(v);
+  if (Array.isArray(patchAliases)) for (const v of patchAliases) add(v);
+  return out;
+}
+
+// Патч существующего узла поверх сырого: id/sheet/kind сохраняются; point и center
+// применяются только валидной парой [x, y] с числами; aliases объединяются.
+function applyNodePatch(raw, patch, defects, chunkIndex) {
+  const out = { ...raw };
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === 'id' || key === 'sheet' || key === 'kind' || key === 'aliases') continue;
+    if (key === 'point' || key === 'center') {
+      if (Array.isArray(value) && value.length === 2 && isFiniteNum(value[0]) && isFiniteNum(value[1])) {
+        out[key] = [value[0], value[1]];
+      } else if (defects) {
+        addDefect(defects, 'bad-patch', `Патч узла ${raw.id}: ${key} должен быть парой [x, y] с числами; поле пропущено.`, { id: raw.id, field: key, chunk: chunkIndex });
+      }
+      continue;
+    }
+    out[key] = value;
+  }
+  if (patch.aliases !== undefined) out.aliases = mergeAliasLists(raw.aliases, patch.aliases);
+  return out;
+}
+
+// Дворовые узлы: явные yard-узлы и концы street-рёбер с zone:"yard"; связность — только по yard-рёбрам
+// листа 0, без пересечения узлов КПП (чтобы не втянуть внешнюю уличную сеть).
+function computeYardNodes(index) {
+  const yard = new Set();
+  const queue = [];
+  const add = (id) => {
+    if (!id || yard.has(id)) return;
+    const node = index.byId.get(id);
+    if (!node || node.sheet !== 0 || isGateNode(node)) return;
+    yard.add(id);
+    queue.push(id);
+  };
+  for (const node of index.byId.values()) {
+    if (isGateNode(node) || node.sheet !== 0) continue;
+    if (node.zone === 'yard' || node.yard === true || (typeof node.id === 'string' && /^yard[:._-]/i.test(node.id))) add(node.id);
+  }
+  for (const edge of index.edges) {
+    if (edge.kind === 'street' && edge.zone === 'yard') {
+      add(edge.a);
+      add(edge.b);
+    }
+  }
+  while (queue.length) {
+    const id = queue.pop();
+    const recs = index.adj.get(id) || [];
+    for (const rec of recs) {
+      const edge = rec.edge;
+      if (!edge || rec.kind !== 'street' || edge.zone !== 'yard') continue;
+      add(rec.to);
+    }
+  }
+  return yard;
+}
+
 export function buildJourneyIndex(chunks, atlasIndex, composites) {
   const defects = [];
 
-  const { bySheet: compositesBySheet, byId: compositeDocs } = processComposites(composites, defects);
   const { sheetInfo, buildings: atlasBuildings } = processAtlas(atlasIndex, defects);
-
-  const byId = new Map();
-  const adj = new Map();
-  const nodeChunk = new Map();
-  const chunkNodes = new Map();
-  const nodeWayIds = new Map();
-  const taggedWayIds = new Set();
-  const rawEdges = [];
+  const { bySheet: compositesBySheet, byId: compositeDocs } = processComposites(composites, sheetInfo, defects);
 
   const list = Array.isArray(chunks) ? chunks : [];
   if (!Array.isArray(chunks)) {
     addDefect(defects, 'chunks-invalid', 'chunks не массив: доступных групп данных нет.');
   }
 
+  // Проход 1: сырые узлы, патчи и removeEdges по слоям в порядке контракта.
+  const rawRecords = [];
+  const rawNodeIds = new Set();
+  const patchesById = new Map();
+  const layers = [];
   for (let ci = 0; ci < list.length; ci++) {
     const chunk = list[ci];
     if (!chunk || typeof chunk !== 'object') {
       addDefect(defects, 'missing-chunk', `Группа данных №${ci} недоступна или пуста.`, { chunk: ci });
+      layers.push({ ci, chunk: null, removePairs: [], rawEdges: [] });
       continue;
     }
-    let rawNodes = [];
-    if (Array.isArray(chunk.nodes)) rawNodes = chunk.nodes;
-    else addDefect(defects, 'bad-chunk-nodes', `В группе №${ci} отсутствует массив nodes.`, { chunk: ci });
-
-    const own = [];
-    for (const raw of rawNodes) {
-      const node = normalizeNode(raw, ci, defects);
-      if (!node) continue;
-      if (byId.has(node.id)) {
-        addDefect(defects, 'duplicate-node', `Узел ${node.id} повторяется; оставлена первая версия.`, { id: node.id, chunk: ci });
-        continue;
+    if (Array.isArray(chunk.nodes)) {
+      for (const raw of chunk.nodes) {
+        if (raw && typeof raw === 'object' && typeof raw.id === 'string' && raw.id && !/\s/.test(raw.id)) rawNodeIds.add(raw.id);
+        rawRecords.push({ ci, raw });
       }
-      byId.set(node.id, node);
-      adj.set(node.id, []);
-      nodeChunk.set(node.id, ci);
-      own.push(node);
-      const nWays = new Set();
-      collectWayIds(raw, nWays);
-      if (nWays.size) {
-        nodeWayIds.set(node.id, [...nWays]);
-        for (const w of nWays) taggedWayIds.add(w);
+    } else {
+      addDefect(defects, 'bad-chunk-nodes', `В группе №${ci} отсутствует массив nodes.`, { chunk: ci });
+    }
+
+    if (chunk.patches != null) {
+      if (!Array.isArray(chunk.patches)) {
+        addDefect(defects, 'bad-patches', `В группе №${ci} patches не массив.`, { chunk: ci });
+      } else {
+        for (const patch of chunk.patches) {
+          if (!patch || typeof patch !== 'object' || typeof patch.id !== 'string' || !patch.id || /\s/.test(patch.id)) {
+            addDefect(defects, 'bad-patch', `В группе №${ci} пропущен патч без корректного id.`, { chunk: ci });
+            continue;
+          }
+          if (!patchesById.has(patch.id)) patchesById.set(patch.id, []);
+          patchesById.get(patch.id).push({ patch, ci });
+        }
       }
     }
-    chunkNodes.set(ci, own);
 
+    const removePairs = [];
+    if (chunk.removeEdges != null) {
+      if (!Array.isArray(chunk.removeEdges)) {
+        addDefect(defects, 'bad-remove-edges', `В группе №${ci} removeEdges не массив.`, { chunk: ci });
+      } else {
+        for (const pair of chunk.removeEdges) {
+          if (
+            !Array.isArray(pair) || pair.length !== 2
+            || typeof pair[0] !== 'string' || typeof pair[1] !== 'string'
+            || !pair[0] || !pair[1] || pair[0] === pair[1]
+          ) {
+            addDefect(defects, 'bad-remove-edge', `В группе №${ci} некорректная пара removeEdges.`, { chunk: ci });
+            continue;
+          }
+          removePairs.push(pairKey(pair[0], pair[1]));
+        }
+      }
+    }
+
+    const rawEdges = [];
     if (Array.isArray(chunk.edges)) {
-      for (const edge of chunk.edges) rawEdges.push({ edge, ci });
+      for (const edge of chunk.edges) rawEdges.push(edge);
     } else {
       addDefect(defects, 'bad-chunk-edges', `В группе №${ci} отсутствует массив edges.`, { chunk: ci });
     }
+    layers.push({ ci, chunk, removePairs, rawEdges });
   }
 
+  for (const id of patchesById.keys()) {
+    if (!rawNodeIds.has(id)) {
+      addDefect(defects, 'patch-unknown-node', `Патч ссылается на отсутствующий узел ${id}; пропущен.`, { id });
+    }
+  }
+
+  // Патчи применяются к сырым узлам до нормализации (не мутируем исходные объекты).
+  const patchedRecords = rawRecords.map(({ ci, raw }) => {
+    if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') return { ci, raw };
+    const listP = patchesById.get(raw.id);
+    if (!listP || !listP.length) return { ci, raw };
+    let cur = raw;
+    for (const { patch } of listP) cur = applyNodePatch(cur, patch, defects, ci);
+    return { ci, raw: cur };
+  });
+
+  // room-codes.js: канон расписания применяется к сырым узлам после наложений и ДО normalizeNode.
+  let nodesForCodes = patchedRecords.map((r) => r.raw);
+  if (typeof applyRoomCodes === 'function') {
+    try {
+      const coded = applyRoomCodes(nodesForCodes, atlasIndex);
+      if (Array.isArray(coded)) nodesForCodes = coded;
+      else addDefect(defects, 'room-codes-invalid', 'applyRoomCodes вернул не массив узлов; использованы узлы без расписания.');
+    } catch (err) {
+      addDefect(defects, 'room-codes-failed', `applyRoomCodes завершился ошибкой: ${err && err.message ? err.message : String(err)}.`);
+    }
+  }
+  const codedById = new Map();
+  for (const node of nodesForCodes) {
+    if (node && typeof node === 'object' && typeof node.id === 'string' && !codedById.has(node.id)) codedById.set(node.id, node);
+  }
+  const codedUsed = new Set();
+
+  // Проход 2: нормализация узлов.
+  const byId = new Map();
+  const adj = new Map();
+  const nodeChunk = new Map();
+  const chunkNodes = new Map();
+  const nodeWayIds = new Map();
+  const taggedWayIds = new Set();
+  for (let ci = 0; ci < list.length; ci++) chunkNodes.set(ci, []);
+  for (let idx = 0; idx < patchedRecords.length; idx++) {
+    const { ci, raw } = patchedRecords[idx];
+    let effectiveRaw = raw;
+    let usedCoded = false;
+    if (raw && typeof raw === 'object' && typeof raw.id === 'string') {
+      const coded = codedById.get(raw.id);
+      if (coded && !codedUsed.has(raw.id)) {
+        effectiveRaw = coded;
+        usedCoded = true;
+      }
+    }
+    const node = normalizeNode(effectiveRaw, ci, defects);
+    if (!node) continue;
+    if (byId.has(node.id)) {
+      addDefect(defects, 'duplicate-node', `Узел ${node.id} повторяется; оставлена первая версия.`, { id: node.id, chunk: ci });
+      continue;
+    }
+    if (usedCoded) codedUsed.add(raw.id);
+    byId.set(node.id, node);
+    adj.set(node.id, []);
+    nodeChunk.set(node.id, ci);
+    if (chunkNodes.has(ci)) chunkNodes.get(ci).push(node);
+    const nWays = new Set();
+    collectWayIds(effectiveRaw, nWays);
+    if (nWays.size) {
+      nodeWayIds.set(node.id, [...nWays]);
+      for (const w of nWays) taggedWayIds.add(w);
+    }
+  }
+
+  // Проход 3: рёбра по слоям. removeEdges слоя удаляет прежние рёбра пары в обоих направлениях
+  // ДО добавления собственных рёбер этого слоя.
   const edges = [];
-  for (const { edge: raw, ci } of rawEdges) {
-    const edge = normalizeEdge(raw, ci, byId, compositesBySheet, defects);
-    if (!edge) continue;
-    edges.push(edge);
-    for (const w of edge.wayIds) taggedWayIds.add(w);
+  for (const layer of layers) {
+    if (!layer || !layer.chunk) continue;
+    if (layer.removePairs.length) {
+      const removeSet = new Set(layer.removePairs);
+      for (let k = edges.length - 1; k >= 0; k--) {
+        if (removeSet.has(pairKey(edges[k].a, edges[k].b))) edges.splice(k, 1);
+      }
+    }
+    for (const raw of layer.rawEdges) {
+      const edge = normalizeEdge(raw, layer.ci, byId, compositesBySheet, defects);
+      if (!edge) continue;
+      edges.push(edge);
+      for (const w of edge.wayIds) taggedWayIds.add(w);
+    }
+  }
+
+  // Смежность с физической длиной ребра (метры, не число узлов).
+  const geoIndex = { composites: compositesBySheet, sheetInfo };
+  for (const edge of edges) {
     const na = byId.get(edge.a);
     const nb = byId.get(edge.b);
-    const length = edge.kind === 'street'
-      ? polylineLength([na.point, ...edge.via, nb.point])
-      : 0;
+    const length = physicalMeters(geoIndex, edge, na, nb);
     adj.get(edge.a).push({ to: edge.b, kind: edge.kind, edge, dir: 1, length });
     adj.get(edge.b).push({ to: edge.a, kind: edge.kind, edge, dir: -1, length });
   }
 
   const { terms: buildingTerms, termsById: buildingTermsById } = buildBuildingTerms(atlasBuildings, byId);
 
-  return {
+  const index = {
     byId,
     edges,
     adj,
@@ -589,7 +831,22 @@ export function buildJourneyIndex(chunks, atlasIndex, composites) {
     taggedWayIds,
     buildingTerms,
     buildingTermsById,
+    gates: [],
+    yardNodes: new Set(),
+    insideIds: new Set(),
+    outsideIds: new Set(),
+    hasGates: false,
   };
+  index.yardNodes = computeYardNodes(index);
+  for (const node of byId.values()) {
+    if (isInsideGuardedNode(index, node)) index.insideIds.add(node.id);
+  }
+  for (const node of byId.values()) {
+    if (!isGateNode(node) && !index.insideIds.has(node.id)) index.outsideIds.add(node.id);
+  }
+  index.gates = [...byId.values()].filter(isGateNode);
+  index.hasGates = index.gates.length > 0;
+  return index;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -600,13 +857,100 @@ function transformPoint(index, sheet, point) {
   if (sheet === 0) return { level: 0, point: [point[0], point[1]] };
   const info = index && index.composites instanceof Map ? index.composites.get(sheet) : null;
   if (!info) return { level: sheet, point: [point[0], point[1]] };
+  // part.rotate: 0/90/180/270° по часовой вокруг начала координат (X→, Y↓),
+  // затем перенос в положительный квадрант: 90 → (+h, 0), 180 → (+w, +h), 270 → (0, +w).
+  let x = point[0];
+  let y = point[1];
+  const rot = info.rotate || 0;
+  if (rot === 90) {
+    const nx = info.h - y;
+    const ny = x;
+    x = nx;
+    y = ny;
+  } else if (rot === 180) {
+    const nx = info.w - x;
+    const ny = info.h - y;
+    x = nx;
+    y = ny;
+  } else if (rot === 270) {
+    const nx = y;
+    const ny = info.w - x;
+    x = nx;
+    y = ny;
+  }
   return {
     level: info.compositeId,
     point: [
-      round2(info.offset[0] + point[0] * info.scale),
-      round2(info.offset[1] + point[1] * info.scale),
+      round2(info.offset[0] + x * info.scale),
+      round2(info.offset[1] + y * info.scale),
     ],
   };
+}
+
+/* -------------------------------------------------------------------------- */
+/* Физическая длина и зоны графа                                               */
+/* -------------------------------------------------------------------------- */
+
+function sheetLengthFactor(index, sheet) {
+  if (sheet === 0) return 1;
+  const info = index && index.composites instanceof Map ? index.composites.get(sheet) : null;
+  return info && Number.isFinite(info.scale) && info.scale > 0 ? info.scale : 1;
+}
+
+// Длина ребра в «метрах»: улица/двор (лист 0) — как есть; walk — точки webp × масштаб части / 55;
+// seam — расстояние в координатах склейки / 55; неграфические переходы — 0.
+function physicalMeters(index, edge, na, nb) {
+  if (!edge || !na || !nb) return 0;
+  if (edge.kind === 'street') {
+    return polylineLength([na.point, ...(edge.via || []), nb.point]);
+  }
+  if (edge.kind === 'walk') {
+    const raw = polylineLength([na.point, ...(edge.via || []), nb.point]);
+    return (raw * sheetLengthFactor(index, na.sheet)) / PX_PER_METER;
+  }
+  if (edge.kind === 'seam') {
+    const pa = transformPoint(index, na.sheet, na.point).point;
+    const pb = transformPoint(index, nb.sheet, nb.point).point;
+    return Math.hypot(pa[0] - pb[0], pa[1] - pb[1]) / PX_PER_METER;
+  }
+  return 0;
+}
+
+function isGateNode(node) {
+  return !!node && (node.gate === true || GATE_ID_SET.has(node.id));
+}
+
+function nodeBuildingIdForZone(index, node) {
+  if (!node) return null;
+  if (isFiniteNum(node.sheet) && node.sheet > 0) {
+    const sb = sheetBuildingId(index, node.sheet);
+    if (Number.isFinite(sb)) return sb;
+  }
+  if (node.building !== undefined && node.building !== null && String(node.building).trim() !== '') {
+    const own = Number(node.building);
+    if (Number.isFinite(own)) return own;
+  }
+  return null;
+}
+
+function isGukInteriorNode(index, node) {
+  if (!node || node.sheet === 0 || isGateNode(node)) return false;
+  const bid = nodeBuildingIdForZone(index, node);
+  return bid != null && GUK_BUILDINGS.has(bid);
+}
+
+function endpointZone(index, node) {
+  if (isGateNode(node)) return 'gate';
+  if (isInsideGuardedNode(index, node)) return 'guk';
+  return 'outside';
+}
+
+// Охраняемая территория ГУК: внутренние узлы комплекса (15/17/19/21/22) и двор (yard-узлы).
+// Узлы КПП — граница, в неё не входят.
+function isInsideGuardedNode(index, node) {
+  if (!node || isGateNode(node)) return false;
+  if (isGukInteriorNode(index, node)) return true;
+  return !!(index && index.yardNodes instanceof Set && index.yardNodes.has(node.id));
 }
 
 export function journeyPoint(index, node) {
@@ -651,14 +995,27 @@ function nodeIsGuk(index, node) {
 
 function ownNodeSearchFields(node) {
   const label = typeof node.label === 'string' ? node.label.trim() : '';
+  const displayLabel = typeof node.displayLabel === 'string' ? node.displayLabel.trim() : '';
   const aliases = Array.isArray(node.aliases) ? node.aliases : [];
   const fields = [];
-  if (label) fields.push({ text: label, norm: normText(label), isLabel: true });
+  if (label) {
+    const norm = normText(label);
+    if (norm) fields.push({ text: label, norm, isLabel: true });
+  }
+  if (displayLabel && displayLabel !== label) {
+    const norm = normText(displayLabel);
+    if (norm) fields.push({ text: displayLabel, norm, isLabel: true, isDisplay: true });
+  }
   for (const alias of aliases) {
+    if (typeof alias !== 'string') continue;
     const norm = normText(alias);
     if (norm) fields.push({ text: alias, norm, isLabel: false });
   }
-  return { label, aliases, fields };
+  return { label, displayLabel, aliases, fields };
+}
+
+function isUncertainNode(node) {
+  return !!node && node.uncertain === true;
 }
 
 function nodeSearchFields(index, node) {
@@ -760,8 +1117,14 @@ function findBuildingSplit(index, qTokens) {
   return best;
 }
 
+function shownLabelOf(node) {
+  if (!node) return '';
+  if (typeof node.displayLabel === 'string' && node.displayLabel.trim()) return node.displayLabel.trim();
+  return typeof node.label === 'string' ? node.label.trim() : '';
+}
+
 function makeSearchResult(index, node, best) {
-  const label = typeof node.label === 'string' ? node.label.trim() : '';
+  const label = shownLabelOf(node);
   const aliases = Array.isArray(node.aliases) ? node.aliases : [];
   const kindWeight = node.kind === 'room' ? 0 : node.kind === 'building' ? 1 : 2;
   const sheetRank = node.notation === 'sheet' ? 1 : 0;
@@ -794,7 +1157,7 @@ function compareSearchResults(x, y) {
 function searchCombined(index, split, lim) {
   const results = [];
   for (const node of index.byId.values()) {
-    if (!SEARCHABLE_KINDS.has(node.kind)) continue;
+    if (!SEARCHABLE_KINDS.has(node.kind) || isUncertainNode(node)) continue;
     const buildingIds = nodeBuildingIds(index, node);
     let related = false;
     for (const id of buildingIds) {
@@ -811,6 +1174,53 @@ function searchCombined(index, split, lim) {
   return results.slice(0, lim).map((r) => r.node);
 }
 
+// Слово «проходная» ищет ТОЛЬКО реальные узлы контроля (gate:true), включая «Портал»;
+// старый уличный ориентир b:19 с псевдонимом «проходная №1» в выдачу не попадает.
+function searchGateNodes(index, qTokens, lim) {
+  const rest = [];
+  let gateWord = false;
+  for (const t of qTokens) {
+    if (/^проходн/.test(t) || t === 'кпп') gateWord = true;
+    else rest.push(t);
+  }
+  if (!gateWord) return null;
+  const results = [];
+  for (const node of index.byId.values()) {
+    if (!isGateNode(node) || isUncertainNode(node)) continue;
+    let best = null;
+    if (!rest.length) {
+      best = { tier: 0, sub: 0 };
+    } else {
+      const { fields } = nodeSearchFields(index, node);
+      if (!fields.length) continue;
+      const digitRest = rest.some((t) => /\d/.test(t));
+      for (const variant of queryVariants(rest)) {
+        const m = bestFieldMatch(fields, variant);
+        // «проходная 2» не должна цеплять «2-я Бауманская» у другого КПП по префиксу.
+        if (m && digitRest && m.tier >= 2) continue;
+        if (m && (!best || m.tier < best.tier || (m.tier === best.tier && m.sub < best.sub))) best = m;
+      }
+    }
+    if (!best) continue;
+    results.push(makeSearchResult(index, node, best));
+  }
+  results.sort(compareSearchResults);
+  return results.slice(0, lim).map((r) => r.node);
+}
+
+// Особые ориентиры: точные варианты «Э10»/«Э-10»/«Э 10» → yard:north по id и
+// «Портал ГУК» → gate:portal по id. Глобально дефисы не нормализуются (19-16, 102-э и т.п. не затрагиваются).
+function searchSpecialAnchor(index, qTokens) {
+  let id = null;
+  if (qTokens.length === 1 && qTokens[0] === 'э10') id = 'yard:north';
+  else if (qTokens.length === 2 && qTokens[0] === 'э' && (qTokens[1] === '10' || qTokens[1] === '-10')) id = 'yard:north';
+  else if (qTokens.length === 2 && qTokens[0] === 'портал' && qTokens[1] === 'гук') id = 'gate:portal';
+  if (!id) return null;
+  const node = index.byId.get(id);
+  if (!node || isUncertainNode(node) || !SEARCHABLE_KINDS.has(node.kind)) return null;
+  return node;
+}
+
 export function searchJourney(index, text, limit = 12) {
   if (!index || !(index.byId instanceof Map)) return [];
   const limNum = Number(limit);
@@ -820,12 +1230,20 @@ export function searchJourney(index, text, limit = 12) {
   if (!q) return [];
   const qTokens = q.split(' ').filter(Boolean);
 
+  const special = searchSpecialAnchor(index, qTokens);
+  if (special) return [special];
+
+  if (Array.isArray(index.gates) && index.gates.length) {
+    const gateResults = searchGateNodes(index, qTokens, lim);
+    if (gateResults) return gateResults;
+  }
+
   const split = findBuildingSplit(index, qTokens);
   if (split) return searchCombined(index, split, lim);
 
   const results = [];
   for (const node of index.byId.values()) {
-    if (!SEARCHABLE_KINDS.has(node.kind)) continue;
+    if (!SEARCHABLE_KINDS.has(node.kind) || isUncertainNode(node)) continue;
     const { fields } = nodeSearchFields(index, node);
     if (!fields.length) continue;
     let best = null;
@@ -899,16 +1317,12 @@ function isTerminalNode(node) {
 }
 
 function edgeCost(kind, preferLift, move) {
-  if (kind === 'street') {
-    // Улица: длина полилинии в метрах (масштаб 1 метр ≈ 1/100 условной единицы),
-    // чтобы выбирался реальный кратчайший переход (в т.ч. тоннель), а не путь по числу рёбер.
-    if (move && Number.isFinite(move.length) && move.length > 0) return 0.01 + move.length / 100;
-    return 1;
-  }
+  // Вес — физическая длина ребра (метры) + малый штраф за ребро; не число узлов.
   switch (kind) {
+    case 'street':
     case 'walk':
     case 'seam':
-      return 1;
+      return EDGE_EPS + (move && Number.isFinite(move.length) && move.length > 0 ? move.length : 0);
     case 'exit':
     case 'guide':
       return 3;
@@ -928,16 +1342,24 @@ function searchPath(index, startId, goalId, opts = {}) {
   const allowExplicitGap = opts.allowExplicitGap !== false;
   const syntheticLinks = opts.syntheticLinks || null;
   const maxSynthetic = opts.maxSynthetic == null ? MAX_SYNTHETIC_GAPS : opts.maxSynthetic;
+  const allowed = opts.allowed instanceof Set ? opts.allowed : null;
   const useSyn = !!syntheticLinks;
-  const keyOf = (id, used) => (useSyn ? `${id}\u0000${used}` : id);
+  const keyOf = (id, used, vm) => (useSyn ? `${id}\u0000${used}\u0000${vm}` : `${id}\u0000${vm}`);
+  const nextVerticalMode = (vm, kind) => {
+    if (kind === 'stairs') return 1;
+    if (kind === 'lift') return 2;
+    if (kind === 'exit' || kind === 'street' || kind === 'gate' || kind === 'gap') return 0;
+    return vm;
+  };
+  if (allowed && (!allowed.has(startId) || !allowed.has(goalId))) return null;
 
   const dist = new Map();
   const prev = new Map();
   let seq = 0;
   const heap = new MinHeap((x, y) => (x.cost - y.cost) || (x.seq - y.seq));
-  const startKey = keyOf(startId, 0);
+  const startKey = keyOf(startId, 0, 0);
   dist.set(startKey, 0);
-  heap.push({ key: startKey, id: startId, used: 0, cost: 0, seq: seq++ });
+  heap.push({ key: startKey, id: startId, used: 0, vm: 0, cost: 0, seq: seq++ });
 
   while (heap.size) {
     const cur = heap.pop();
@@ -952,21 +1374,27 @@ function searchPath(index, startId, goalId, opts = {}) {
       }
       moves.reverse();
       const nodes = [startId, ...moves.map((m) => m.to)];
-      return { nodes, moves };
+      return { nodes, moves, cost: cur.cost };
     }
     const node = index.byId.get(cur.id);
     if (!node) continue;
+    if (allowed && !allowed.has(cur.id)) continue;
     if (cur.id !== startId && cur.id !== goalId && isTerminalNode(node)) continue;
 
     const relax = (toId, kind, move, nextUsed) => {
       if (!index.byId.has(toId)) return;
-      const nk = keyOf(toId, nextUsed);
-      const nc = cur.cost + edgeCost(kind, preferLift, move);
+      if (allowed && !allowed.has(toId)) return;
+      const nextVm = nextVerticalMode(cur.vm, kind);
+      const nk = keyOf(toId, nextUsed, nextVm);
+      let extra = 0;
+      if (kind === 'stairs' && cur.vm === 2) extra = VERTICAL_SWITCH_PENALTY;
+      else if (kind === 'lift' && cur.vm === 1) extra = VERTICAL_SWITCH_PENALTY;
+      const nc = cur.cost + edgeCost(kind, preferLift, move) + extra;
       const old = dist.get(nk);
       if (old === undefined || nc < old) {
         dist.set(nk, nc);
         prev.set(nk, { prevKey: cur.key, move });
-        heap.push({ key: nk, id: toId, used: nextUsed, cost: nc, seq: seq++ });
+        heap.push({ key: nk, id: toId, used: nextUsed, vm: nextVm, cost: nc, seq: seq++ });
       }
     };
 
@@ -978,6 +1406,9 @@ function searchPath(index, startId, goalId, opts = {}) {
     if (useSyn && cur.used < maxSynthetic) {
       const links = syntheticLinks.get(cur.id) || [];
       for (const link of links) {
+        // Синтетическая связь не перебрасывает между КПП и не ведёт в/из чужой зоны:
+        // допустимость целевого узла определяется профилем (allowed) и построением ссылок.
+        if (isGateNode(index.byId.get(cur.id)) && isGateNode(index.byId.get(link.to))) continue;
         const move = { to: link.to, kind: 'gap', synthetic: true, gapKind: link.gapKind, edge: null, dir: 1 };
         relax(link.to, 'gap', move, cur.used + 1);
       }
@@ -1031,7 +1462,16 @@ function makeSyntheticLinks(index) {
 
   const buildings = [];
   const entrances = [];
+  const gates = [];
   for (const n of index.byId.values()) {
+    if (isUncertainNode(n)) continue;
+    if (isGateNode(n) && n.sheet === 0) {
+      const sid = unambiguousStreetBuildingId(index, n);
+      if (sid != null) {
+        gates.push({ node: n, sid });
+        continue;
+      }
+    }
     if (n.kind === 'building' && n.sheet === 0) {
       const sid = unambiguousStreetBuildingId(index, n);
       if (sid != null) buildings.push({ node: n, sid });
@@ -1042,7 +1482,7 @@ function makeSyntheticLinks(index) {
   }
 
   for (const node of index.byId.values()) {
-    if (node.sheet === 0) continue;
+    if (node.sheet === 0 || isUncertainNode(node)) continue;
     const sid = unambiguousStreetBuildingId(index, node);
     if (sid == null) continue; // неизвестный корпус не связываем даже с другим неизвестным
     // Только явно плановые точки (access:"plan", без доказанного прохода):
@@ -1055,10 +1495,16 @@ function makeSyntheticLinks(index) {
       for (const b of buildings) {
         if (b.sid === sid) linkBoth(node.id, b.node.id, 'plan-building');
       }
+      for (const g of gates) {
+        if (g.sid === sid) linkBoth(node.id, g.node.id, 'plan-gate');
+      }
     }
     if (node.kind === 'entrance') {
       for (const b of buildings) {
         if (b.sid === sid) linkBoth(node.id, b.node.id, 'entrance-building');
+      }
+      for (const g of gates) {
+        if (g.sid === sid) linkBoth(node.id, g.node.id, 'entrance-gate');
       }
     }
   }
@@ -1066,6 +1512,8 @@ function makeSyntheticLinks(index) {
 }
 
 function labelOf(node) {
+  // В текстах шагов и сообщений сохраняем исходный label (прежний публичный контракт);
+  // displayLabel и aliases из room-codes используются поиском и интерфейсом.
   return node && typeof node.label === 'string' ? node.label.trim() : '';
 }
 
@@ -1230,6 +1678,39 @@ function compressVerticalTitle(firstText, kind, fromFloor, toFloor, firstNode, l
   return `${verb}${kind === 'lift' ? ' на лифте' : ' по лестнице'}${namePart}${tail}.`;
 }
 
+function stairLetterOf(text) {
+  const m = /[Лл]естниц[а-яё]*\s+([А-ЯЁA-Z])(?=$|[\s(,.)])/u.exec(String(text || ''));
+  return m ? m[1] : null;
+}
+
+function stairKeyForMove(move, fromNode, toNode) {
+  const fromText = stairLetterOf(directionText(move));
+  if (fromText) return fromText;
+  if (move && move.edge) {
+    const edgeLetter = stairLetterOf(move.edge.text) || stairLetterOf(move.edge.back);
+    if (edgeLetter) return edgeLetter;
+  }
+  const a = stairLetterOf(labelOf(fromNode));
+  const b = stairLetterOf(labelOf(toNode));
+  if (a && b && a !== b) return a;
+  return a || b || null;
+}
+
+// Заголовок сжатой лестничной серии: без промежуточных этажей/листов, с полным диапазоном.
+function stairsChainTitle(firstText, fromFloor, toFloor, chainDir) {
+  const text = cleanStepText(firstText, '');
+  const range = fromFloor != null && toFloor != null ? floorRangePhrase(fromFloor, toFloor) : '';
+  if (range) {
+    let verb = chainDir === 'down' ? 'Спуститесь' : chainDir === 'up' ? 'Поднимитесь' : '';
+    if (!verb) verb = /^спуст/i.test(text) ? 'Спуститесь' : /^подним/i.test(text) ? 'Поднимитесь' : 'Перейдите';
+    let phrase = '';
+    const m = /(по\s+[^,.()]*?лестниц[а-яё]*[^,.()]*?)(?=\s+(?:с|со|на)\s+(?:-?\d+|этаж|след|пред)|\s*[.,(]|$)/iu.exec(text);
+    if (m) phrase = m[1].trim();
+    return cleanStepText(`${verb} ${phrase || 'по лестнице'} ${range}.`, 'Лестница');
+  }
+  return cleanStepText(compressVerticalTitle(firstText, 'stairs', fromFloor, toFloor, null, null), 'Лестница');
+}
+
 function makeCompressedVerticalStep(index, chainMoves, chainNodes, kind) {
   const firstNode = chainNodes[0];
   const lastNode = chainNodes[chainNodes.length - 1];
@@ -1239,12 +1720,14 @@ function makeCompressedVerticalStep(index, chainMoves, chainNodes, kind) {
   const lastParsed = parseFloorRange(lastText);
   const fromFloor = floorOfNode(index, firstNode) ?? firstParsed.from;
   const toFloor = floorOfNode(index, lastNode) ?? lastParsed.to;
-  const title = compressVerticalTitle(firstText, kind, fromFloor, toFloor, firstNode, lastNode);
+  const title = kind === 'stairs'
+    ? stairsChainTitle(firstText, fromFloor, toFloor, verticalDir(firstText))
+    : cleanStepText(compressVerticalTitle(firstText, kind, fromFloor, toFloor, firstNode, lastNode), kind === 'lift' ? 'Лифт' : 'Переход');
   const arrival = journeyPoint(index, lastNode);
   return {
     kind,
     title,
-    detail: pairText(firstNode, lastNode),
+    detail: cleanStepText(pairText(firstNode, lastNode), ''),
     level: arrival.level,
     points: [arrival.point],
     from: firstNode.id,
@@ -1258,6 +1741,164 @@ function pushPoint(points, point) {
   points.push([point[0], point[1]]);
 }
 
+// Чистим пользовательский текст шага от листов, швов, служебных id и координат.
+function cleanStepText(text, fallback = '') {
+  let s = String(text == null ? '' : text);
+  if (!s) return fallback;
+  s = s.replace(/\s*\([^()]*(?:лист|шов|seam|sheet)[^()]*\)/giu, '');
+  s = s.replace(/\bлист(?:ы|а|ов)?\s*№?\s*\d+(?:[^\s,;.)]*)?/giu, '');
+  s = s.replace(/\bшов\s+[^\s,;.)]+/giu, '');
+  s = s.replace(/\b(?:j|p|s|l|e|b|poi|gate|yard):[^\s,;.)]+/giu, '');
+  s = s.replace(/\(\s*-?\d+(?:[.,]\d+)?\s*[,;]\s*-?\d+(?:[.,]\d+)?\s*\)/gu, '');
+  s = s.replace(/\s*;?\s*безбарьерн[^.;]*/giu, '');
+  s = s.replace(/\s*в сторону роста\s+[a-zа-я]\s+на северной схеме/giu, '');
+  s = s.replace(/\(\s*\)/g, '');
+  s = s.replace(/\s+([.,;:])/g, '$1');
+  s = s.replace(/\s{2,}/g, ' ').trim();
+  s = s.replace(/^[,;:.]\s*/, '');
+  if (!s) return fallback;
+  return s;
+}
+
+const STEP_DETAIL_FALLBACK = {
+  walk: 'Пройдите по этажу.',
+  street: 'по пешеходной сети',
+  yard: 'Двор показан схематично.',
+  stairs: 'по лестнице',
+  lift: 'на лифте',
+  exit: 'к выходу',
+  guide: 'по указателям и подсказкам на месте',
+  gap: 'участок не проверен',
+  gate: 'Нужен пропуск.',
+  stop: 'Промежуточная точка маршрута.',
+};
+
+function sanitizeStep(st) {
+  if (!st || typeof st !== 'object') return st;
+  const fallbackTitle = st.kind === 'yard' ? 'Пройдите по двору' : st.kind === 'gate' ? 'Проходная' : 'Шаг';
+  const cleanedDetail = cleanStepText(st.detail, '');
+  return {
+    ...st,
+    title: cleanStepText(st.title, fallbackTitle) || fallbackTitle,
+    detail: cleanedDetail || STEP_DETAIL_FALLBACK[st.kind] || '',
+  };
+}
+
+const PART_PHRASES = {
+  north: {
+    name: 'Северное крыло', acc: 'северное крыло', gen: 'северного крыла', dat: 'северному крылу',
+    fromGen: 'из северного крыла', within: 'Вдоль северного циркуля', withinTitle: 'Пройдите вдоль северного циркуля',
+    adj: 'северного циркуля',
+  },
+  south: {
+    name: 'Южное крыло', acc: 'южное крыло', gen: 'южного крыла', dat: 'южному крылу',
+    fromGen: 'из южного крыла', within: 'Вдоль южного циркуля', withinTitle: 'Пройдите вдоль южного циркуля',
+    adj: 'южного циркуля',
+  },
+  tower: {
+    name: 'Высотка', acc: 'высотку', gen: 'высотки', dat: 'высотке',
+    fromGen: 'из высотки', within: 'Через холл высотки', withinTitle: 'Пройдите через холл высотки', adj: '',
+  },
+  palace: {
+    name: 'Дворец', acc: 'дворец', gen: 'дворца', dat: 'дворцу',
+    fromGen: 'из дворца', within: 'По дворцу', withinTitle: 'Пройдите по дворцу', adj: '',
+  },
+  club: {
+    name: 'Дом физики', acc: 'Дом физики', gen: 'Дома физики', dat: 'Дому физики',
+    fromGen: 'из Дома физики', within: 'По Дому физики', withinTitle: 'Пройдите по Дому физики', adj: '',
+  },
+};
+
+function partInfoForSheet(index, sheet) {
+  if (!index || !(index.composites instanceof Map)) return null;
+  const comp = index.composites.get(sheet);
+  if (!comp || typeof comp.title !== 'string' || !comp.title.trim()) return null;
+  const role = String(comp.role || '').toLowerCase();
+  let key = null;
+  if (PART_PHRASES[role]) key = role;
+  else {
+    const t = `${comp.role || ''} ${comp.title}`.toLowerCase();
+    if (/север|north/.test(t)) key = 'north';
+    else if (/юж|south/.test(t)) key = 'south';
+    else if (/высот|tower/.test(t)) key = 'tower';
+    else if (/двор|palace/.test(t)) key = 'palace';
+    else if (/физик|club/.test(t)) key = 'club';
+  }
+  if (!key) return null;
+  return { key, sheet, title: comp.title.trim() };
+}
+
+function partTransitionPhrase(fromKey, toKey) {
+  const f = PART_PHRASES[fromKey];
+  const t = PART_PHRASES[toKey];
+  if (!t) return '';
+  if (fromKey === 'tower' && toKey === 'north') return 'Через холл высотки в северное крыло';
+  if (fromKey === 'tower' && toKey === 'south') return 'Через холл высотки в южное крыло';
+  if (fromKey === 'north' && toKey === 'tower') return 'Вдоль северного циркуля к высотке';
+  if (fromKey === 'south' && toKey === 'tower') return 'Вдоль южного циркуля к высотке';
+  if (fromKey === 'palace' && toKey === 'tower') return 'Из дворца к высотке';
+  if (fromKey === 'tower' && toKey === 'palace') return 'Через высотку к дворцу';
+  if (fromKey === 'club' && toKey === 'tower') return 'Из Дома физики к высотке';
+  if (fromKey === 'tower' && toKey === 'club') return 'Через высотку к Дому физики';
+  if (fromKey === 'palace' && toKey === 'club') return 'Из дворца к Дому физики';
+  if (fromKey === 'club' && toKey === 'palace') return 'Из Дома физики во дворец';
+  return `К ${t.dat}`;
+}
+
+// Текст walk-шага при переходе между частями склеенного этажа.
+function partWalkText(curInfo, nextInfo, firstNode, lastNode) {
+  const curKey = curInfo ? curInfo.key : null;
+  const nextKey = nextInfo ? nextInfo.key : null;
+  const fromLabel = labelOf(firstNode);
+  const toLabel = labelOf(lastNode);
+  const curP = curKey ? PART_PHRASES[curKey] : null;
+  const nextP = nextKey ? PART_PHRASES[nextKey] : null;
+  const hasTransition = !!(curKey && nextKey && curKey !== nextKey);
+  const transition = hasTransition ? partTransitionPhrase(curKey, nextKey) : '';
+
+  if (firstNode.kind === 'room' && fromLabel) {
+    let detail = 'Пройдите по этажу.';
+    if (hasTransition) detail = `${transition}.`;
+    else if (curP) detail = `${curP.within}.`;
+    return { title: `Выйдите из «${fromLabel}»`, detail };
+  }
+  if (lastNode.kind === 'room' && toLabel) {
+    let detail = 'Пройдите по этажу.';
+    if (curP) detail = `${curP.within}.`;
+    else if (hasTransition) detail = `${transition}.`;
+    return { title: roomTargetTitle(lastNode), detail };
+  }
+  if (hasTransition) {
+    return {
+      title: transition,
+      detail: `Переход ${curP.fromGen} в ${nextP.acc}.`,
+    };
+  }
+  if (curP) {
+    const detail = toLabel ? `к «${toLabel}»` : (fromLabel ? `от «${fromLabel}»` : 'к следующему ориентиру');
+    return { title: curP.withinTitle, detail };
+  }
+  return walkStepText(firstNode, lastNode);
+}
+
+function lowerFirstLetter(text) {
+  const s = String(text || '').trim();
+  return s ? s[0].toLowerCase() + s.slice(1) : s;
+}
+
+function roomTargetTitle(node) {
+  const label = labelOf(node);
+  if (/^\d/.test(label)) return `Идите к аудитории ${label}`;
+  return `Идите к помещению «${label}»`;
+}
+
+function staircaseTargetTitle(label) {
+  const m = /^Лестница\s+(.+)$/iu.exec(label);
+  if (!m) return null;
+  const name = m[1].split('·')[0].trim();
+  return name ? `Найдите лестницу ${name}` : null;
+}
+
 function walkStepText(fromNode, toNode) {
   const fromLabel = labelOf(fromNode);
   const toLabel = labelOf(toNode);
@@ -1267,18 +1908,46 @@ function walkStepText(fromNode, toNode) {
       detail: toLabel ? `и пройдите к «${toLabel}»` : 'и пройдите дальше по коридору',
     };
   }
+  const orientation = fromLabel ? `Ориентир: ${lowerFirstLetter(fromLabel)}` : 'по этажу';
+  if (toNode.kind === 'stairs' && toLabel) {
+    const stairTitle = staircaseTargetTitle(toLabel);
+    if (stairTitle) return { title: stairTitle, detail: orientation };
+  }
+  if (toNode.kind === 'room' && toLabel) {
+    return {
+      title: roomTargetTitle(toNode),
+      detail: orientation,
+    };
+  }
+  if (toLabel) {
+    return {
+      title: `Пройдите к «${toLabel}»`,
+      detail: fromLabel ? `от «${fromLabel}»` : 'по этажу',
+    };
+  }
+  if (fromLabel) {
+    return {
+      title: 'Пройдите по коридору',
+      detail: `от «${fromLabel}»`,
+    };
+  }
   return {
     title: 'Пройдите по коридору',
-    detail: toLabel ? `к «${toLabel}»` : 'до следующего ориентира',
+    detail: 'до следующего ориентира',
   };
 }
 
-function streetStepText(fromNode, toNode, useTunnel) {
+function streetStepText(fromNode, toNode, useTunnel, movesCount = 0) {
   if (useTunnel) {
     return { title: TUNNEL_TITLE, detail: TUNNEL_DETAIL };
   }
   const a = labelOf(fromNode);
   const b = labelOf(toNode);
+  // Длинный уличный переход (несколько перекрёстков): называем цель в заголовке.
+  if (movesCount >= 4) {
+    if (b) return { title: `Пройдите по улице к «${b}»`, detail: a ? `от «${a}» к «${b}»` : `к «${b}»` };
+    if (a) return { title: `Пройдите по улице от «${a}»`, detail: 'по пешеходной сети' };
+  }
   let detail = 'по пешеходной сети';
   if (a && b) detail = `от «${a}» к «${b}»`;
   else if (b) detail = `к «${b}»`;
@@ -1352,65 +2021,333 @@ function makeEdgeStep(index, move, fromNode, toNode) {
   };
 }
 
+function isImportantCrossroad(node) {
+  if (!node || isGateNode(node)) return false;
+  if (node.important === true || node.landmark === true) return true;
+  if (node.kind === 'poi' || node.kind === 'entrance') return true;
+  return !!labelOf(node);
+}
+
+function turnAngleDeg(prevPoint, nodePoint, nextPoint) {
+  const ax = nodePoint[0] - prevPoint[0];
+  const ay = nodePoint[1] - prevPoint[1];
+  const bx = nextPoint[0] - nodePoint[0];
+  const by = nextPoint[1] - nodePoint[1];
+  const la = Math.hypot(ax, ay);
+  const lb = Math.hypot(bx, by);
+  if (la < 1e-6 || lb < 1e-6) return 0;
+  const dot = Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb)));
+  return (Math.acos(dot) * 180) / Math.PI;
+}
+
+// Двор: объединённый геометрический шаг для серии street с zone:"yard".
+const YARD_SCHEMA_DETAIL = 'Двор показан схематично.';
+
+function yardPlaceKind(node) {
+  const id = node ? node.id : '';
+  if (isGateNode(node)) return 'gate';
+  if (id === 'yard:right') return 'doorR';
+  if (id === 'yard:left') return 'doorL';
+  if (id === 'yard:north') return 'north';
+  if (id === 'j:0:acc-mon-c' || id === 'poi:0:monument') return 'monument';
+  if (id === 'j:0:acc-lower-c') return 'central';
+  return 'other';
+}
+
+function gateNameOf(node) {
+  return nodeName(node) || 'КПП';
+}
+
+function yardGenericTitle(startNode, endNode, segMoves, seqNodes) {
+  const sKind = yardPlaceKind(startNode);
+  const eKind = yardPlaceKind(endNode);
+  const gs = gateNameOf(startNode);
+  const ge = gateNameOf(endNode);
+  const hasTunnel = seqNodes.some((id) => id === 'j:0:acc-tunnel-n' || id === 'j:0:acc-tunnel-s');
+  if (hasTunnel || sKind === 'north' || eKind === 'north') {
+    if (sKind === 'north') return 'Войдите под арку и пройдите под дворцом, поверните направо';
+    return 'Пройдите под дворцом и поверните налево, под арку';
+  }
+  if (sKind === 'gate' && eKind === 'monument') return `Пройдите от ${gs} к памятнику, мимо фонтана`;
+  if (sKind === 'monument' && eKind === 'gate') return `Пройдите от памятника к ${ge}, мимо фонтана`;
+  if (sKind === 'gate' && eKind === 'central') return `Пройдите от ${gs} к центральному проходу дворца, мимо фонтана`;
+  if (sKind === 'central' && eKind === 'gate') return `Пройдите от центрального прохода дворца к ${ge}, мимо фонтана`;
+  if (sKind === 'monument' && eKind === 'doorR') return 'Встаньте спиной к памятнику и идите к правому входу во дворец';
+  if (sKind === 'monument' && eKind === 'doorL') return 'Встаньте спиной к памятнику и идите к левому входу во дворец';
+  if ((sKind === 'doorR' || sKind === 'doorL') && eKind === 'monument') return 'От дверей дворца пройдите к памятнику';
+  if ((sKind === 'doorR' || sKind === 'doorL') && eKind === 'central') return 'От дверей дворца пройдите к центральному проходу';
+  if (sKind === 'central' && eKind === 'doorR') return 'Пройдите от центрального прохода дворца к правому входу во дворец';
+  if (sKind === 'central' && eKind === 'doorL') return 'Пройдите от центрального прохода дворца к левому входу во дворец';
+  if (sKind === 'gate' && eKind === 'doorR') return `Пройдите от ${gs} к правому входу во дворец`;
+  if (sKind === 'gate' && eKind === 'doorL') return `Пройдите от ${gs} к левому входу во дворец`;
+  if ((sKind === 'doorR' || sKind === 'doorL') && eKind === 'gate') return `От дверей дворца пройдите к ${ge}`;
+  // Одиночное синтетическое ребро без известных ориентиров: сохраняем его направленный текст.
+  if (segMoves.length === 1) {
+    const text = cleanStepText(directionText(segMoves[0]), '');
+    if (text) return text;
+  }
+  return 'Пройдите по двору';
+}
+
+function makeYardMergedStep(index, moves, nodeIds, startIdx, endIdx) {
+  // moves[startIdx..endIdx-1], узлы nodeIds[startIdx..endIdx]
+  const points = [];
+  for (let k = startIdx; k < endIdx; k++) {
+    const mv = moves[k];
+    const fromNode = index.byId.get(nodeIds[k]);
+    const toNode = index.byId.get(nodeIds[k + 1]);
+    pushPoint(points, journeyPoint(index, fromNode).point);
+    if (mv.edge && Array.isArray(mv.edge.via) && mv.edge.via.length) {
+      const via = mv.dir === -1 ? [...mv.edge.via].reverse() : mv.edge.via;
+      for (const p of via) {
+        const tp = transformPoint(index, fromNode.sheet, p);
+        pushPoint(points, tp.point);
+      }
+    }
+    pushPoint(points, journeyPoint(index, toNode).point);
+  }
+  const startNode = index.byId.get(nodeIds[startIdx]);
+  const endNode = index.byId.get(nodeIds[endIdx]);
+  const segMoves = moves.slice(startIdx, endIdx);
+  const seqNodes = nodeIds.slice(startIdx, endIdx + 1);
+  const title = yardGenericTitle(startNode, endNode, segMoves, seqNodes);
+  return {
+    kind: 'yard',
+    title,
+    detail: YARD_SCHEMA_DETAIL,
+    level: 0,
+    points,
+    from: startNode.id,
+    to: endNode.id,
+  };
+}
+
+// Делит серию дворовых рёбер на 1–2 шага: к памятнику и к двери / через тоннель.
+function buildYardRunSteps(index, moves, nodeIds, fromIdx, toIdx) {
+  const seq = nodeIds.slice(fromIdx, toIdx + 1);
+  const posMon = seq.indexOf('j:0:acc-mon-c');
+  const posLower = seq.indexOf('j:0:acc-lower-c');
+  let splitPos = -1;
+  if (posMon > 0 && posMon < seq.length - 1) {
+    const after = seq.slice(posMon + 1);
+    const before = seq.slice(0, posMon);
+    const afterOnlyMonument = after.length === 1 && after[0] === 'poi:0:monument';
+    const beforeOnlyMonument = before.length === 1 && before[0] === 'poi:0:monument';
+    if (!afterOnlyMonument && !beforeOnlyMonument) splitPos = fromIdx + posMon;
+  } else if (posLower > 0 && posLower < seq.length - 1) {
+    splitPos = fromIdx + posLower;
+  }
+  if (splitPos > fromIdx && splitPos < toIdx) {
+    return [
+      makeYardMergedStep(index, moves, nodeIds, fromIdx, splitPos),
+      makeYardMergedStep(index, moves, nodeIds, splitPos, toIdx),
+    ];
+  }
+  return [makeYardMergedStep(index, moves, nodeIds, fromIdx, toIdx)];
+}
+
+// Сторона КПП по соседям в маршруте: двор/ГУК — территория, улица — город.
+function gateSidePhrase(index, prevNode, nextNode) {
+  const prevInside = !!prevNode && isInsideGuardedNode(index, prevNode);
+  const nextInside = !!nextNode && isInsideGuardedNode(index, nextNode);
+  if (!prevInside && nextInside) return 'Вход на территорию ГУК со стороны улицы';
+  if (prevInside && !nextInside) return 'Выход с территории ГУК на улицу';
+  if (prevInside && nextInside) return 'Проход через КПП по территории ГУК';
+  return 'У КПП со стороны улицы';
+}
+
+function makeGateStep(index, gateNode, prevNode, nextNode) {
+  const p = journeyPoint(index, gateNode);
+  const title = labelOf(gateNode) || 'Проходная';
+  const sidePhrase = gateSidePhrase(index, prevNode, nextNode);
+  const sideField = typeof gateNode.side === 'string' ? gateNode.side.trim().replace(/\.$/, '') : '';
+  const passField = typeof gateNode.pass === 'string' && gateNode.pass.trim()
+    ? gateNode.pass.trim().replace(/\.$/, '')
+    : 'Нужен пропуск';
+  let detail = sidePhrase;
+  if (sideField) detail += `. ${sideField}`;
+  detail += `. ${passField}.`;
+  return {
+    kind: 'gate',
+    title,
+    detail,
+    level: p.level,
+    points: [p.point],
+    from: gateNode.id,
+    to: gateNode.id,
+  };
+}
+
 function buildSteps(index, path) {
   const { nodes: nodeIds, moves } = path;
   const steps = [];
+  const gateDone = new Set();
+  const emitGateAt = (k) => {
+    if (k < 0 || k >= nodeIds.length || gateDone.has(k)) return;
+    const node = index.byId.get(nodeIds[k]);
+    if (!isGateNode(node)) return;
+    gateDone.add(k);
+    steps.push(makeGateStep(index, node, index.byId.get(nodeIds[k - 1]), index.byId.get(nodeIds[k + 1])));
+  };
+  if (nodeIds.length) emitGateAt(0);
   let i = 0;
   while (i < moves.length) {
+    emitGateAt(i);
     const move = moves[i];
     if (move.kind === 'walk' || move.kind === 'seam') {
-      const startNode = index.byId.get(nodeIds[i]);
-      const startDisplay = moveEndpointDisplay(index, moves[i], startNode);
-      const level = startDisplay.level;
-      const points = [];
-      pushPoint(points, startDisplay.point);
+      const startNode0 = index.byId.get(nodeIds[i]);
+      const level = moveEndpointDisplay(index, moves[i], startNode0).level;
+      const segs = [];
       let j = i;
-      let endNode = startNode;
       while (j < moves.length) {
         const mv = moves[j];
         if (mv.kind !== 'walk' && mv.kind !== 'seam') break;
+        if (j > i && isGateNode(index.byId.get(nodeIds[j]))) break;
         const fromNode = index.byId.get(nodeIds[j]);
         const toNode = index.byId.get(nodeIds[j + 1]);
-        const toDisplay = moveEndpointDisplay(index, mv, toNode);
-        if (toDisplay.level !== level) break;
+        const fromDisp = moveEndpointDisplay(index, mv, fromNode);
+        const toDisp = moveEndpointDisplay(index, mv, toNode);
+        if (fromDisp.level !== level || toDisp.level !== level) break;
+        const pts = [];
+        pushPoint(pts, fromDisp.point);
         if (mv.edge && Array.isArray(mv.edge.via) && mv.edge.via.length) {
           const via = mv.dir === -1 ? [...mv.edge.via].reverse() : mv.edge.via;
           for (const p of via) {
             const tp = transformPoint(index, fromNode.sheet, p);
-            if (tp.level === level) pushPoint(points, tp.point);
+            if (tp.level === level) pushPoint(pts, tp.point);
           }
         }
-        pushPoint(points, toDisplay.point);
-        endNode = toNode;
+        pushPoint(pts, toDisp.point);
+        segs.push({ fromNode, toNode, points: pts });
         j++;
       }
-      if (j === i) {
-        // На всякий случай: не должно случаться после валидации, но не зацикливаемся.
+      if (!segs.length) {
+        // Страховка: не зацикливаемся и не теряем ребро.
+        const fromNode = index.byId.get(nodeIds[i]);
         const toNode = index.byId.get(nodeIds[i + 1]);
-        const d = moveEndpointDisplay(index, moves[i], toNode);
-        pushPoint(points, d.point);
-        endNode = toNode;
-        j = i + 1;
+        const fromDisp = moveEndpointDisplay(index, moves[i], fromNode);
+        const toDisp = moveEndpointDisplay(index, moves[i], toNode);
+        const pts = [];
+        pushPoint(pts, fromDisp.point);
+        pushPoint(pts, toDisp.point);
+        const { title, detail } = walkStepText(fromNode, toNode);
+        steps.push({
+          kind: 'walk',
+          title,
+          detail,
+          level: fromDisp.level,
+          points: pts,
+          from: fromNode.id,
+          to: toNode.id,
+        });
+        i++;
+        continue;
       }
-      const { title, detail } = walkStepText(startNode, endNode);
-      steps.push({
-        kind: 'walk',
-        title,
-        detail,
-        level,
-        points,
-        from: startNode.id,
-        to: endNode.id,
-      });
+      // Переходы между частями склеенного этажа (швы внутри одной склейки): делим walk на части.
+      const seamIndices = [];
+      for (let s = 0; s < segs.length; s++) {
+        if (segs[s].fromNode.sheet !== segs[s].toNode.sheet) seamIndices.push(s);
+      }
+      let partSplitActive = false;
+      if (seamIndices.length) {
+        partSplitActive = true;
+        const involvedSheets = new Set();
+        for (const sg of segs) {
+          involvedSheets.add(sg.fromNode.sheet);
+          involvedSheets.add(sg.toNode.sheet);
+        }
+        for (const sh of involvedSheets) {
+          if (!partInfoForSheet(index, sh)) { partSplitActive = false; break; }
+        }
+      }
+      // Повороты на важных перекрёстках (именованные/ориентиры/entrance или флаги): отдельные шаги.
+      const splitAfter = new Set();
+      if (partSplitActive) {
+        // Шов в начале серии не отделяем пустым шагом — он войдёт в переход к следующей части.
+        for (const s of seamIndices) if (s > 0 && s < segs.length - 1) splitAfter.add(s);
+      }
+      for (let s = 0; s < segs.length - 1; s++) {
+        const midNode = segs[s].toNode;
+        if (isGateNode(midNode)) { splitAfter.add(s); continue; }
+        if (!isImportantCrossroad(midNode)) continue;
+        const prevPts = segs[s].points;
+        const nextPts = segs[s + 1].points;
+        const prevPoint = prevPts.length >= 2 ? prevPts[prevPts.length - 2] : prevPts[0];
+        const nodePoint = prevPts[prevPts.length - 1];
+        const nextPoint = nextPts.length >= 2 ? nextPts[1] : nextPts[0];
+        const angle = turnAngleDeg(prevPoint, nodePoint, nextPoint);
+        const force = midNode.kind === 'poi' || midNode.kind === 'entrance'
+          || midNode.important === true || midNode.landmark === true;
+        if (force || angle >= TURN_SPLIT_DEG) splitAfter.add(s);
+      }
+      let startSeg = 0;
+      const ends = [...splitAfter].sort((a, b) => a - b).map((s) => s + 1);
+      ends.push(segs.length);
+      for (const endSeg of ends) {
+        if (endSeg <= startSeg) continue;
+        const first = segs[startSeg];
+        const last = segs[endSeg - 1];
+        const points = first.points.map((p) => [p[0], p[1]]);
+        for (let s = startSeg + 1; s < endSeg; s++) {
+          for (const p of segs[s].points) pushPoint(points, p);
+        }
+        if (points.length < 2) {
+          const endDisp = moveEndpointDisplay(index, moves[endSeg - 1], last.toNode);
+          points.push([endDisp.point[0], endDisp.point[1]]);
+        }
+        let text;
+        if (partSplitActive) {
+          const curSheet = first.fromNode.sheet;
+          const curInfo = partInfoForSheet(index, curSheet);
+          const endSheet = last.toNode.sheet;
+          const nextInfo = endSheet !== curSheet ? partInfoForSheet(index, endSheet) : null;
+          text = partWalkText(curInfo, nextInfo, first.fromNode, last.toNode);
+        } else {
+          const firstSheet = first.fromNode.sheet;
+          const sameSheet = segs.slice(startSeg, endSeg).every((sg) => sg.fromNode.sheet === firstSheet && sg.toNode.sheet === firstSheet);
+          const curInfo = sameSheet ? partInfoForSheet(index, firstSheet) : null;
+          const lastLabel = labelOf(last.toNode);
+          if (curInfo && first.fromNode.kind !== 'room' && last.toNode.kind !== 'room' && !lastLabel) {
+            text = partWalkText(curInfo, null, first.fromNode, last.toNode);
+          } else {
+            text = walkStepText(first.fromNode, last.toNode);
+          }
+        }
+        steps.push({
+          kind: 'walk',
+          title: text.title,
+          detail: text.detail,
+          level,
+          points,
+          from: first.fromNode.id,
+          to: last.toNode.id,
+        });
+        startSeg = endSeg;
+      }
       i = j;
     } else if (move.kind === 'street') {
       const startNode = index.byId.get(nodeIds[i]);
+      if (move.edge && move.edge.zone === 'yard') {
+        // Серия дворовых рёбер: объединяем в 1–2 шага (к памятнику и к двери / через тоннель),
+        // сохраняя все via и точки в обоих направлениях.
+        let j = i;
+        while (j < moves.length && moves[j].kind === 'street' && moves[j].edge && moves[j].edge.zone === 'yard') {
+          if (j > i && isGateNode(index.byId.get(nodeIds[j]))) break;
+          j++;
+        }
+        const yardSteps = buildYardRunSteps(index, moves, nodeIds, i, j);
+        for (const st of yardSteps) steps.push(st);
+        i = j;
+        continue;
+      }
       const points = [];
       pushPoint(points, journeyPoint(index, startNode).point);
       let j = i;
       let endNode = startNode;
       while (j < moves.length && moves[j].kind === 'street') {
         const mv = moves[j];
+        if (mv.edge && mv.edge.zone === 'yard') break;
+        if (j > i && isGateNode(index.byId.get(nodeIds[j]))) break;
         const fromNode = index.byId.get(nodeIds[j]);
         const toNode = index.byId.get(nodeIds[j + 1]);
         if (mv.edge && Array.isArray(mv.edge.via) && mv.edge.via.length) {
@@ -1425,8 +2362,14 @@ function buildSteps(index, path) {
         endNode = toNode;
         j++;
       }
+      if (j === i) {
+        const toNode = index.byId.get(nodeIds[i + 1]);
+        pushPoint(points, journeyPoint(index, toNode).point);
+        endNode = toNode;
+        j = i + 1;
+      }
       const useTunnel = streetGroupUsesTunnel(index, moves, nodeIds, i, j);
-      const { title, detail } = streetStepText(startNode, endNode, useTunnel);
+      const { title, detail } = streetStepText(startNode, endNode, useTunnel, j - i);
       steps.push({
         kind: 'street',
         title,
@@ -1442,23 +2385,59 @@ function buildSteps(index, path) {
       const startNode = index.byId.get(nodeIds[i]);
       const firstToNode = index.byId.get(nodeIds[i + 1]);
       const chainDir = verticalDir(directionText(move));
-      const chainSuffix = verticalSuffix(startNode);
       const chainBuilding = buildingKeyOfNode(index, startNode);
-      const canChain = !!chainSuffix
-        && verticalSuffix(firstToNode) === chainSuffix
-        && buildingKeyOfNode(index, firstToNode) === chainBuilding;
+      const chainSuffix = verticalSuffix(startNode);
       const chainMoves = [move];
       const chainNodes = [startNode, firstToNode];
+      let chainKey = kind === 'stairs' ? stairKeyForMove(move, startNode, firstToNode) : null;
       let j = i + 1;
-      if (canChain) {
+      if (kind === 'lift') {
+        const canLiftChain = !!chainSuffix
+          && verticalSuffix(firstToNode) === chainSuffix
+          && buildingKeyOfNode(index, firstToNode) === chainBuilding;
+        if (canLiftChain) {
+          while (j < moves.length) {
+            const mv = moves[j];
+            if (mv.kind !== kind) break;
+            const fromNode = index.byId.get(nodeIds[j]);
+            const toNode = index.byId.get(nodeIds[j + 1]);
+            if (verticalDir(directionText(mv)) !== chainDir) break;
+            if (verticalSuffix(fromNode) !== chainSuffix || verticalSuffix(toNode) !== chainSuffix) break;
+            if (buildingKeyOfNode(index, fromNode) !== chainBuilding || buildingKeyOfNode(index, toNode) !== chainBuilding) break;
+            chainMoves.push(mv);
+            chainNodes.push(toNode);
+            j++;
+          }
+        }
+      } else {
         while (j < moves.length) {
           const mv = moves[j];
           if (mv.kind !== kind) break;
           const fromNode = index.byId.get(nodeIds[j]);
           const toNode = index.byId.get(nodeIds[j + 1]);
-          if (verticalDir(directionText(mv)) !== chainDir) break;
-          if (verticalSuffix(fromNode) !== chainSuffix || verticalSuffix(toNode) !== chainSuffix) break;
+          const mvDir = verticalDir(directionText(mv));
+          if (chainDir && mvDir && mvDir !== chainDir) break;
           if (buildingKeyOfNode(index, fromNode) !== chainBuilding || buildingKeyOfNode(index, toNode) !== chainBuilding) break;
+          const nextKey = stairKeyForMove(mv, fromNode, toNode);
+          let ok = true;
+          if (chainKey && nextKey && chainKey !== nextKey) ok = false;
+          else if (chainKey && !nextKey) {
+            const aL = stairLetterOf(labelOf(fromNode));
+            const bL = stairLetterOf(labelOf(toNode));
+            if (aL && aL !== chainKey) ok = false;
+            if (bL && bL !== chainKey) ok = false;
+          } else if (!chainKey && nextKey) {
+            const conflict = chainNodes.some((n) => {
+              const l = stairLetterOf(labelOf(n));
+              return l && l !== nextKey;
+            });
+            if (conflict) ok = false;
+            else chainKey = nextKey;
+          } else if (!chainKey && !nextKey) {
+            const sfx = verticalSuffix(startNode);
+            if (!sfx || verticalSuffix(fromNode) !== sfx || verticalSuffix(toNode) !== sfx) ok = false;
+          }
+          if (!ok) break;
           chainMoves.push(mv);
           chainNodes.push(toNode);
           j++;
@@ -1477,14 +2456,15 @@ function buildSteps(index, path) {
       i++;
     }
   }
-  return steps;
+  if (nodeIds.length) emitGateAt(nodeIds.length - 1);
+  return steps.map(sanitizeStep);
 }
 
 function makeStopStep(index, node) {
   const p = journeyPoint(index, node);
   return {
     kind: 'stop',
-    title: `Остановка: «${nodeName(node)}»`,
+    title: cleanStepText(`Остановка: «${nodeName(node)}»`, 'Остановка'),
     detail: 'Промежуточная точка маршрута.',
     level: p.level,
     points: [p.point],
@@ -1504,6 +2484,8 @@ function sameBuildingPointPair(index, aId, bId) {
   const a = index.byId.get(aId);
   const b = index.byId.get(bId);
   if (!isRoomOrPoi(a) || !isRoomOrPoi(b)) return false;
+  // КПП — якорь границы ГУК, а не «случайный выход»: синтетический gap к нему допустим.
+  if (isGateNode(a) || isGateNode(b)) return false;
   const sa = unambiguousStreetBuildingId(index, a);
   const sb = unambiguousStreetBuildingId(index, b);
   return sa != null && sb != null && sa === sb;
@@ -1516,10 +2498,11 @@ function hasAdjacentSyntheticGaps(path) {
   return false;
 }
 
-function planLeg(index, fromId, toId, preferLift, syntheticLinks) {
-  let path = searchPath(index, fromId, toId, { preferLift, allowExplicitGap: false, syntheticLinks: null });
+// Лестница резервных вариантов: без gap → с явными gap → с синтетическими gap (не более 2).
+function findProfilePath(index, fromId, toId, allowed, preferLift, syntheticLinks) {
+  let path = searchPath(index, fromId, toId, { preferLift, allowExplicitGap: false, syntheticLinks: null, allowed });
   if (!path) {
-    path = searchPath(index, fromId, toId, { preferLift, allowExplicitGap: true, syntheticLinks: null });
+    path = searchPath(index, fromId, toId, { preferLift, allowExplicitGap: true, syntheticLinks: null, allowed });
   }
   if (!path && syntheticLinks && !sameBuildingPointPair(index, fromId, toId)) {
     const candidate = searchPath(index, fromId, toId, {
@@ -1527,12 +2510,262 @@ function planLeg(index, fromId, toId, preferLift, syntheticLinks) {
       allowExplicitGap: true,
       syntheticLinks,
       maxSynthetic: MAX_SYNTHETIC_GAPS,
+      allowed,
     });
     // Два пустых синтетических gap подряд через один и тот же якорь не предлагаем.
-    if (candidate && !hasAdjacentSyntheticGaps(candidate)) path = candidate;
+    if (candidate && !hasAdjacentSyntheticGaps(candidate)) {
+      const syn = candidate.moves.filter((m) => m.synthetic).length;
+      if (syn <= MAX_SYNTHETIC_GAPS) path = candidate;
+    }
   }
-  if (!path) return null;
-  return buildSteps(index, path);
+  return path;
+}
+
+// КПП для внешней цели: адресный приоритет (контракт Astra), длина учитывается отдельно.
+function gatePreferenceForTarget(index, node) {
+  if (!node) return null;
+  const ids = new Set();
+  const own = Number(node.building);
+  if (Number.isFinite(own)) ids.add(own);
+  const sb = sheetBuildingId(index, node.sheet);
+  if (Number.isFinite(sb)) ids.add(sb);
+  let text = '';
+  const addText = (v) => { if (typeof v === 'string') text += ` ${v}`; };
+  addText(node.label);
+  addText(node.displayLabel);
+  if (Array.isArray(node.aliases)) for (const alias of node.aliases) addText(alias);
+  if (index.atlasBuildings instanceof Map) {
+    for (const id of ids) {
+      const b = index.atlasBuildings.get(id);
+      if (b) {
+        addText(b.address);
+        addText(b.name);
+        addText(b.block);
+      }
+    }
+  }
+  const t = text.toLowerCase().replace(/ё/g, 'е');
+  // Набережная: УЛК (20), Э (12), СМ (7) и адреса набережных → Портал (с Яузы).
+  if (/рубцовск|лефортовск|набережн|наб\./.test(t)) return 'gate:portal';
+  if (ids.has(20) || ids.has(12) || ids.has(7)) return 'gate:portal';
+  // Южный подход со стороны Бригадирского / Квантум Парка → КПП №2.
+  if (/бригадирск|квантум/.test(t) || ids.has(47)) return 'gate:2';
+  if (ids.has(45) || ids.has(28) || ids.has(29) || ids.has(37) || ids.has(38) || ids.has(10) || ids.has(11)) return 'gate:2';
+  // Подход от метро / северной части 2-й Бауманской (стр. 5, корпус 19) → КПП №1.
+  if (ids.has(19) || ids.has(5) || ids.has(13) || ids.has(14)) return 'gate:1';
+  if (/2-я бауманская,\s*д\.?\s*5\b/.test(t)) return 'gate:1';
+  return null;
+}
+
+function gateIdOrder(gid) {
+  const idx = GATE_IDS.indexOf(gid);
+  return idx >= 0 ? idx : GATE_IDS.length;
+}
+
+function concatPaths(first, second) {
+  return {
+    nodes: [...first.nodes, ...second.nodes.slice(1)],
+    moves: [...first.moves, ...second.moves],
+    cost: (first.cost || 0) + (second.cost || 0),
+  };
+}
+
+function pathGapCount(path) {
+  let gaps = 0;
+  let synthetic = 0;
+  for (const m of (path && path.moves) || []) {
+    if (m.kind === 'gap') gaps++;
+    if (m.synthetic) synthetic++;
+  }
+  return { gaps, synthetic };
+}
+
+const SOUTH_WING_SHEETS = new Set([117, 118, 119, 120, 121, 122, 123, 124, 125]);
+const NORTH_WING_SHEETS = new Set([102, 104, 105, 106, 107, 108, 109, 110]);
+const PALACE_CLUB_SHEETS = new Set([60, 62, 64, 66, 67, 68, 69, 70, 71, 72, 111, 113, 115, 134]);
+const PALACE_RIGHT_SHEETS = new Set([62, 64, 111]);
+const PALACE_RIGHT_MIN_X = 2150;
+
+// Дворец (листы 62/64/111, до поворота 180°): комнаты с исходной x > 2150 ближе
+// к правому входу (241, 243, 245, 246, 312, 314, 316, 318, 319, 323 и т.п.);
+// остальные (219, 329) — к левому.
+function palaceRoomPrefersRight(node, sh) {
+  if (!PALACE_RIGHT_SHEETS.has(sh) || !node || node.kind !== 'room') return false;
+  const p = node.point;
+  return Array.isArray(p) && Number.isFinite(Number(p[0])) && Number(p[0]) > PALACE_RIGHT_MIN_X;
+}
+
+// Приоритет стороны памятника для входящих/выходящих через КПП №1/2:
+// южное крыло + 433 → yard:right; северное крыло + 294/Э10 → yard:north (тоннель);
+// комнаты Дворца с x > 2150 → yard:right; остальной дворец (219) и Дом физики → yard:left.
+// Не запрет: при недоступности стороны — обычный путь. Портал не затрагивается.
+function preferredYardForGukNode(index, node) {
+  if (!node) return null;
+  const id = node.id;
+  if (id === 'yard:right' || id === 'yard:left' || id === 'yard:north') return id;
+  if (id === 'e:109:yard') return 'yard:north';
+  const bid = nodeBuildingIdForZone(index, node);
+  const sh = Number(node.sheet);
+  const lbl = String(node.displayLabel || node.label || '').trim();
+  if (id === 'p:78:433' || (lbl === '433' && (bid === 19 || sh === 78 || sh === 9104))) return 'yard:right';
+  if (palaceRoomPrefersRight(node, sh)) return 'yard:right';
+  if (bid === 22 || SOUTH_WING_SHEETS.has(sh)) return 'yard:right';
+  if (bid === 21 || NORTH_WING_SHEETS.has(sh)) return 'yard:north';
+  if (bid === 15 || bid === 17 || PALACE_CLUB_SHEETS.has(sh)) return 'yard:left';
+  return null;
+}
+
+function choosePreferredInsidePath(index, fromId, toId, viaId, allowed, preferLift, syntheticLinks) {
+  const normal = findProfilePath(index, fromId, toId, allowed, preferLift, syntheticLinks);
+  if (!viaId || viaId === fromId || viaId === toId) return normal;
+  if (!allowed || !allowed.has(viaId)) return normal;
+  const first = findProfilePath(index, fromId, viaId, allowed, preferLift, syntheticLinks);
+  const second = first ? findProfilePath(index, viaId, toId, allowed, preferLift, syntheticLinks) : null;
+  let viaPath = null;
+  if (first && second) {
+    viaPath = concatPaths(first, second);
+    const counts = pathGapCount(viaPath);
+    if (counts.synthetic > MAX_SYNTHETIC_GAPS || hasAdjacentSyntheticGaps(viaPath)) viaPath = null;
+  }
+  if (!viaPath) return normal;
+  if (!normal) return viaPath;
+  const gv = pathGapCount(viaPath).gaps;
+  const gn = pathGapCount(normal).gaps;
+  return gv <= gn ? viaPath : normal;
+}
+
+// Переход границы ГУК (комната/точка комплекса ↔ внешний корпус/улица):
+// путь раскладывается на «внутри охраняемой территории → выбранный КПП» и «КПП → снаружи».
+// Явный options.gateId вставляется только здесь и не переназначается, если через него есть путь;
+// если через явный КПП пути нет — резервный автоматический подбор.
+function planBoundaryLeg(index, fromId, toId, fromIsGuk, preferLift, syntheticLinks, explicitGateId) {
+  const insideId = fromIsGuk ? fromId : toId;
+  const outsideId = fromIsGuk ? toId : fromId;
+  const preference = gatePreferenceForTarget(index, index.byId.get(outsideId));
+  const gateNodes = Array.isArray(index.gates) ? index.gates : [];
+  const gateById = new Map(gateNodes.map((g) => [g.id, g]));
+  const insideNode = index.byId.get(insideId);
+  const sideYardPref = preferredYardForGukNode(index, insideNode);
+
+  const tryGate = (gateNode) => {
+    const gid = gateNode.id;
+    const allowedInside = new Set(index.insideIds);
+    allowedInside.add(gid);
+    const allowedOutside = new Set(index.outsideIds);
+    allowedOutside.add(gid);
+    // Сторона памятника важна только для КПП №1/2; Портал ведёт в высотку напрямую.
+    const prefYard = (gid === 'gate:1' || gid === 'gate:2') ? sideYardPref : null;
+    let pIn = null;
+    let pOut = null;
+    if (fromIsGuk) {
+      pIn = choosePreferredInsidePath(index, insideId, gid, prefYard, allowedInside, preferLift, syntheticLinks);
+      if (!pIn) return null;
+      pOut = findProfilePath(index, gid, outsideId, allowedOutside, preferLift, syntheticLinks);
+    } else {
+      pOut = findProfilePath(index, fromId, gid, allowedOutside, preferLift, syntheticLinks);
+      if (!pOut) return null;
+      pIn = choosePreferredInsidePath(index, gid, insideId, prefYard, allowedInside, preferLift, syntheticLinks);
+    }
+    if (!pIn || !pOut) return null;
+    const path = fromIsGuk ? concatPaths(pIn, pOut) : concatPaths(pOut, pIn);
+    const synthetic = path.moves.filter((m) => m.synthetic).length;
+    if (synthetic > MAX_SYNTHETIC_GAPS || hasAdjacentSyntheticGaps(path)) return null;
+    const gaps = path.moves.filter((m) => m.kind === 'gap').length;
+    return { gateId: gid, path, gaps };
+  };
+
+  const explicitRequested = explicitGateId || null;
+  const explicitGate = explicitRequested ? (gateById.get(explicitRequested) || null) : null;
+
+  // Явный КПП: если через него есть путь (в т.ч. частичный с gap) — используем именно его.
+  if (explicitGate) {
+    const direct = tryGate(explicitGate);
+    if (direct) return { path: direct.path, gateId: direct.gateId, fallbackNote: '', failReason: '' };
+  }
+
+  const candidates = [];
+  for (const gateNode of gateNodes) {
+    const tried = tryGate(gateNode);
+    if (!tried) continue;
+    const bias = preference && gateNode.id !== preference ? GATE_PRIORITY_BIAS : 0;
+    candidates.push({ ...tried, score: (tried.path.cost || 0) + bias });
+  }
+  candidates.sort((x, y) => (
+    x.gaps - y.gaps
+    || x.score - y.score
+    || gateIdOrder(x.gateId) - gateIdOrder(y.gateId)
+    || x.gateId.localeCompare(y.gateId)
+  ));
+
+  if (!explicitRequested) {
+    if (!candidates.length) return null;
+    const best = candidates[0];
+    return { path: best.path, gateId: best.gateId, fallbackNote: '', failReason: '' };
+  }
+
+  // Явный КПП недостижим (или отсутствует в данных): другой КПП — только с явным объяснением замены.
+  const requestedLabel = explicitGate ? `«${nodeName(explicitGate)}»` : '';
+  if (!candidates.length) {
+    const failReason = explicitGate
+      ? `Через выбранный КПП ${requestedLabel} нет размеченного прохода; путь через другие КПП не найден.`
+      : 'Выбранный КПП не найден в данных; путь через другие КПП не найден.';
+    return { path: null, gateId: null, fallbackNote: '', failReason };
+  }
+  const best = candidates[0];
+  const bestName = `«${nodeName(gateById.get(best.gateId) || { id: best.gateId })}»`;
+  const fallbackNote = explicitGate
+    ? `Выбранный КПП ${requestedLabel} недостижим: через него нет размеченного прохода — произведена замена, маршрут построен через ${bestName}.`
+    : `Выбранный КПП не найден в данных — произведена замена, маршрут построен через ${bestName}.`;
+  return { path: best.path, gateId: best.gateId, fallbackNote, failReason: '' };
+}
+
+function findLegPath(index, fromId, toId, opts) {
+  const { preferLift, syntheticLinks, gateId } = opts;
+  const fromNode = index.byId.get(fromId);
+  const toNode = index.byId.get(toId);
+  const zFrom = endpointZone(index, fromNode);
+  const zTo = endpointZone(index, toNode);
+  const isBoundary = (zFrom === 'guk' && zTo === 'outside') || (zFrom === 'outside' && zTo === 'guk');
+  let path = null;
+  let note = '';
+  let failReason = '';
+  if (!index.hasGates) {
+    // Старые данные без слоя КПП: прежнее поведение (резервный путь без зон).
+    path = findProfilePath(index, fromId, toId, null, preferLift, syntheticLinks);
+    if (gateId && isBoundary) {
+      if (path) note = 'В данных нет размеченных КПП — выбранный КПП не учтён.';
+      else failReason = 'В данных нет размеченных КПП, поэтому выбранный КПП учесть нельзя.';
+    }
+  } else if (zFrom === 'guk' && zTo === 'guk') {
+    // ГУК → ГУК: только внутри комплекса/двора; КПП исключены даже при переданном gateId.
+    path = findProfilePath(index, fromId, toId, index.insideIds, preferLift, syntheticLinks);
+  } else if (zFrom === 'outside' && zTo === 'outside') {
+    // Внешняя → внешняя: без ГУК/двора/КПП; переданный gateId на такой маршрут не влияет.
+    path = findProfilePath(index, fromId, toId, index.outsideIds, preferLift, syntheticLinks);
+  } else if (zFrom === 'gate' || zTo === 'gate') {
+    // КПП как старт/финиш равноправен; ведём в соответствующую зону без второго КПП.
+    const base = (zFrom === 'guk' || zTo === 'guk') ? index.insideIds : index.outsideIds;
+    const allowed = new Set(base);
+    if (zFrom === 'gate') allowed.add(fromId);
+    if (zTo === 'gate') allowed.add(toId);
+    const gateEndId = zFrom === 'gate' ? fromId : toId;
+    const otherNode = zFrom === 'gate' ? toNode : fromNode;
+    const prefYard = (gateEndId === 'gate:1' || gateEndId === 'gate:2')
+      && endpointZone(index, otherNode) === 'guk'
+      ? preferredYardForGukNode(index, otherNode)
+      : null;
+    path = choosePreferredInsidePath(index, fromId, toId, prefYard, allowed, preferLift, syntheticLinks);
+  } else {
+    const res = planBoundaryLeg(index, fromId, toId, zFrom === 'guk', preferLift, syntheticLinks, gateId);
+    if (res && res.path) {
+      path = res.path;
+      note = res.fallbackNote || '';
+    } else if (res && res.failReason) {
+      failReason = res.failReason;
+    }
+  }
+  if (!path) return { path: null, note: '', failReason };
+  return { path, note, failReason: '' };
 }
 
 function explainNoPath(index, a, b) {
@@ -1546,12 +2779,259 @@ function explainNoPath(index, a, b) {
   return 'связи между ними нет в размеченной сети (возможен разрыв между корпусами, этажами или группами данных).';
 }
 
+function isFloorOnlyNode(node) {
+  return !!node && node.floorOnly === true;
+}
+
+// floorOnly вне ГУК — ориентир этажа без точной координаты: ведём до уличного ориентира корпуса b:.
+function resolveFloorOnlyAnchor(index, node) {
+  if (!node) return null;
+  // Слой letters может явно указать anchorId (например, b:7).
+  if (typeof node.anchorId === 'string' && node.anchorId.trim()) {
+    const explicit = index.byId.get(node.anchorId.trim());
+    if (explicit && explicit.kind === 'building' && explicit.sheet === 0) return explicit;
+  }
+  let bid = null;
+  if (node.building !== undefined && node.building !== null && String(node.building).trim() !== '') {
+    const b = Number(node.building);
+    if (Number.isFinite(b)) bid = b;
+  }
+  if (bid == null && Number.isFinite(node.sheet) && node.sheet > 0) {
+    const sb = sheetBuildingId(index, node.sheet);
+    if (Number.isFinite(sb)) bid = sb;
+  }
+  if (bid == null) return null;
+  const direct = index.byId.get(`b:${bid}`);
+  if (direct && direct.kind === 'building' && direct.sheet === 0) return direct;
+  for (const n of index.byId.values()) {
+    if (n.kind === 'building' && n.sheet === 0 && Number(n.building) === bid) return n;
+  }
+  return null;
+}
+
+function floorOnlyNote(node, anchor) {
+  return `«${nodeName(node)}» — ориентир этажа без точной координаты и подтверждённого входа: маршрут построен только до ориентира корпуса «${nodeName(anchor)}», не к двери аудитории.`;
+}
+
+// floorOnly внутри ГУК: не выводим на улицу через b:19, а ведём до достоверного узла
+// нужного этажа своей части (лестница/лифт/вход) с честным ограничением.
+const PART_GENITIVE_BY_BUILDING = {
+  15: 'дворца',
+  17: 'клубного корпуса',
+  19: 'высотки',
+  21: 'северного крыла',
+  22: 'южного крыла',
+};
+const FLOOR_ORDINALS_RU = {
+  1: 'Первый', 2: 'Второй', 3: 'Третий', 4: 'Четвёртый', 5: 'Пятый',
+  6: 'Шестой', 7: 'Седьмой', 8: 'Восьмой', 9: 'Девятый', 10: 'Десятый',
+  11: 'Одиннадцатый', 12: 'Двенадцатый', 13: 'Тринадцатый', 14: 'Четырнадцатый', 15: 'Пятнадцатый',
+};
+
+function floorOrdinalRu(floor) {
+  const n = Number(floor);
+  if (!Number.isFinite(n)) return null;
+  if (n < 0) return 'Подвальный';
+  return FLOOR_ORDINALS_RU[n] || `${n}-й`;
+}
+
+function gukFloorPartInfo(node) {
+  if (!node) return null;
+  const bid = Number(node.building);
+  if (!GUK_BUILDINGS.has(bid)) return null;
+  const gen = PART_GENITIVE_BY_BUILDING[bid] || 'корпуса';
+  let floor = null;
+  if (node.floor !== undefined && node.floor !== null && String(node.floor).trim() !== '') {
+    const f = Number(node.floor);
+    if (Number.isFinite(f)) floor = f;
+  }
+  const ord = floor != null ? floorOrdinalRu(floor) : null;
+  const phrase = ord
+    ? `${ord} этаж ${gen}, дальше номер уточните на месте`
+    : `Ориентир этажа (${gen}), дальше номер уточните на месте`;
+  return { bid, floor, gen, phrase };
+}
+
+function atlasLevelForGukFloor(index, bid, floor) {
+  const b = index.atlasBuildings instanceof Map ? index.atlasBuildings.get(bid) : null;
+  if (!b || !Array.isArray(b.levels)) return null;
+  const target = String(floor);
+  for (const lvl of b.levels) {
+    if (!lvl || lvl.id == null) continue;
+    if (String(lvl.label == null ? '' : lvl.label).trim() === target) return Number(lvl.id);
+  }
+  for (const lvl of b.levels) {
+    if (!lvl || lvl.id == null) continue;
+    const raw = String(lvl.label == null ? '' : lvl.label).trim();
+    if (/антр/i.test(raw)) continue;
+    const m = /^(-?\d+)/.exec(raw);
+    if (m && Number(m[1]) === Number(floor)) return Number(lvl.id);
+  }
+  return null;
+}
+
+// Достоверные ориентиры листа: лестницы, лифты/холлы, входы (не комнаты и не спорные точки).
+function reliableGukSheetNodes(index, sheet) {
+  const list = [];
+  for (const n of index.byId.values()) {
+    if (n.sheet !== sheet) continue;
+    if (n.uncertain === true || n.floorOnly === true) continue;
+    if (n.kind === 'stairs' || n.kind === 'lift' || n.kind === 'entrance') list.push(n);
+  }
+  return list.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+}
+
+// Кандидаты — достоверные узлы (лестница/лифт/вход) на листе нужного этажа части ГУК.
+// Если на листе есть вход-шов из других частей, оставляем ближайшие к нему по листу.
+function gukFloorAnchorCandidates(index, node) {
+  const info = gukFloorPartInfo(node);
+  if (!info || info.floor == null) return [];
+  const sheet = atlasLevelForGukFloor(index, info.bid, info.floor);
+  if (sheet == null) return [];
+  const reliable = reliableGukSheetNodes(index, sheet).filter((n) => n.id !== node.id);
+  if (!reliable.length) return [];
+  const entries = new Set();
+  for (const e of index.edges) {
+    if (e.kind !== 'seam') continue;
+    const a = index.byId.get(e.a);
+    const b = index.byId.get(e.b);
+    if (!a || !b) continue;
+    if (a.sheet === sheet && b.sheet !== sheet) entries.add(a.id);
+    if (b.sheet === sheet && a.sheet !== sheet) entries.add(b.id);
+  }
+  if (entries.size) {
+    const dist = new Map();
+    const queue = [];
+    for (const id of entries) { dist.set(id, 0); queue.push(id); }
+    for (let qi = 0; qi < queue.length; qi++) {
+      const id = queue[qi];
+      const d = dist.get(id);
+      for (const rec of index.adj.get(id) || []) {
+        if (rec.kind === 'gap') continue;
+        const to = index.byId.get(rec.to);
+        if (!to || to.sheet !== sheet) continue;
+        if (to.kind === 'room' || to.uncertain === true || to.floorOnly === true) continue;
+        if (dist.has(to.id)) continue;
+        dist.set(to.id, d + 1);
+        queue.push(to.id);
+      }
+    }
+    let bestD = Infinity;
+    for (const n of reliable) {
+      const d = dist.get(n.id);
+      if (d != null && d < bestD) bestD = d;
+    }
+    if (Number.isFinite(bestD)) {
+      const filtered = reliable.filter((n) => dist.get(n.id) === bestD).map((n) => n.id).sort((a, b) => a.localeCompare(b));
+      if (filtered.length) return filtered;
+    }
+  }
+  return reliable.map((n) => n.id).sort((a, b) => a.localeCompare(b));
+}
+
+// Комната ГУК с однозначным листом/корпусом (не floorOnly, не uncertain, лист > 0).
+function isGukRoomNode(index, node) {
+  if (!node || node.kind !== 'room' || node.uncertain === true || isGateNode(node) || isFloorOnlyNode(node)) return false;
+  const sh = Number(node.sheet);
+  if (!Number.isFinite(sh) || sh <= 0) return false;
+  const sb = sheetBuildingId(index, sh);
+  if (!Number.isFinite(sb) || !GUK_BUILDINGS.has(sb)) return false;
+  if (node.building !== undefined && node.building !== null && String(node.building).trim() !== '') {
+    const own = Number(node.building);
+    if (!Number.isFinite(own) || streetBuildingId(own) !== streetBuildingId(sb)) return false;
+  }
+  return true;
+}
+
+function roomUnverifiedHint(room) {
+  const label = labelOf(room) || nodeName(room);
+  return `Дальше до ${label} проход не проверен. Сверьтесь с планом.`;
+}
+
+// Компактный резерв для комнаты ГУК, если плечо вышло пустым (none) или единственным
+// синтетическим gap к комнате: ведём доказанным путём до лестницы/лифта/холла ЕЁ листа,
+// без линии к неподтверждённой двери, и добавляем честный текст про дальнейший проход.
+function tryGukRoomLandingFallback(index, da, db, best, opts) {
+  if (da.type !== 'node' || db.type !== 'node') return null;
+  const nodeA = index.byId.get(da.id);
+  const nodeB = index.byId.get(db.id);
+  const roomA = isGukRoomNode(index, nodeA) ? nodeA : null;
+  const roomB = isGukRoomNode(index, nodeB) ? nodeB : null;
+  if (!roomA && !roomB) return null;
+  // Для маршрута из комнаты ГУК наружу (не через ГУК/КПП) оставляем прежний честный gap:
+  // резерв нужен для подходов к комнате ГУК (из ГУК/КПП/улицы) и обратных маршрутов к ГУК/КПП.
+  if (roomA && !roomB && endpointZone(index, nodeB) === 'outside') return null;
+
+  let variants = [];
+  if (best) {
+    const gp = pathGapCount(best.path);
+    // Явные gap-рёбра и полноценные маршруты не подменяем.
+    if (!(gp.gaps === 1 && gp.synthetic === 1)) return null;
+    const nodes = best.path.nodes;
+    const moves = best.path.moves;
+    const incident = (room) => {
+      if (!room) return false;
+      const i = nodes.indexOf(room.id);
+      if (i < 0) return false;
+      if (i === 0) return !!(moves[0] && moves[0].synthetic);
+      if (i === nodes.length - 1) return !!(moves[moves.length - 1] && moves[moves.length - 1].synthetic);
+      return false;
+    };
+    const mustA = incident(roomA);
+    const mustB = incident(roomB);
+    if (!mustA && !mustB) return null;
+    variants = [{ subA: mustA, subB: mustB }];
+  } else {
+    if (roomA) variants.push({ subA: true, subB: false });
+    if (roomB) variants.push({ subA: false, subB: true });
+    if (roomA && roomB) variants.push({ subA: true, subB: true });
+  }
+
+  for (const variant of variants) {
+    const aCands = variant.subA
+      ? reliableGukSheetNodes(index, roomA.sheet).map((n) => n.id)
+      : [da.id];
+    const bCands = variant.subB
+      ? reliableGukSheetNodes(index, roomB.sheet).map((n) => n.id)
+      : [db.id];
+    if (!aCands.length || !bCands.length) continue;
+    let pick = null;
+    for (const ca of aCands) {
+      for (const cb of bCands) {
+        const r = findLegPath(index, ca, cb, opts);
+        if (!r.path) continue;
+        // Только доказанный путь до ориентира листа (без gap, явных и синтетических).
+        if (pathGapCount(r.path).gaps !== 0) continue;
+        const cost = r.path.cost || 0;
+        if (!pick || cost < pick.cost) {
+          pick = { a: ca, b: cb, path: r.path, note: r.note, cost, gaps: 0, synthetic: 0 };
+        }
+      }
+    }
+    if (!pick) continue;
+    const hints = [];
+    if (variant.subA && roomA) hints.push({ end: 'start', text: roomUnverifiedHint(roomA) });
+    if (variant.subB && roomB) hints.push({ end: 'end', text: roomUnverifiedHint(roomB) });
+    return { best: pick, hints };
+  }
+  return null;
+}
+
 export function planJourney(index, refs, options = {}) {
-  const result = (status, steps, message) => ({ status, steps, message });
+  const result = (status, steps, message) => {
+    const gateIds = [];
+    for (const st of steps) {
+      if (st && st.kind === 'gate' && !gateIds.includes(st.from)) gateIds.push(st.from);
+    }
+    return { status, steps, message, gateIds };
+  };
   if (!index || !(index.byId instanceof Map)) {
     return result('none', [], 'Индекс маршрутов недоступен.');
   }
   const preferLift = !!(options && options.preferLift);
+  const gateId = options && typeof options.gateId === 'string' && options.gateId.trim()
+    ? options.gateId.trim()
+    : null;
   if (!Array.isArray(refs) || refs.length < 2) {
     return result('none', [], 'Нужно указать начальную и конечную точки (от 2 до 5).');
   }
@@ -1559,7 +3039,10 @@ export function planJourney(index, refs, options = {}) {
     return result('none', [], 'Слишком много точек маршрута: допустимо от 2 до 5 с промежуточными остановками.');
   }
 
-  const ids = [];
+  const descs = [];
+  const originalIds = [];
+  const floorNotes = []; // floorOnly вне ГУК
+  const gukFloorPhrases = []; // floorOnly внутри ГУК
   for (const ref of refs) {
     const id = typeof ref === 'string' ? ref : (ref && typeof ref.id === 'string' ? ref.id : null);
     if (!id) return result('none', [], 'Некорректная ссылка на точку маршрута.');
@@ -1573,46 +3056,184 @@ export function planJourney(index, refs, options = {}) {
       }
       return result('none', [], `Точка «${id}» не найдена в размеченной сети.${hint}`);
     }
-    ids.push(id);
+    originalIds.push(id);
+    if (isFloorOnlyNode(node)) {
+      const gukInfo = gukFloorPartInfo(node);
+      if (gukInfo) {
+        const candidates = gukFloorAnchorCandidates(index, node);
+        if (!candidates.length) {
+          return result('none', [], `Маршрут к аудитории не строится: ${gukInfo.phrase}. Размеченный узел этого этажа в сети не найден; уличные обходы внутри ГУК не используются.`);
+        }
+        descs.push({ originalId: id, type: 'floorGuk', node, info: gukInfo, candidates, phrase: gukInfo.phrase });
+        if (!gukFloorPhrases.includes(gukInfo.phrase)) gukFloorPhrases.push(gukInfo.phrase);
+      } else {
+        const anchor = resolveFloorOnlyAnchor(index, node);
+        if (!anchor) {
+          return result('none', [], `Точка «${nodeName(node)}» — ориентир этажа без точной координаты и подтверждённого входа; уличный ориентир её корпуса не найден в размеченной сети, поэтому маршрут к ней не строится.`);
+        }
+        const noteText = floorOnlyNote(node, anchor);
+        if (!floorNotes.includes(noteText)) floorNotes.push(noteText);
+        descs.push({ originalId: id, type: 'node', node: anchor, id: anchor.id });
+      }
+    } else {
+      descs.push({ originalId: id, type: 'node', node, id });
+    }
   }
 
+  const keyOfDesc = (d) => (d.type === 'floorGuk' ? `fl:${d.originalId}` : d.id);
   const waypoints = [];
-  for (const id of ids) {
-    if (!waypoints.length || waypoints[waypoints.length - 1] !== id) waypoints.push(id);
+  for (const d of descs) {
+    const k = keyOfDesc(d);
+    if (!waypoints.length || waypoints[waypoints.length - 1]._key !== k) {
+      d._key = k;
+      waypoints.push(d);
+    }
   }
+  const gukPhraseTail = () => (gukFloorPhrases.length ? ` ${gukFloorPhrases.map((p) => `${p}.`).join(' ')}` : '');
+  const floorTailAll = () => {
+    const parts = [];
+    if (gukFloorPhrases.length) parts.push(gukFloorPhrases.map((p) => `${p}.`).join(' '));
+    for (const n of floorNotes) parts.push(n);
+    return parts.length ? ` ${parts.join(' ')}` : '';
+  };
   if (waypoints.length === 1) {
-    return result('same', [], 'Начальная и конечная точки совпадают.');
+    const sameOriginal = originalIds.every((x) => x === originalIds[0]);
+    if ((gukFloorPhrases.length || floorNotes.length) && !sameOriginal) {
+      return result('none', [], `Маршрут к аудитории не строится:${floorTailAll()}`);
+    }
+    return result('same', [], `Начальная и конечная точки совпадают.${floorTailAll()}`);
   }
 
   const syntheticLinks = makeSyntheticLinks(index);
   const legs = [];
+  const notes = [];
+  const landingNotes = [];
+  const resolved = new Map();
+  // Резерв «до ориентира листа» — только для прямого маршрута без остановок/через и не для floorOnly.
+  const allowLandingFallback = waypoints.length === 2 && descs.length === 2 && !descs.some((d) => d.type === 'floorGuk');
   for (let k = 0; k < waypoints.length - 1; k++) {
-    const a = waypoints[k];
-    const b = waypoints[k + 1];
-    const steps = planLeg(index, a, b, preferLift, syntheticLinks);
-    if (!steps) {
-      const na = index.byId.get(a);
-      const nb = index.byId.get(b);
-      const reason = explainNoPath(index, na, nb);
-      return result('none', [], `Не удалось построить участок «${nodeName(na)}» → «${nodeName(nb)}»: ${reason}`);
+    const da = waypoints[k];
+    const db = waypoints[k + 1];
+    const aCands = da.type === 'floorGuk' ? (resolved.has(k) ? [resolved.get(k)] : da.candidates) : [da.id];
+    const bCands = db.type === 'floorGuk' ? (resolved.has(k + 1) ? [resolved.get(k + 1)] : db.candidates) : [db.id];
+    let best = null;
+    let failReason = '';
+    for (const ca of aCands) {
+      for (const cb of bCands) {
+        const r = findLegPath(index, ca, cb, { preferLift, syntheticLinks, gateId });
+        if (r.path) {
+          const cnt = pathGapCount(r.path);
+          const cost = r.path.cost || 0;
+          if (!best || cnt.gaps < best.gaps || (cnt.gaps === best.gaps && cost < best.cost)) {
+            best = { a: ca, b: cb, path: r.path, note: r.note, gaps: cnt.gaps, cost };
+          }
+        } else if (r.failReason) {
+          failReason = r.failReason;
+        }
+      }
     }
-    legs.push(steps);
+    let landingStartHints = [];
+    let landingEndHints = [];
+    if (allowLandingFallback) {
+      const fb = tryGukRoomLandingFallback(index, da, db, best, { preferLift, syntheticLinks, gateId });
+      if (fb) {
+        best = fb.best;
+        failReason = '';
+        for (const h of fb.hints) {
+          landingNotes.push(h.text);
+          if (h.end === 'start') landingStartHints.push(h.text);
+          else landingEndHints.push(h.text);
+        }
+      }
+    }
+    if (!best) {
+      const aNode = da.type === 'floorGuk' ? da.node : index.byId.get(da.id);
+      const bNode = db.type === 'floorGuk' ? db.node : index.byId.get(db.id);
+      let reason = explainNoPath(index, aNode, bNode);
+      const floorGukInvolved = da.type === 'floorGuk' || db.type === 'floorGuk';
+      if (failReason) {
+        reason += ` ${failReason}`;
+      } else if (floorGukInvolved) {
+        const other = da.type === 'floorGuk' ? db : da;
+        const otherNode = other.type === 'floorGuk' ? null : index.byId.get(other.id);
+        if (otherNode && index.hasGates && endpointZone(index, otherNode) === 'outside') {
+          reason += ' Через КПП и внутри ГУК маршрут к узлу этого этажа не найден.';
+        } else if (index.hasGates) {
+          reason += ' Внутри комплекса ГУК маршрут к узлу этого этажа не найден; уличные обходы не используются.';
+        }
+      } else if (index.hasGates) {
+        const za = endpointZone(index, aNode);
+        const zb = endpointZone(index, bNode);
+        if ((za === 'guk' && zb === 'outside') || (za === 'outside' && zb === 'guk')) {
+          reason += ' Через КПП маршрут не найден.';
+        } else if (za === 'guk' && zb === 'guk') {
+          reason += ' Внутри ГУК путь не найден; выходить на улицу между помещениями комплекса нельзя.';
+        } else if (za === 'outside' && zb === 'outside') {
+          reason += ' Транзит через охраняемую территорию ГУК запрещён.';
+        }
+      }
+      return result('none', [], `Не удалось построить участок «${nodeName(aNode)}» → «${nodeName(bNode)}»: ${reason}${floorTailAll()}`);
+    }
+    if (da.type === 'floorGuk') resolved.set(k, best.a);
+    if (db.type === 'floorGuk') resolved.set(k + 1, best.b);
+    let legSteps = buildSteps(index, best.path);
+    const startPhrases = [
+      ...(da.type === 'floorGuk' ? [`${da.phrase}.`] : []),
+      ...landingStartHints,
+    ];
+    const endPhrases = [
+      ...(db.type === 'floorGuk' ? [`${db.phrase}.`] : []),
+      ...landingEndHints,
+    ];
+    if (legSteps.length) {
+      if (startPhrases.length) {
+        const firstSt = legSteps[0];
+        legSteps[0] = sanitizeStep({ ...firstSt, detail: `${firstSt.detail} ${startPhrases.join(' ')}`.trim() });
+      }
+      if (endPhrases.length) {
+        const idxLast = legSteps.length - 1;
+        const lastSt = legSteps[idxLast];
+        legSteps[idxLast] = sanitizeStep({ ...lastSt, detail: `${lastSt.detail} ${endPhrases.join(' ')}`.trim() });
+      }
+    }
+    legs.push({ steps: legSteps, endId: best.b });
+    if (best.note) notes.push(best.note);
   }
 
   const steps = [];
   let gaps = 0;
   for (let k = 0; k < legs.length; k++) {
-    for (const st of legs[k]) {
+    for (const st of legs[k].steps) {
       steps.push(st);
       if (st.kind === 'gap') gaps++;
     }
     if (k < legs.length - 1) {
-      steps.push(makeStopStep(index, index.byId.get(waypoints[k + 1])));
+      const stopNode = index.byId.get(legs[k].endId);
+      if (stopNode) steps.push(makeStopStep(index, stopNode));
     }
   }
-  if (!steps.length) return result('same', [], 'Начальная и конечная точки совпадают.');
-  if (gaps > 0) {
-    return result('partial', steps, `Маршрут построен не полностью: неразмеченных участков — ${gaps}; он не проверен целиком.`);
+  const noteTail = notes.length ? ` ${notes.join(' ')}` : '';
+  const floorTail = floorTailAll();
+  const landingTail = landingNotes.length ? ` ${landingNotes.join(' ')}` : '';
+  if (!steps.length) {
+    if ((gukFloorPhrases.length || floorNotes.length) && waypoints.length > 1) {
+      return result('partial', [], `Маршрут к аудитории не проверен.${floorTail}`);
+    }
+    return result('same', [], `Начальная и конечная точки совпадают.${noteTail}${floorTail}`);
   }
-  return result('ok', steps, 'Маршрут построен по размеченным переходам.');
+  if (gaps > 0) {
+    return result('partial', steps, `Маршрут построен не полностью: неразмеченных участков — ${gaps}; он не проверен целиком.${noteTail}${landingTail}${floorTail}`);
+  }
+  if (landingNotes.length > 0) {
+    return result('partial', steps, `Маршрут построен только до ориентира на этаже, не к двери аудитории; проход к аудитории не проверен.${landingTail}${noteTail}${floorTail}`);
+  }
+  if (gukFloorPhrases.length > 0) {
+    const base = 'Маршрут построен только до узла этажа, не к аудитории; маршрут к аудитории не проверен.';
+    const nonGukTail = floorNotes.length ? ` ${floorNotes.join(' ')}` : '';
+    return result('partial', steps, `${base}${gukPhraseTail()}${noteTail}${nonGukTail}`);
+  }
+  if (floorNotes.length > 0) {
+    return result('partial', steps, `Маршрут построен только до ориентира корпуса, не к двери аудитории; маршрут к аудитории не проверен.${noteTail}${floorTail}`);
+  }
+  return result('ok', steps, `Маршрут построен по размеченным переходам.${noteTail}`);
 }

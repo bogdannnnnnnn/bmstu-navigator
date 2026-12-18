@@ -481,8 +481,32 @@ class PublishedFileTest(unittest.TestCase):
             cls.doc = json.load(f)
 
     def test_ui_network_files_have_no_b45(self):
-        # основной UI грузит 5 файлов сети; b45 (комнаты/узлы) допустим только как уличная
-        # вершина-здание b:45 (kind=="building") в street.json — сам корпус на карте остаётся.
+        # Слой b45/листов 220–225 в сети UI (13 слоёв, порядок как в app.js NET_FILES):
+        #  * street.json — уличный ориентир b:45 ТОЛЬКО как kind=="building" (корпус на карте остаётся);
+        #  * rooms.json — ровно 10 конкретных учебных номеров (224: 522к, 513к, 534к, 535к, 539к, 541к, 536к;
+        #    225: 609к, 617к, 637к) на точных координатах, access:"plan", kind:"room", без рёбер/aliases/notation,
+        #    с note; плюс прочие строго нейтральные uncertain (poi, uncertain:true, label «Номер не подтверждён»,
+        #    без цифр/aliases/note, access:"plan", point==center, id u:<sheet>:<n>, без рёбер);
+        #  * letters.json — только floorOnly-ориентиры с расписанием ЛКС, без рёбер, без дублей 10 номеров rooms;
+        #  * all other layers (включая other.json): узлов building=45 и листов 220–225 нет;
+        #  * ни одного ребра/патча/removeEdges на листы 220–225 или узлы b45-комнат ни в одном слое.
+        b45_study = {
+            (224, '522к'): (989, 652),
+            (224, '513к'): (2216, 674),
+            (224, '534к'): (2879, 687),
+            (224, '535к'): (3141, 696),   # НЕ 525
+            (224, '539к'): (2534, 328),   # НЕ 535
+            (224, '541к'): (2034, 442),
+            (224, '536к'): (2270, 421),
+            (225, '609к'): (2642, 728),
+            (225, '617к'): (1080, 658),
+            (225, '637к'): (2208, 678),
+        }
+        study_ids = {f'p:{sh}:{lab}' for (sh, lab) in b45_study}
+        study_labels = {lab for (_, lab) in b45_study}
+        expected_net_files = ['guk', 'tower', 'ulk', 'street', 'other', 'access', 'palace', 'links', 'halls', 'extra', 'upper', 'rooms', 'letters']
+        forbidden_ref_re = re.compile(r'^[pjsle]:(?:22[0-5]|45):')
+
         for p in sorted(glob.glob(os.path.join(NET_DIR, '*.json'))):
             name = os.path.basename(p)
             if name == 'other.json' and not self.final:
@@ -490,26 +514,127 @@ class PublishedFileTest(unittest.TestCase):
             with self.subTest(file=name):
                 with open(p, encoding='utf-8') as f:
                     doc = json.load(f)
-                rooms45 = [n['id'] for n in doc.get('nodes', [])
-                           if n.get('building') == 45 and n.get('kind') != 'building']
-                self.assertFalse(rooms45, f'{name}: узлы b45 не должны быть в сети UI: {rooms45[:5]}')
-                sheets45 = [n['id'] for n in doc.get('nodes', []) if n.get('sheet') in B45_SHEETS]
-                self.assertFalse(sheets45, f'{name}: узлы листов 220–225 не должны быть в сети UI: {sheets45[:5]}')
-                bad_ids = [i for i in [n['id'] for n in doc.get('nodes', [])] +
-                           [x for e in doc.get('edges', []) for x in (e.get('a'), e.get('b')) if isinstance(x, str)]
-                           if re.match(r'^[pjsle]:22[0-5]:', i)]
-                self.assertFalse(bad_ids, f'{name}: ссылки на листы b45 в сети UI: {sorted(set(bad_ids))[:5]}')
-                # b:45 как уличная вершина-здание допустима (корпус на карте остаётся)
-                for n in doc.get('nodes', []):
+                nodes = doc.get('nodes', [])
+                edges = doc.get('edges', [])
+                self.assertIsInstance(nodes, list, f'{name}: nodes должен быть массивом')
+                self.assertIsInstance(edges, list, f'{name}: edges должен быть массивом')
+                node_by_id = {n.get('id'): n for n in nodes}
+
+                # b:45 — уличный ориентир ТОЛЬКО как building и только в street.json
+                for n in nodes:
                     if n.get('id') == 'b:45':
-                        self.assertEqual(n.get('kind'), 'building')
-        # UI действительно подключает all 5 файлов сети, включая other.json
+                        self.assertEqual(n.get('kind'), 'building', f'{name}: b:45 допустим только как kind:"building"')
+                        self.assertEqual(name, 'street.json', f'{name}: b:45 ожидается только в street.json')
+
+                if name == 'rooms.json':
+                    for n in nodes:
+                        sh = n.get('sheet')
+                        is_b45 = n.get('building') == 45
+                        if not is_b45 and sh not in B45_SHEETS:
+                            continue
+                        nid = n.get('id')
+                        if n.get('kind') == 'room':
+                            key = (sh, n.get('label'))
+                            self.assertIn(key, b45_study,
+                                          f'rooms.json: неразрешённый room на листе b45/220–225: {nid} (label={n.get("label")!r})')
+                            self.assertEqual(nid, f'p:{sh}:{n.get("label")}', f'rooms.json: id room не по схеме p:<sheet>:<label>: {nid}')
+                            self.assertEqual(tuple(n.get('point', [])), b45_study[key],
+                                             f'rooms.json: координаты {nid} не совпадают со сверкой: {n.get("point")}')
+                            self.assertEqual(n.get('center'), n.get('point'), f'rooms.json: center != point у {nid}')
+                            self.assertEqual(n.get('building'), 45, f'rooms.json: {nid} без building 45')
+                            self.assertEqual(n.get('access'), 'plan', f'rooms.json: {nid} строго access:"plan"')
+                            self.assertNotIn('aliases', n, f'rooms.json: у {nid} не должно быть aliases')
+                            self.assertNotIn('notation', n, f'rooms.json: учебный {nid} не должен иметь notation:"sheet"')
+                            self.assertIn('note', n, f'rooms.json: у {nid} нет note о совпадении плана и расписания')
+                        else:
+                            # прочие — строго нейтральные uncertain, не привязанные к номерам, без рёбер
+                            self.assertEqual(n.get('kind'), 'poi', f'rooms.json: в b45/220–225 допустимы только room(10) или poi: {nid}')
+                            self.assertIs(n.get('uncertain'), True, f'rooms.json: {nid} должен быть uncertain:true')
+                            self.assertEqual(n.get('label'), 'Номер не подтверждён', f'rooms.json: {nid} с номером в label')
+                            self.assertNotRegex(str(n.get('label', '')), r'\d', f'rooms.json: цифры в label {nid}')
+                            self.assertNotIn('aliases', n, f'rooms.json: у uncertain {nid} не должно быть aliases')
+                            self.assertNotIn('note', n, f'rooms.json: у uncertain {nid} не должно быть note')
+                            self.assertRegex(str(nid), r'^u:\d+:\d+$', f'rooms.json: id uncertain {nid} не по схеме u:<sheet>:<n>')
+                            self.assertEqual(n.get('access'), 'plan', f'rooms.json: {nid} строго access:"plan"')
+                            self.assertEqual(n.get('point'), n.get('center'), f'rooms.json: point != center у {nid}')
+                            self.assertEqual(n.get('building'), 45, f'rooms.json: {nid} без building 45')
+                            self.assertIn(sh, B45_SHEETS, f'rooms.json: uncertain c building 45 вне листов 220–225: {nid}')
+                    got_study = {(n.get('sheet'), n.get('label')): tuple(n.get('point', []))
+                                 for n in nodes
+                                 if n.get('kind') == 'room' and (n.get('building') == 45 or n.get('sheet') in B45_SHEETS)}
+                    self.assertEqual(got_study, b45_study,
+                                     'rooms.json: состав/координаты 10 учебных номеров B4 не совпадают со сверкой')
+                    for n in nodes:
+                        if n.get('sheet') in B45_SHEETS:
+                            self.assertEqual(n.get('building'), 45,
+                                             f'rooms.json: {n.get("id")} на листе {n.get("sheet")} без building 45')
+                elif name == 'letters.json':
+                    for n in nodes:
+                        if n.get('building') != 45 and n.get('sheet') not in B45_SHEETS:
+                            continue
+                        nid = n.get('id'); lab = n.get('label')
+                        self.assertEqual(n.get('kind'), 'poi', f'letters.json: узел b45 только poi floorOnly: {nid}')
+                        self.assertIs(n.get('floorOnly'), True, f'letters.json: узел b45 только floorOnly:true: {nid}')
+                        self.assertNotIn(n.get('sheet'), B45_SHEETS,
+                                         f'letters.json: координаты листов 220–225 в letters не размечаются: {nid}')
+                        self.assertEqual(n.get('building'), 45, f'letters.json: {nid} без building 45')
+                        ss = n.get('scheduleSource') or {}
+                        self.assertEqual(ss.get('source'), 'lks-public', f'letters.json: {nid} без scheduleSource.source=lks-public')
+                        self.assertEqual(ss.get('url'), 'https://lks.bmstu.ru/schedule/', f'letters.json: {nid} без URL расписания')
+                        self.assertEqual(ss.get('buildingId'), 45, f'letters.json: {nid}: scheduleSource.buildingId != 45')
+                        self.assertEqual(ss.get('evidence'), 'audiences[].building_id_building',
+                                         f'letters.json: {nid}: scheduleSource.evidence не по ЛКС')
+                        self.assertTrue(ss.get('checked'), f'letters.json: {nid}: scheduleSource без даты сверки')
+                        self.assertNotIn(lab, study_labels,
+                                         f'letters.json: floorOnly {nid} дублирует учебный номер rooms.json ({lab})')
+                        self.assertNotIn(nid, study_ids, f'letters.json: floorOnly {nid} дублирует узел rooms.json')
+                        self.assertNotIn(nid, {f'l:45:{x}' for x in study_labels},
+                                         f'letters.json: floorOnly {nid} дублирует один из 10 номеров rooms.json')
+                        self.assertNotEqual(n.get('routeable'), True, f'letters.json: floorOnly {nid} не должен быть routeable')
+                    self.assertEqual(edges, [], 'letters.json: рёбер быть не должно')
+                elif name == 'street.json':
+                    for n in nodes:
+                        if n.get('building') == 45:
+                            self.assertEqual(n.get('id'), 'b:45', 'street.json: единственный узел b45 — уличный ориентир b:45')
+                            self.assertEqual(n.get('kind'), 'building', 'street.json: b:45 только kind:"building"')
+                        self.assertNotIn(n.get('sheet'), B45_SHEETS,
+                                         f'street.json: узлы листов 220–225 не должны быть в street: {n.get("id")}')
+                else:
+                    # все прочие слои (включая other.json): ни узлов b45, ни листов 220–225
+                    rooms45 = [n.get('id') for n in nodes if n.get('building') == 45]
+                    self.assertFalse(rooms45, f'{name}: узлы b45 не должны быть в сети UI: {rooms45[:5]}')
+                    sheets45 = [n.get('id') for n in nodes if n.get('sheet') in B45_SHEETS]
+                    self.assertFalse(sheets45, f'{name}: узлы листов 220–225 не должны быть в сети UI: {sheets45[:5]}')
+
+                # ни одного ребра/патча/removeEdges в 220–225 или на узлы b45-комнат в любом слое
+                forbidden_node_ids = {nid for nid, n in node_by_id.items()
+                                      if n.get('sheet') in B45_SHEETS
+                                      or (n.get('building') == 45 and nid != 'b:45')} | study_ids
+
+                def bad_ref(x):
+                    return isinstance(x, str) and (x in forbidden_node_ids or forbidden_ref_re.match(x) is not None)
+
+                bad_edges = [e for e in edges
+                             if not isinstance(e, dict) or bad_ref(e.get('a')) or bad_ref(e.get('b'))]
+                self.assertFalse(bad_edges, f'{name}: рёбра в листы 220–225/узлы b45 запрещены: {bad_edges[:3]}')
+                bad_patches = [x.get('id') for x in (doc.get('patches') or [])
+                               if isinstance(x, dict) and bad_ref(x.get('id'))]
+                self.assertFalse(bad_patches, f'{name}: patches на узлы 220–225/b45 запрещены: {bad_patches[:3]}')
+                bad_remove = [pair for pair in (doc.get('removeEdges') or [])
+                              if any(bad_ref(x) for x in (pair if isinstance(pair, (list, tuple)) else [pair]))]
+                self.assertFalse(bad_remove, f'{name}: removeEdges на узлы 220–225/b45 запрещены: {bad_remove[:3]}')
+
+        # UI действительно подключает новый точный список/порядок 13 слоёв сети
         with open(APP_JS, encoding='utf-8') as f:
             js = f.read()
         m = re.search(r"NET_FILES\s*=\s*\[([^\]]+)\]", js)
         self.assertIsNotNone(m, 'в app.js не найден список NET_FILES')
-        files = set(re.findall(r"'([a-z]+)'", m.group(1)))
-        self.assertEqual(files, {'guk', 'tower', 'ulk', 'street', 'other'})
+        files = re.findall(r"'([a-z]+)'", m.group(1))
+        self.assertEqual(files, expected_net_files,
+                         f'app.js: NET_FILES должен быть точным списком/порядком 13 слоёв: {expected_net_files}')
+        on_disk = sorted(os.path.basename(x)[:-5] for x in glob.glob(os.path.join(NET_DIR, '*.json')))
+        self.assertEqual(sorted(expected_net_files), on_disk,
+                         f'на диске в network/ не тот набор слоёв: {on_disk}')
 
     def test_published_no_b45_and_matches_build_final(self):
         if not self.final:

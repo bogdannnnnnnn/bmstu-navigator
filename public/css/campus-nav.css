@@ -1,0 +1,63 @@
+/* Навигатор v2 · кампус: подписи КПП/Портала (3D и 2D), выноски и кликабельность.
+   Подключается из campus3d.js / campus.js; базовые стили подписей — в app.css. */
+
+.c3d-labels { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
+.c3d-leaders { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: hidden; z-index: 1; }
+.c3d-leaders line, .c3d-leaders circle { pointer-events: none; }
+
+/* P0: кнопки-подписи поверх canvas обязаны принимать клики и тапы, несмотря на pointer-events:none у слоя */
+.c3d-labels > .c3d-lbl,
+.c3d-labels > .c3d-gate {
+  pointer-events: auto !important;
+  touch-action: manipulation;
+  cursor: pointer;
+  z-index: 2;
+  -webkit-tap-highlight-color: transparent;
+}
+.c3d-labels > .c3d-lbl:focus-visible,
+.c3d-labels > .c3d-gate:focus-visible {
+  outline: 2px solid #255ff5;
+  outline-offset: 2px;
+}
+.c3d-lbl:focus-visible { outline: none; }
+.c3d-lbl:focus-visible .c3d-lbl-pill { box-shadow: 0 0 0 2px #255ff5, 0 6px 16px rgba(37, 95, 245, .28); }
+
+/* КПП № 1 · КПП № 2 · Портал: белая рамка, тёмный текст, синее кольцо с точкой-выноской; фокус — ярко-синий */
+.c3d-gate {
+  position: absolute; display: none; flex-direction: column; align-items: center; justify-content: center;
+  height: 26px; padding: 0 11px 0 10px; margin: 0;
+  border: 0; border-radius: 999px; background: #fff; color: #152037; cursor: pointer; white-space: nowrap;
+  font: 700 12.5px/1.05 'Onest', system-ui, sans-serif; letter-spacing: .005em;
+  box-shadow: 0 0 0 1.5px rgba(37, 95, 245, .55), 0 0 0 3.5px #fff, 0 5px 14px rgba(21, 32, 55, .2);
+  transition: color .14s cubic-bezier(.2, .8, .2, 1), box-shadow .14s cubic-bezier(.2, .8, .2, 1), background .14s;
+}
+.c3d-gate.c3d-gate--two { height: auto; padding: 5px 12px 6px; border-radius: 13px; }
+.c3d-gate .c3d-gate-sub { display: block; margin-top: 3px; font-size: 10px; font-weight: 600; line-height: 1; letter-spacing: 0; color: #5A6B85; transition: color .14s; }
+.c3d-gate:hover, .c3d-gate:focus-visible, .c3d-gate.is-selected {
+  color: #255ff5; outline: none;
+  box-shadow: 0 0 0 2px #255ff5, 0 0 0 4px #fff, 0 7px 18px rgba(37, 95, 245, .32);
+}
+.c3d-gate:hover .c3d-gate-sub, .c3d-gate:focus-visible .c3d-gate-sub, .c3d-gate.is-selected .c3d-gate-sub { color: #255ff5; }
+.c3d-gate:active { transform: translateY(1px); }
+
+.c3d-lbl-pill { pointer-events: none; }
+
+/* 2D (SVG): те же таблички КПП/Портала; слой подписей ловит клики поверх карты */
+.campus-labels .campus-lbl,
+.campus-labels .campus-gate-lbl { pointer-events: all; cursor: pointer; outline: none; }
+.campus-labels .campus-lbl text { pointer-events: none; }
+.campus-gate-lbl .cgl-frame { fill: #fff; stroke: none; }
+.campus-gate-lbl .cgl-pill { fill: #fff; stroke: rgba(37, 95, 245, .6); stroke-width: 1.5; }
+.campus-gate-lbl .cgl-text { fill: #152037; font: 700 12px 'Onest', system-ui, sans-serif; letter-spacing: .005em; pointer-events: none; }
+.campus-gate-lbl .cgl-line { stroke: #255ff5; stroke-width: 1.4; stroke-linecap: round; pointer-events: none; }
+.campus-gate-lbl .cgl-ring { fill: #fff; stroke: #255ff5; stroke-width: 2; }
+.campus-gate-lbl .cgl-halo { fill: none; stroke: #fff; stroke-width: 3; }
+.campus-gate-lbl .cgl-dot { fill: #255ff5; }
+.campus-gate-lbl:hover .cgl-pill, .campus-gate-lbl:focus .cgl-pill, .campus-gate-lbl:focus-visible .cgl-pill, .campus-gate-lbl.is-selected .cgl-pill { stroke: #255ff5; stroke-width: 2; }
+.campus-gate-lbl:hover .cgl-text, .campus-gate-lbl:focus .cgl-text, .campus-gate-lbl:focus-visible .cgl-text, .campus-gate-lbl.is-selected .cgl-text { fill: #255ff5; }
+.campus-gate-lbl:hover .cgl-line, .campus-gate-lbl:focus .cgl-line, .campus-gate-lbl:focus-visible .cgl-line { stroke-width: 1.9; }
+@media (max-width: 760px) {
+  .c3d-gate { height: 24px; padding: 0 9px 0 8px; font-size: 11.5px; }
+  .c3d-gate.c3d-gate--two { height: auto; padding: 4px 9px 5px; }
+  .c3d-gate .c3d-gate-sub { font-size: 9.5px; }
+}
