@@ -1471,7 +1471,12 @@ export function mountJourneyMap(container, opts = {}) {
       class: 'jmap-parts',
       style: 'mix-blend-mode:multiply;isolation:isolate',
     }, paper);
-    const multiplyParts = Number(comp.id != null ? comp.id : level) === 9102;
+    const compIdForBlend = Number(comp.id != null ? comp.id : level);
+    // 9101–9103: растровые листы (включая повёрнутый дворец) умножаются на соседние
+    // внутри изолированной группы .jmap-parts, поэтому белая бумага дворца не стирает
+    // штрихи 109/62 (9101), 106/119 (9102), 104/111 (9103). Ручная схема 120 (9103),
+    // 9104/9105 и остальные сборки сохраняют прежний режим.
+    const multiplyRasterParts = compIdForBlend === 9101 || compIdForBlend === 9102 || compIdForBlend === 9103;
 
     partInfos.forEach((pi, idx) => {
       if (!(pi.w > 0) || !(pi.h > 0)) return;
@@ -1488,10 +1493,11 @@ export function mountJourneyMap(container, opts = {}) {
         'data-part-title': pi.title,
         'data-part-rotate': String(pi.rotate),
         'clip-path': clip,
-        // 9102 (только эта сборка): каждый raster-лист, включая повёрнутый дворец 64 с его clip,
-        // накладывается на соседние через multiply внутри изолированной группы .jmap-parts —
-        // белый низ 64 не стирает верх 106/119 на перекрытии (маршрутные треки/подписи — вне группы).
-        style: multiplyParts ? 'mix-blend-mode:multiply' : null,
+        // 9101–9103: каждый raster-лист, включая повёрнутый дворец с его clip, накладывается
+        // на соседние через multiply внутри изолированной группы .jmap-parts — белый низ
+        // дворца не стирает чужие штрихи на перекрытии. Ручная схема 120 (9103) не трогается;
+        // маршрутные треки/подписи — вне группы.
+        style: multiplyRasterParts && !isSchemeSheet(pi.level) ? 'mix-blend-mode:multiply' : null,
       }, partsG);
       const ttl = svgEl('title', {}, wrap);
       ttl.textContent = `${pi.title || pi.role || 'часть'} · лист ${pi.level}`;

@@ -7,6 +7,10 @@
 // с равными общими координатами стыков; 106: развилка [345,1745] -> проём [345,1907] -> cg0,
 // пороги 279/281/277/272а/282/280/278 от осей x3652/y3268, Б [3540,2828] и В [1743,3156] на осях;
 // 281.1 без двери; без транзита через 247/201а/223 и без крюка к Г и назад.
+// p12 (wings.md): северный переход 64↔106 встроен в ось x193 врезкой развилки j:106:links_dfork [193,245]:
+// короткие ступени [193,190]/[193,212] с явным text/back (fwd от шва / back к шву), затем прежняя ось
+// через [193,1568]/[193,1745] к ex-gfork; ветвь [370,245] к порогу 223 [370,292] и площадке Д [420,245].
+// Старое прямое ребро links_palN↔ex-gfork снято; шов (10092.5,6120) и опоры сохранены.
 // Запуск: node --test tests/journey-9102.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -115,13 +119,22 @@ test('9102: сеть без дефектов индекса; пороги и ц�
   assert.equal(nend.label, 'У 219');
   assert.deepEqual(nend.point, [1654, 310]);
   assert.ok(!nend.aliases || nend.aliases.length === 0, 'без alias');
-  // 281.1 без двери и рёбер; 201а/247/223 не транзит
+  // 281.1 без двери и рёбер; 201а/247 не транзит
   const n2811 = index.byId.get('p:106:281.1');
   assert.equal(n2811.access, 'plan');
   assert.equal((index.adj.get('p:106:281.1') || []).length, 0);
-  for (const bad of ['p:64:201а', 'p:64:247', 'p:106:223']) {
+  for (const bad of ['p:64:201а', 'p:64:247']) {
     assert.equal((index.adj.get(bad) || []).length, 0, bad);
   }
+  // p12: 223 — подтверждённая дверь [370,292] и ветвь-лист от развилки [370,245]; транзит через комнату
+  // запрещён (room терминальна в journey.js), общий FORBIDDEN_ROOMS по-прежнему не пропускает линию через 223.
+  const n223 = index.byId.get('p:106:223');
+  assert.equal(n223.access, 'door', '223: подтверждённый порог');
+  assert.deepEqual(n223.point, [370, 292]);
+  const adj223 = index.adj.get('p:106:223') || [];
+  assert.equal(adj223.length, 1, '223 — ветвь-лист, не транзит');
+  assert.equal(adj223[0].to, 'j:106:links_d223');
+  assert.equal(adj223[0].kind, 'walk');
 });
 
 test('9102: восстановленные швы 64↔119 и 64↔106 — walk-seam-walk, общие координаты стыков равны', () => {
@@ -149,7 +162,27 @@ test('9102: восстановленные швы 64↔119 и 64↔106 — walk-
   assert.deepEqual(edgeKinds('j:64:pal-S-end', 'j:64:links_palS'), ['walk']);
   assert.deepEqual(edgeKinds('j:119:links_palS', 'j:119:palace'), ['walk']);
   assert.deepEqual(edgeKinds('j:64:pal-N-end', 'j:64:links_palN'), ['walk']);
-  assert.deepEqual(edgeKinds('j:106:links_palN', 'j:106:ex-gfork'), ['walk']);
+  // p12: вместо одного длинного walk links_palN ↔ ex-gfork — две половины через врезку развилки [193,245];
+  // старое прямое ребро снято, опоры [193,1568]/[193,1745] и шов (10092.5,6120) сохранены.
+  assert.deepEqual(edgeKinds('j:106:links_palN', 'j:106:links_dfork'), ['walk']);
+  assert.deepEqual(edgeKinds('j:106:links_dfork', 'j:106:ex-gfork'), ['walk']);
+  assert.deepEqual(edgeKinds('j:106:links_palN', 'j:106:ex-gfork'), []);
+  const eTop = index.edges.find((e) => e.kind === 'walk'
+    && e.a === 'j:106:links_palN' && e.b === 'j:106:links_dfork');
+  assert.ok(eTop, 'верхняя половина врезки 106');
+  assert.deepEqual(eTop.via, [[193, 190], [193, 212]]);
+  assert.equal(eTop.text, 'Пройдите короткие ступени у лестницы Д в северное крыло.');
+  assert.equal(eTop.back, 'По коротким ступеням у лестницы Д пройдите в сторону дворца.');
+  const eLow = index.edges.find((e) => e.kind === 'walk'
+    && e.a === 'j:106:links_dfork' && e.b === 'j:106:ex-gfork');
+  assert.ok(eLow, 'нижняя половина врезки 106');
+  assert.deepEqual(eLow.via, [[193, 1568], [193, 1745]]);
+  assert.deepEqual(nodePoint('j:106:links_palN'), [193, 106.508876]);
+  assert.deepEqual(nodePoint('j:106:links_dfork'), [193, 245]);
+  // ветвь [193,245] → [370,245]: порог 223 [370,292] и площадка Д [420,245]
+  assert.deepEqual(nodePoint('j:106:links_d223'), [370, 245]);
+  assert.deepEqual(nodePoint('s:106:D'), [420, 245]);
+  assert.equal((index.adj.get('j:106:links_d223') || []).length, 3, 'развилка [370,245]: к 106:dfork, 223 и Д');
   for (const [a, b] of [['j:64:pal-S-end', 'j:119:palace'], ['j:64:pal-N-end', 's:106:G']]) {
     const bad = index.edges.filter((e) => ['guide', 'gap', 'seam'].includes(e.kind)
       && ((e.a === a && e.b === b) || (e.a === b && e.b === a)));
@@ -168,8 +201,10 @@ test('9102: 253 → 279 — ровно 2 walk одной 9102 (walk-seam-walk), 
   assert.equal(r.steps[0].detail, 'Через переход у 219 в северное крыло.');
   assert.equal(r.steps[1].from, 'j:106:links_palN');
   assert.equal(r.steps[1].to, 'p:106:279');
-  assert.equal(r.steps[1].title, 'Идите к аудитории 279');
-  assert.equal(r.steps[1].detail, 'По северному крылу.');
+  // p12: шаг 106 включает врезку коротких ступеней [193,190]/[193,212] с явным text/back —
+  // заголовок шага берёт явный текст ребра (fwd от шва), базовая деталь маршрута сохраняется.
+  assert.equal(r.steps[1].title, 'Пройдите короткие ступени у лестницы Д в северное крыло.');
+  assert.equal(r.steps[1].detail, 'Идите к аудитории 279. По северному крылу.');
   for (let i = 1; i < r.steps.length; i++) assert.equal(r.steps[i].from, r.steps[i - 1].to);
   // шов 64↔106: одна и та же точка в общих координатах 9102
   const seamPoint = [10092.5, 6120];
@@ -188,12 +223,20 @@ test('9102: 253 → 279 — ровно 2 walk одной 9102 (walk-seam-walk), 
     assert.ok(hasPoint(w64, to9102(64, p[0], p[1])), `walk 64 должен проходить через ${p}`);
   }
   assert.ok(!hasPoint(w64, to9102(64, 1655, 659)), 'нельзя пересекать двойную перегородку x1637..1674 на y659');
-  // walk 106: по x193 (1568,1745) -> развилка [345,1745] -> [345,1907] -> cg0 -> 279;
-  // не через Г [525,1745] (без крюка к Г и назад).
+  // walk 106: врезка развилки [193,245] с короткими ступенями [193,190],[193,212], затем по x193
+  // (1568,1745) -> развилка [345,1745] -> [345,1907] -> cg0 -> 279; не через Г [525,1745].
   const w106 = r.steps[1].points;
-  for (const p of [[193, 1568], [193, 1745], [345, 1745], [345, 1907], [3716, 3042]]) {
+  for (const p of [[193, 190], [193, 212], [193, 245], [193, 1568], [193, 1745],
+    [345, 1745], [345, 1907], [3716, 3042]]) {
     assert.ok(hasPoint(w106, to9102(106, p[0], p[1])), `walk 106 должен проходить через ${p}`);
   }
+  const at106 = (p) => w106.findIndex((q) => Math.abs(q[0] - p[0]) <= 0.05 && Math.abs(q[1] - p[1]) <= 0.05);
+  assert.ok(at106(to9102(106, 193, 190)) < at106(to9102(106, 193, 212))
+    && at106(to9102(106, 193, 212)) < at106(to9102(106, 193, 245))
+    && at106(to9102(106, 193, 245)) < at106(to9102(106, 193, 1568)),
+  'врезка [193,245]: ступени 190→212→245 идут до спуска по оси');
+  assert.ok(!hasPoint(w106, to9102(106, 370, 245)), 'ветвь к 223/Д не входит в маршрут 253↔279');
+  assert.ok(!hasPoint(w106, to9102(106, 420, 245)), 'к площадке Д не заходим');
   assertNoHookToG(r, '253→279');
   assertNoForbiddenTransit(r, '253→279');
   // в шагах нет комнат-посредников, лестниц, улицы, дыр, guide/seam и смены этажа
@@ -214,7 +257,8 @@ test('9102: 279 → 253 — обратный маршрут 2 walk одной 91
   assert.deepEqual(r.steps.map((s) => s.level), [9102, 9102]);
   assert.equal(r.steps[0].from, 'p:106:279');
   assert.equal(r.steps[0].to, 'j:64:links_palN');
-  assert.equal(r.steps[0].title, 'Выйдите из «279»');
+  // p12: обратный ход включает врезку коротких ступеней с явным back — заголовок шага по back-тексту.
+  assert.equal(r.steps[0].title, 'По коротким ступеням у лестницы Д пройдите в сторону дворца.');
   assert.equal(r.steps[0].detail, 'По северному коридору во дворец.');
   assert.equal(r.steps[1].from, 'j:64:links_palN');
   assert.equal(r.steps[1].to, 'p:64:253');
@@ -226,11 +270,21 @@ test('9102: 279 → 253 — обратный маршрут 2 walk одной 91
   assert.deepEqual(r.steps[0].points[r.steps[0].points.length - 1], seamPoint);
   assert.deepEqual(r.steps[1].points[0], seamPoint);
   assert.deepEqual(r.steps[1].points[r.steps[1].points.length - 1], to9102(64, 1142, 785));
-  // обратный walk 106: от 279 к [345,1907] -> развилка [345,1745] -> x193 -> шов
+  // обратный walk 106: от 279 к [345,1907] -> развилка [345,1745] -> x193 -> врезка [193,245] со
+  // ступенями [193,212],[193,190] -> шов (без возврата и без ветви к 223/Д)
   const w106 = r.steps[0].points;
-  for (const p of [[193, 1745], [193, 1568], [345, 1745], [345, 1907], [3716, 3042]]) {
+  for (const p of [[193, 1745], [193, 1568], [193, 245], [193, 212], [193, 190],
+    [345, 1745], [345, 1907], [3716, 3042]]) {
     assert.ok(hasPoint(w106, to9102(106, p[0], p[1])), `обратный walk 106 через ${p}`);
   }
+  const at106r = (p) => w106.findIndex((q) => Math.abs(q[0] - p[0]) <= 0.05 && Math.abs(q[1] - p[1]) <= 0.05);
+  assert.ok(at106r(to9102(106, 193, 1745)) < at106r(to9102(106, 193, 1568))
+    && at106r(to9102(106, 193, 1568)) < at106r(to9102(106, 193, 245))
+    && at106r(to9102(106, 193, 245)) < at106r(to9102(106, 193, 212))
+    && at106r(to9102(106, 193, 212)) < at106r(to9102(106, 193, 190)),
+  'обратная врезка [193,245]: ось вверх, затем ступени 245→212→190 к шву');
+  assert.ok(!hasPoint(w106, to9102(106, 370, 245)) && !hasPoint(w106, to9102(106, 420, 245)),
+    'ветвь к 223/Д не входит в обратный маршрут 279↔253');
   // обратный walk 64 проходит ось x1640.5, порог (1653,296) и изгиб [1627,659], не сквозь перегородку
   const w64 = r.steps[1].points;
   for (const p of [[1640.5, 214], [1653, 296], [1654, 310], [1627, 649], [1627, 659],
@@ -325,15 +379,17 @@ test('9102: 219 ↔ 294 — ровно 2 walk одной 9102 в обе стор
       assert.ok(!['street', 'stairs', 'lift', 'gap', 'exit', 'gate', 'yard', 'guide', 'seam'].includes(s.kind), s.kind);
     }
   }
-  // прямой: 219 -> северный коридор 64 -> порог (1653,296) -> шов -> x193 -> развилка [345,1745] -> 294
+  // прямой: 219 -> короткие ступени у выхода из 219 (слой palace, явный text) -> северный коридор 64 ->
+  // порог (1653,296) -> шов -> врезка [193,245] (короткие ступени у лестницы Д) -> x193 -> 294
   assert.equal(fwd.steps[0].from, 'p:64:219');
   assert.equal(fwd.steps[0].to, 'j:106:links_palN');
-  assert.equal(fwd.steps[0].title, 'Выйдите из «219»');
+  assert.match(fwd.steps[0].title, /ступен/iu, '219: явный текст коротких ступеней (слой palace)');
+  assert.match(fwd.steps[0].title, /219/, '219: ориентир выхода');
   assert.equal(fwd.steps[0].detail, 'Через переход у 219 в северное крыло.');
   assert.equal(fwd.steps[1].from, 'j:106:links_palN');
   assert.equal(fwd.steps[1].to, 'p:106:294');
-  assert.equal(fwd.steps[1].title, 'Идите к аудитории 294');
-  assert.equal(fwd.steps[1].detail, 'По северному крылу.');
+  assert.equal(fwd.steps[1].title, 'Пройдите короткие ступени у лестницы Д в северное крыло.');
+  assert.equal(fwd.steps[1].detail, 'Идите к аудитории 294. По северному крылу.');
   assert.deepEqual(fwd.steps[0].points[0], to9102(64, 1614, 500));
   assert.deepEqual(fwd.steps[0].points[fwd.steps[0].points.length - 1], seamPoint);
   assert.deepEqual(fwd.steps[1].points[0], seamPoint);
@@ -344,23 +400,26 @@ test('9102: 219 ↔ 294 — ровно 2 walk одной 9102 в обе стор
   }
   assert.ok(!hasPoint(w64, to9102(64, 1596, 215)), 'не через 201а');
   const w106 = fwd.steps[1].points;
-  for (const p of [[193, 1568], [193, 1745], [345, 1745], [345, 1907], [858, 1920]]) {
+  for (const p of [[193, 190], [193, 212], [193, 245], [193, 1568], [193, 1745],
+    [345, 1745], [345, 1907], [858, 1920]]) {
     assert.ok(hasPoint(w106, to9102(106, p[0], p[1])), `ход 106 должен проходить через ${p}`);
   }
-  // обратный: 294 -> cg0 -> [345,1907] -> развилка -> x193 -> шов -> 64 -> 219
+  // обратный: 294 -> cg0 -> [345,1907] -> развилка -> x193 -> врезка [193,245] -> шов -> 64 -> 219
   assert.equal(rev.steps[0].from, 'p:106:294');
   assert.equal(rev.steps[0].to, 'j:64:links_palN');
-  assert.equal(rev.steps[0].title, 'Выйдите из «294»');
+  assert.equal(rev.steps[0].title, 'По коротким ступеням у лестницы Д пройдите в сторону дворца.');
   assert.equal(rev.steps[0].detail, 'По северному коридору во дворец.');
   assert.equal(rev.steps[1].from, 'j:64:links_palN');
   assert.equal(rev.steps[1].to, 'p:64:219');
-  assert.equal(rev.steps[1].title, 'Идите к аудитории 219');
-  assert.equal(rev.steps[1].detail, 'По дворцу.');
+  assert.match(rev.steps[1].title, /ступен/iu, '219: явный текст коротких ступеней у входа (слой palace)');
+  assert.match(rev.steps[1].title, /219/, '219: ориентир входа');
+  assert.equal(rev.steps[1].detail, 'Идите к аудитории 219. По дворцу.');
   assert.deepEqual(rev.steps[0].points[0], to9102(106, 858, 1920));
   assert.deepEqual(rev.steps[0].points[rev.steps[0].points.length - 1], seamPoint);
   assert.deepEqual(rev.steps[1].points[0], seamPoint);
   assert.deepEqual(rev.steps[1].points[rev.steps[1].points.length - 1], to9102(64, 1614, 500));
-  for (const p of [[193, 1745], [193, 1568], [345, 1745], [345, 1907]]) {
+  for (const p of [[193, 1745], [193, 1568], [193, 245], [193, 212], [193, 190],
+    [345, 1745], [345, 1907]]) {
     assert.ok(hasPoint(rev.steps[0].points, to9102(106, p[0], p[1])), `обратный 106 через ${p}`);
   }
   for (const p of [[1640.5, 214], [1653, 296], [1654, 310], [1655, 500], [1614, 500]]) {

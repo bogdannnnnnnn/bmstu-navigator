@@ -45,8 +45,10 @@ import {
   analyzeRouteMatrix,
   analyzeKeyRoutes,
   selectMatrixPoints,
+  classifySameFloorAltStairs,
   SPEC_511YU,
 } from '../tools/audit-guk/analysis.mjs';
+import { floorLabelGapsSummary } from '../tools/audit-guk/run.mjs';
 import { planJourney, journeyPoint } from '../public/js/journey.js';
 
 const model = loadModel();
@@ -266,7 +268,13 @@ test('03 · аудит каждого ребра/стыка: геометрия,
   for (const ed of e.edges) {
     if (ed.kind === 'stairs' || ed.kind === 'lift') {
       assert.notEqual(ed.metrics.sheets[0], ed.metrics.sheets[1], `${ed.a}—${ed.b}: вертикаль между разными листами`);
-      assert.ok(ed.errors.filter((x) => x.code !== 'vertical_nonconsecutive_floor_labels').length === 0, `${ed.a}—${ed.b}: ошибки вертикали ${JSON.stringify(ed.errors)}`);
+      assert.equal(ed.errors.length, 0, `${ed.a}—${ed.b}: ошибки вертикали ${JSON.stringify(ed.errors)}`);
+      if (ed.metrics.mezzanineStairs) {
+        // p12: антресольная пара «этаж N ↔ антресоль N» не считается «несоседней»; инструкции проверяются строго.
+        assert.equal(ed.metrics.mezzanineStairs.valid, true, `${ed.a}—${ed.b}: антресольная пара должна быть валидной`);
+        assert.equal(ed.warnings.filter((x) => x.code === 'vertical_nonconsecutive_floor_labels').length, 0,
+          `${ed.a}—${ed.b}: ложное предупреждение «несоседние» для антресольной пары`);
+      }
     }
     if (ed.kind === 'seam') {
       assert.ok(ed.metrics.seamGap <= 5, `шов ${ed.a}—${ed.b}: ${ed.metrics.seamGap} px`);
@@ -686,4 +694,270 @@ test('13 · FR лестница В 2–5: новая 2↔3 + 3↔4↔5 в одн
   }
   if (!key.verticals.ok) failures.push({ name: 'verticals.ok', summary: 'общая проверка лестницы В не пройдена' });
   assert.deepEqual(failures, [], `Лестница В 2–5 не выполнена (${failures.length}):\n${formatFailures(failures)}`);
+});
+
+/* -------------------------------------------------------------------------- */
+/* 14. p12: антресольные лестницы «этаж N ↔ антресоль N» и обычные разрывы     */
+/* -------------------------------------------------------------------------- */
+
+function syntheticEdgeAudit(sheets, nodes, edges) {
+  const info = new Map(model.sheets.info);
+  const guk = [...model.sheets.guk];
+  for (const s of sheets) {
+    info.set(s.sheet, {
+      sheet: s.sheet,
+      building: s.building,
+      buildingName: '',
+      block: '',
+      label: s.label,
+      floor: Number(/^(-?\d+)/.exec(s.label || '')[1]),
+      alt: /антр/i.test(s.label || ''),
+      w: 4096,
+      h: 4096,
+    });
+    if (!guk.includes(s.sheet)) guk.push(s.sheet);
+  }
+  const byId = new Map(model.index.byId);
+  for (const n of nodes) byId.set(n.id, n);
+  const synModel = {
+    ...model,
+    sheets: { ...model.sheets, info, guk, gukSet: new Set(guk) },
+    index: { ...model.index, byId, edges: [...model.index.edges, ...edges] },
+  };
+  return analyzeEdges(synModel);
+}
+
+test('14 · p12: антресольные лестницы «этаж N ↔ антресоль N» — без ложного «несоседние»; валидные/повреждённые подписи/обычные разрывы', () => {
+  // --- A. Реальные данные: 6 подтверждённых переходов p12 (64/113, 111/115, 66/71, 118/124) ---
+  const e = getEdges();
+  const mezz = e.summary.verticalMezzanineStairs;
+  assert.ok(mezz, 'в сводке аудита есть вертикальные антресольные пары');
+  assert.equal(mezz.total, 6, 'ровно 6 антресольных stairs-пар «этаж N ↔ антресоль N»');
+  assert.equal(mezz.valid, 6, 'все 6 подтверждённых пар имеют корректные инструкции в обе стороны');
+  assert.equal(mezz.invalid, 0, 'повреждённых подписей нет');
+  const expectedReal = new Map([
+    ['s:64:219a—s:113:219a', { floor: 2, altSheet: 113 }],
+    ['s:64:218—s:113:218', { floor: 2, altSheet: 113 }],
+    ['s:111:312a—s:115:312a', { floor: 3, altSheet: 115 }],
+    ['s:111:I—s:115:I', { floor: 3, altSheet: 115 }],
+    ['s:66:178—s:71:178', { floor: 1, altSheet: 71 }],
+    ['s:118:end—s:124:end', { floor: 1, altSheet: 124 }],
+  ]);
+  assert.deepEqual(new Set(mezz.edges.map((x) => x.edge)), new Set(expectedReal.keys()));
+  for (const row of mezz.edges) {
+    const ex = expectedReal.get(row.edge);
+    assert.equal(row.valid, true, row.edge);
+    assert.equal(row.status, 'ok', row.edge);
+    assert.equal(row.floor, ex.floor, row.edge);
+    assert.equal(row.altSheet, ex.altSheet, row.edge);
+    assert.equal(row.altSide, 'b', row.edge);
+    assert.equal(row.textOk, true, row.edge);
+    assert.equal(row.backOk, true, row.edge);
+    assert.deepEqual(row.errors, [], row.edge);
+    assert.equal(row.textDirection, 'toward', row.edge);
+    assert.equal(row.textExpected, `на антресоль ${ex.floor} этажа`, row.edge);
+    assert.equal(row.backDirection, 'from', row.edge);
+    assert.equal(row.backExpected, `с антресоли ${ex.floor} этажа`, row.edge);
+    const ed = e.edges.find((x) => x.a === row.a && x.b === row.b && x.kind === 'stairs');
+    assert.ok(ed, row.edge);
+    assert.equal(ed.status, 'ok', row.edge);
+    assert.deepEqual(ed.errors, [], row.edge);
+    assert.deepEqual(ed.warnings, [], row.edge);
+    assert.equal(ed.metrics.mezzanineStairs.valid, true, row.edge);
+    assert.equal(ed.metrics.mezzanineStairs.floor, ex.floor, row.edge);
+    assert.equal(ed.metrics.mezzanineStairs.altSheet, ex.altSheet, row.edge);
+    assert.equal(ed.metrics.mezzanineStairs.text.ok, true, row.edge);
+    assert.equal(ed.metrics.mezzanineStairs.back.ok, true, row.edge);
+    assert.equal(ed.metrics.mezzanineStairs.text.expected, `на антресоль ${ex.floor} этажа`, row.edge);
+    assert.equal(ed.metrics.mezzanineStairs.back.expected, `с антресоли ${ex.floor} этажа`, row.edge);
+  }
+  const nonconsecReal = e.edges.filter((x) => x.warnings.some((w) => w.code === 'vertical_nonconsecutive_floor_labels'));
+  assert.deepEqual(nonconsecReal, [],
+    'в реальных данных нет ложных «несоседних» для антресольных пар и нет обычных разрывов этажей');
+  assert.equal(e.summary.verticalTextStats.mismatch, 0, 'прежняя проверка этажей в text/back не сломана');
+  assert.equal(e.summary.edgesError, 0, 'ошибок рёбер нет');
+
+  // --- B. Предикат строгости: только stairs разных листов одного корпуса, одинаковый НОМЕР этажа, ровно один alt ---
+  const base = { alt: false };
+  const alt = { alt: true };
+  const pred = (over = {}) => classifySameFloorAltStairs({
+    kind: 'stairs', aSheet: 64, bSheet: 113, buildingA: 15, buildingB: 15,
+    floorA: 2, floorB: 2, infoA: base, infoB: alt, ...over,
+  });
+  assert.deepEqual(pred(), { floor: 2, altSheet: 113, altSide: 'b', textDirection: 'toward', backDirection: 'from' });
+  // обратная запись: антресоль — первый конец, text ведёт С антресоли, back — НА антресоль
+  assert.deepEqual(pred({ aSheet: 113, bSheet: 64, infoA: alt, infoB: base }),
+    { floor: 2, altSheet: 113, altSide: 'a', textDirection: 'from', backDirection: 'toward' });
+  const predNulls = [
+    ['lift', { kind: 'lift' }],
+    ['same sheet', { bSheet: 64 }],
+    ['cross building', { buildingB: 17 }],
+    ['different floor', { floorB: 3 }],
+    ['both non-alt', { infoB: base }],
+    ['both alt', { infoA: alt, infoB: alt }],
+    ['no sheet info', { infoA: null }],
+    ['floor null', { floorA: null }],
+    ['street sheet', { aSheet: 0, infoA: null }],
+  ];
+  for (const [label, over] of predNulls) assert.equal(pred(over), null, `предикат не должен срабатывать: ${label}`);
+
+  // --- C. Синтетика: валидные (прямая и обратная запись), повреждённые подписи, неверные пары и обычные разрывы ---
+  const sheets = [
+    { sheet: 9001, label: '4', building: 15 },
+    { sheet: 9002, label: '4 антр', building: 15 },
+    { sheet: 9003, label: '4', building: 15 },
+    { sheet: 9004, label: '4 антр', building: 15 },
+    { sheet: 9005, label: '4 антр', building: 17 },
+    { sheet: 9006, label: '1', building: 15 },
+    { sheet: 9007, label: '3', building: 15 },
+  ];
+  // [tag, aSheet, bSheet, kind, text, back]
+  const cases = [
+    ['valid', 9001, 9002, 'stairs', 'Поднимитесь по лестнице на антресоль 4 этажа.', 'Спуститесь с антресоли 4 этажа на 4 этаж.'],
+    ['rev', 9002, 9001, 'stairs', 'Спуститесь с антресоли 4 этажа на 4 этаж.', 'Поднимитесь по лестнице на антресоль 4 этажа.'],
+    ['case', 9001, 9002, 'stairs', 'ПОДНИМИТЕСЬ  НА АНТРЕСОЛЬ 4 ЭТАЖА.', 'спуститесь с антресоли 4 этажа.'],
+    ['badnum', 9001, 9002, 'stairs', 'Поднимитесь на антресоль 3 этажа.', 'Спуститесь с антресоли 4 этажа.'],
+    ['nonum', 9001, 9002, 'stairs', 'Поднимитесь на антресоль.', 'Спуститесь с антресоли 4 этажа.'],
+    ['wrongdir', 9001, 9002, 'stairs', 'Спуститесь с антресоли 4 этажа.', 'Спуститесь с антресоли 4 этажа.'],
+    ['bothdirs', 9001, 9002, 'stairs', 'Спуститесь с антресоли 4 этажа и поднимитесь на антресоль 4 этажа.', 'Спуститесь с антресоли 4 этажа.'],
+    ['badbacknum', 9001, 9002, 'stairs', 'Поднимитесь на антресоль 4 этажа.', 'Спуститесь с антресоли 5 этажа.'],
+    ['plainback', 9001, 9002, 'stairs', 'Поднимитесь на антресоль 4 этажа.', 'Спуститесь на 3 этаж.'],
+    ['emptyback', 9001, 9002, 'stairs', 'Поднимитесь на антресоль 4 этажа.', ''],
+    ['revbad', 9002, 9001, 'stairs', 'Поднимитесь на антресоль 4 этажа.', 'Спуститесь с антресоли 4 этажа.'],
+    ['gap', 9006, 9007, 'stairs', 'Поднимитесь с 1 на 3 этаж.', 'Спуститесь с 3 на 1 этаж.'],
+    ['samefloornonalt', 9001, 9003, 'stairs', 'Поднимитесь на 4 этаж.', 'Спуститесь на 4 этаж.'],
+    ['samefloorbothalt', 9002, 9004, 'stairs', 'Поднимитесь на антресоль 4 этажа.', 'Спуститесь с антресоли 4 этажа.'],
+    ['crossbuilding', 9001, 9005, 'stairs', 'Поднимитесь на антресоль 4 этажа.', 'Спуститесь с антресоли 4 этажа.'],
+    ['liftalt', 9001, 9002, 'lift', 'Лифт: поднимитесь на 4 этаж.', 'Лифт: спуститесь на 4 этаж.'],
+  ];
+  const nodes = [];
+  const edges = [];
+  for (const [tag, aSheet, bSheet, kind, text, back] of cases) {
+    const aId = `s:${aSheet}:${tag}`;
+    const bId = `s:${bSheet}:${tag}`;
+    nodes.push({ id: aId, sheet: aSheet, point: [100, 100], kind });
+    nodes.push({ id: bId, sheet: bSheet, point: [100, 100], kind });
+    edges.push({ a: aId, b: bId, kind, text, back });
+  }
+  const syn = syntheticEdgeAudit(sheets, nodes, edges);
+  const out = new Map();
+  for (const [tag, aSheet, bSheet, kind] of cases) {
+    const aId = `s:${aSheet}:${tag}`;
+    const bId = `s:${bSheet}:${tag}`;
+    const row = syn.edges.find((x) => x.a === aId && x.b === bId && x.kind === kind);
+    assert.ok(row, `синтетическое ребро ${tag} не найдено в аудите`);
+    out.set(tag, row);
+  }
+  const codes = (row, list = 'errors') => row[list].map((x) => x.code);
+  const hasNonconsecWarn = (row) => codes(row, 'warnings').includes('vertical_nonconsecutive_floor_labels');
+
+  // Валидная пара (обычный этаж → антресоль): status ok, без предупреждений, явные метрики проверки.
+  {
+    const row = out.get('valid');
+    assert.equal(row.status, 'ok');
+    assert.deepEqual(row.errors, []);
+    assert.deepEqual(row.warnings, []);
+    assert.deepEqual(row.metrics.mezzanineStairs, {
+      floor: 4,
+      altSheet: 9002,
+      altSide: 'b',
+      text: { direction: 'toward', expected: 'на антресоль 4 этажа', ok: true, toward: [4], from: [], mentionsMezzanine: true },
+      back: { direction: 'from', expected: 'с антресоли 4 этажа', ok: true, toward: [], from: [4], mentionsMezzanine: true },
+      valid: true,
+    });
+  }
+  // Обратная запись (антресоль → обычный этаж): text — «с антресоли 4 этажа», back — «на антресоль 4 этажа».
+  {
+    const row = out.get('rev');
+    assert.equal(row.status, 'ok');
+    assert.deepEqual(row.errors, []);
+    assert.deepEqual(row.warnings, []);
+    assert.equal(row.metrics.mezzanineStairs.altSide, 'a');
+    assert.equal(row.metrics.mezzanineStairs.altSheet, 9002);
+    assert.equal(row.metrics.mezzanineStairs.text.direction, 'from');
+    assert.equal(row.metrics.mezzanineStairs.text.expected, 'с антресоли 4 этажа');
+    assert.equal(row.metrics.mezzanineStairs.text.ok, true);
+    assert.equal(row.metrics.mezzanineStairs.back.direction, 'toward');
+    assert.equal(row.metrics.mezzanineStairs.back.expected, 'на антресоль 4 этажа');
+    assert.equal(row.metrics.mezzanineStairs.back.ok, true);
+    assert.equal(row.metrics.mezzanineStairs.valid, true);
+  }
+  // Нормализация регистра/пробелов не ломает валидную подпись.
+  {
+    const row = out.get('case');
+    assert.equal(row.status, 'ok');
+    assert.equal(row.metrics.mezzanineStairs.valid, true);
+  }
+  // Повреждённые text-подписи: неверный номер, нет числа, перепутанное направление, обе формулы.
+  for (const tag of ['badnum', 'nonum', 'wrongdir', 'bothdirs']) {
+    const row = out.get(tag);
+    assert.equal(row.status, 'error', tag);
+    assert.deepEqual(codes(row), ['vertical_mezzanine_text_mismatch'], tag);
+    assert.equal(row.errors[0].message.includes('на антресоль 4 этажа'), true, `${tag}: сообщение с ожидаемой формулой`);
+    assert.equal(row.metrics.mezzanineStairs.text.ok, false, tag);
+    assert.equal(row.metrics.mezzanineStairs.back.ok, true, tag);
+    assert.equal(row.metrics.mezzanineStairs.valid, false, tag);
+    assert.equal(hasNonconsecWarn(row), false, `${tag}: для антресольной пары остаётся явная ошибка подписи, а не «несоседние»`);
+  }
+  assert.equal(out.get('badnum').metrics.mezzanineStairs.text.toward[0], 3, 'badnum: найден неверный номер 3');
+  // Повреждённые back-подписи: неверный номер, обычная формулировка без антресоли, пустой back.
+  for (const tag of ['badbacknum', 'plainback', 'emptyback']) {
+    const row = out.get(tag);
+    assert.equal(row.status, 'error', tag);
+    assert.deepEqual(codes(row), ['vertical_mezzanine_back_mismatch'], tag);
+    assert.equal(row.errors[0].message.includes('с антресоли 4 этажа'), true, `${tag}: сообщение с ожидаемой формулой`);
+    assert.equal(row.metrics.mezzanineStairs.text.ok, true, tag);
+    assert.equal(row.metrics.mezzanineStairs.back.ok, false, tag);
+    assert.equal(row.metrics.mezzanineStairs.valid, false, tag);
+  }
+  assert.equal(out.get('badbacknum').metrics.mezzanineStairs.back.from[0], 5, 'badbacknum: найден неверный номер 5');
+  // Обратная запись с непереставленными подписями: обе инструкции ведут не в ту сторону.
+  {
+    const row = out.get('revbad');
+    assert.equal(row.status, 'error');
+    assert.deepEqual(codes(row).sort(), ['vertical_mezzanine_back_mismatch', 'vertical_mezzanine_text_mismatch']);
+    assert.equal(row.metrics.mezzanineStairs.text.direction, 'from');
+    assert.equal(row.metrics.mezzanineStairs.text.ok, false);
+    assert.equal(row.metrics.mezzanineStairs.back.direction, 'toward');
+    assert.equal(row.metrics.mezzanineStairs.back.ok, false);
+    assert.equal(row.metrics.mezzanineStairs.valid, false);
+  }
+  // Обычный разрыв этажей (1↔3, не антресоль): прежнее предупреждение сохраняется.
+  {
+    const row = out.get('gap');
+    assert.equal(row.status, 'warn');
+    assert.deepEqual(row.warnings.map((x) => x.code), ['vertical_nonconsecutive_floor_labels']);
+    assert.deepEqual(row.errors, []);
+    assert.equal(row.metrics.mezzanineStairs, undefined);
+  }
+  // Неверные пары не получают исключения: same-floor без ровно одного alt / оба alt / другой корпус / лифт.
+  for (const tag of ['samefloornonalt', 'samefloorbothalt', 'crossbuilding', 'liftalt']) {
+    const row = out.get(tag);
+    assert.equal(hasNonconsecWarn(row), true, `${tag}: предупреждение «несоседние» должно сохраниться`);
+    assert.equal(row.metrics.mezzanineStairs, undefined, `${tag}: исключение для антресольных stairs не применяется`);
+  }
+  assert.equal(out.get('crossbuilding').errors.some((x) => x.code === 'vertical_cross_building'), true,
+    'crossbuilding: ошибка другого корпуса сохранена');
+  // Сводка синтетического прогона: реальные 6 пар (все валидные) + 11 синтетических антресольных stairs-пар
+  // (валидных 3, повреждённых 8); lift/обычные разрывы/неверные пары в счёт не входят.
+  const synMezz = syn.summary.verticalMezzanineStairs;
+  assert.equal(synMezz.total, mezz.total + 11);
+  assert.equal(synMezz.valid, mezz.valid + 3);
+  assert.equal(synMezz.invalid, mezz.invalid + 8);
+  assert.equal(synMezz.total, 17);
+  assert.equal(synMezz.valid, 9);
+  assert.equal(synMezz.invalid, 8);
+  const synOnly = synMezz.edges.filter((x) => x.a.includes(':900'));
+  assert.equal(synOnly.length, 11);
+  assert.deepEqual(new Set(synOnly.filter((x) => x.valid).map((x) => x.edge)), new Set([
+    's:9001:valid—s:9002:valid', 's:9002:rev—s:9001:rev', 's:9001:case—s:9002:case',
+  ]));
+  assert.equal(synOnly.some((x) => x.a.includes(':liftalt') || x.a.includes(':gap')
+    || x.a.includes(':samefloor') || x.a.includes(':crossbuilding')), false);
+
+  // --- D. Общее сообщение run.mjs: без ложного утверждения про лист 84/высотку/11-12 ---
+  const msg = floorLabelGapsSummary([{ a: 's:9001:gap', b: 's:9007:gap' }]);
+  assert.ok(msg.includes('s:9001:gap—s:9007:gap'), 'сообщение перечисляет рёбра разрывов');
+  assert.match(msg, /антресольные пары/i, 'сообщение отличает обычные разрывы от антресольных пар');
+  assert.ok(!/84|Высотк|11\/12/i.test(msg), `сообщение не должно упоминать лист 84/высотку: ${msg}`);
 });

@@ -31,6 +31,43 @@ OWN_DOOR_ROOMS = {
     'p:104:394', 'p:104:390',
     'p:119:215ю', 'p:119:217ю', 'p:119:219ю', 'p:119:221аю', 'p:119:223ю', 'p:119:227ю',
     'p:122:511ю', 'p:122:513ю', 'p:122:515ю',
+    # p12 · юг 5 (лист 122): существующие комнаты tower, получившие порог/доступ в extra
+    'p:122:520ю', 'p:122:507ю', 'p:122:507аю', 'p:122:507бю', 'p:122:518.1ю', 'p:122:518.2ю',
+    'p:122:516ю', 'p:122:514аю', 'p:122:514ю', 'p:122:512ю', 'p:122:510ю',
+    'p:122:503аю', 'p:122:503бю', 'p:122:503а.1ю', 'p:122:503а.2ю',
+    'p:122:508ю', 'p:122:508аю', 'p:122:504аю', 'p:122:504.1ю', 'p:122:504.2ю',
+}
+# p12 · юг 5 (iu3.md): новые room с access:"door" в extra — только эти три (остальные существуют в tower).
+OWN_NEW_122_ROOMS = {
+    'p:122:522ю': ([2400, 2803], [2225, 2923]),
+    'p:122:506ю': ([1859, 2969], [1337, 2958]),
+    'p:122:518ю': ([2233, 3040], [2228, 3088]),
+}
+# Пороги/точки листа 122 по .studio/nav-ref/p12/iu3.md (merged: patches поверх tower + own rooms).
+SOUTH5_POINTS = {
+    'p:122:511ю': [2400, 2603], 'p:122:520ю': [2476, 2930],
+    'p:122:505ю': [1487, 2882], 'p:122:507ю': [1938, 2884],
+    'p:122:507аю': [1962, 2768], 'p:122:507бю': [1854, 2798],
+    'p:122:516ю': [1952, 3031], 'p:122:518.1ю': [2196, 3121], 'p:122:518.2ю': [2271, 3121],
+    'p:122:514аю': [1656, 3039], 'p:122:514ю': [1377, 3039],
+    'p:122:512ю': [1191, 3043], 'p:122:510ю': [811, 3041],
+    'p:122:503аю': [1016, 2888], 'p:122:503бю': [1072, 2888],
+    'p:122:503а.1ю': [990, 2776], 'p:122:503а.2ю': [1017, 2750],
+    'p:122:508ю': [501, 2935], 'p:122:508аю': [389, 3042],
+    'p:122:504аю': [479, 2634], 'p:122:504.1ю': [436, 2683], 'p:122:504.2ю': [436, 2598],
+}
+SOUTH5_CENTERS = {
+    'p:122:504аю': [445, 2635],
+    'p:122:518.1ю': [2025, 3185], 'p:122:518.2ю': [2280, 3180], 'p:122:516ю': [1915, 3195],
+    'p:122:507аю': [1915, 2695], 'p:122:507бю': [1700, 2745],
+    'p:122:505ю': [1320, 2715], 'p:122:507ю': [1930, 2805],
+}
+# Комнаты tower 122, уже имевшие access:"door" до p12 (используются в новых walk без патча access).
+ALREADY_DOOR_122 = {'p:122:505ю', 'p:122:507ю'}
+REQUIRED_REMOVE_EDGES = {
+    ('j:102:cg0', 'j:102:cg1'), ('j:122:c1d', 'j:122:c2a'),
+    ('j:106:lowA', 'j:106:lowB'), ('j:106:lowC', 'j:106:lowD'),
+    ('j:122:c2b', 'j:122:c2c'),
 }
 N5_DOOR_ROOMS = {
     'p:102:500', 'p:102:501', 'p:102:502', 'p:102:503', 'p:102:504', 'p:102:504а',
@@ -79,13 +116,64 @@ ALLOWED_INK = {
     ('p:119:219ю', 'j:119:ex-d219'): [(2850, 1930, 2890, 1975)],
     ('p:119:227ю', 'j:119:ex-d227'): [(3180, 1790, 3210, 1825)],
     # 122: lower corridor + tambours В/511ю/522ю; дверные риски и оси в проёмах
-    ('s:122:corner', 'j:122:c1a'): [(700, 2580, 780, 2770), (715, 2850, 765, 2925)],
+    # Б: s:122:corner -> западная дверь [702,2808] -> j:122:h1b: марши/площадка и отметка западной двери
+    ('s:122:corner', 'j:122:h1b'): [(700, 2580, 780, 2770), (674, 2798, 728, 2818)],
     ('s:122:bar', 'j:122:ex-fork'): [(2300, 2688, 2360, 2712)],
     ('j:122:ex-fork', 'p:122:511ю'): [(2388, 2600, 2412, 2645)],
     ('j:122:ex-fork', 'j:122:ex-hall'): [(2390, 2755, 2410, 2830), (2390, 2890, 2410, 2915)],
     ('j:122:c1d', 'j:122:c2a'): [(1805, 2940, 1850, 2995), (1845, 2955, 1875, 2985)],
     ('s:122:right', 'j:122:ex-tamb515'): [(3290, 1080, 3380, 1160), (3280, 1210, 3330, 1355),
                                           (3290, 1330, 3335, 1385), (3295, 1430, 3355, 1560)],
+    # p12 · юг 5 (лист 122): только конкретные дверные риски/полотна, подписи помещений и штрихи осей
+    # (проверено по увеличениям iu3-518/520/522/506/507/503/504/508/510/514 и раcтру 122.webp).
+    ('j:122:ex-fork', 'p:122:522ю'): [(2396, 2768, 2404, 2803)],              # дверная риска 522ю, x2400
+    ('j:122:ex-hall', 'p:122:522ю'): [(2396, 2812, 2404, 2832),               # нижний конец риски 522ю
+                                      (2390, 2900, 2415, 2910)],              # штрих оси y2905
+    ('j:122:ex-hall', 'j:122:c2b'): [(2200, 2916, 2272, 2948)],               # подпись «522ю»
+    ('j:122:c2c', 'p:122:520ю'): [(2448, 2926, 2484, 2934)],                  # штрих оси y2930
+    ('p:122:506ю', 'j:122:c1d'): [(1820, 2962, 1862, 2974)],                  # дверная риска 506ю, y2966-2972
+    ('p:122:506ю', 'j:122:ex-ax612'): [(604, 2856, 613, 2912)],               # полотно/риска западной двери 506ю, x608-610
+    ('j:122:h1b', 'j:122:ex-ax612'): [(604, 2856, 613, 2912)],                # та же риска западной двери 506ю
+    ('j:122:c2a', 'j:122:ex-507fork'): [(1933, 2852, 1943, 2924)],            # дверная риска 507ю, x1938
+    ('p:122:507ю', 'j:122:ex-507fork'): [(1933, 2852, 1943, 2924)],           # та же риска 507ю
+    ('j:122:ex-507fork', 'p:122:507аю'): [(1868, 2782, 1968, 2826)],          # подпись «507ю»
+    ('j:122:ex-507fork', 'p:122:507бю'): [(1868, 2782, 1968, 2826)],          # подпись «507ю»
+    ('j:122:ex-ax1016', 'p:122:503аю'): [(1012, 2865, 1020, 2922)],           # дверная риска 503аю, x1016
+    ('j:122:ex-ax1016', 'j:122:ex-503fork'): [(1012, 2865, 1020, 2922),       # дверная риска 503аю
+                                              (998, 2794, 1052, 2864)],       # подпись «503аю 19 / 8.2»
+    ('p:122:503аю', 'j:122:ex-503fork'): [(998, 2794, 1052, 2864),            # подпись «503аю 19 / 8.2»
+                                          (1012, 2865, 1020, 2888)],          # верх риски 503аю
+    ('j:122:ex-ax1072', 'p:122:503бю'): [(1068, 2856, 1076, 2922)],           # дверная риска 503бю, x1072
+    ('j:122:ex-ax1191', 'j:122:ex-ax1377'): [(1322, 2948, 1366, 2964)],       # подпись на оси y2955
+    ('j:122:ex-ax811', 'p:122:510ю'): [(807, 3004, 815, 3035)],               # дверная риска 510ю, x811
+    ('j:122:ex-ax617', 'p:122:510ю'): [(613, 3008, 621, 3035)],               # риска второго порога 510ю, x617
+    ('j:122:ex-ax1191', 'p:122:512ю'): [(1185, 3011, 1195, 3035)],            # дверная риска 512ю, x1191
+    ('j:122:ex-ax1377', 'p:122:514ю'): [(1366, 2962, 1388, 2976),             # подпись у оси
+                                        (1372, 3018, 1382, 3032)],            # дверная риска 514ю, x1377
+    ('j:122:ex-ax1656', 'p:122:514аю'): [(1651, 3004, 1660, 3032)],           # дверная риска 514аю, x1656
+    ('j:122:c2a', 'p:122:516ю'): [(1947, 3006, 1956, 3032)],                  # дверная риска 516ю, x1951
+    ('j:122:c2b', 'p:122:518ю'): [(2200, 2946, 2268, 3002),                   # подпись «35 / 62.9»
+                                  (2229, 3004, 2237, 3074)],                  # дверная риска 518ю, x2233 (y3008-3071)
+    ('p:122:518ю', 'j:122:ex-518fork'): [(2229, 3004, 2237, 3074),            # риска 518ю
+                                         (2204, 3072, 2266, 3132)],           # подпись «518ю 29 / 6.6»
+    ('j:122:c2b', 'j:122:ex-518fork'): [(2200, 2946, 2268, 3002),             # подпись «35 / 62.9»
+                                        (2229, 3004, 2237, 3074),             # риска 518ю
+                                        (2204, 3072, 2266, 3132)],            # подпись «518ю 29 / 6.6»
+    ('j:122:ex-518fork', 'p:122:518.2ю'): [(2204, 3108, 2266, 3132)],         # подпись «6.6» (518ю)
+    ('p:122:508ю', 'j:122:ex-ax612'): [(478, 2930, 537, 2941)],               # полотно/риска 508ю, y2935
+    ('p:122:508аю', 'j:122:ex-ax612'): [(478, 2930, 537, 2941)],              # та же риска 508ю
+    ('j:122:h1t', 'j:122:ex-ax504'): [(539, 2500, 546, 2534)],                # штрих/засечка оси у x542
+    ('j:122:ex-ax504', 'p:122:504аю'): [(446, 2630, 534, 2640)],              # дверная риска 504аю, y2634
+    ('j:122:ex-ax504', 'p:122:504.1ю'): [(422, 2606, 462, 2668),              # подпись «12 / 8.1» (504)
+                                         (446, 2630, 534, 2640)],             # дверная риска 504аю
+    ('j:122:ex-ax504', 'p:122:504.2ю'): [(422, 2606, 462, 2668),              # подпись «12 / 8.1» (504)
+                                         (446, 2630, 534, 2640)],             # дверная риска 504аю
+    ('p:122:504аю', 'p:122:504.1ю'): [(422, 2606, 462, 2668),                 # подпись «12 / 8.1» (504)
+                                      (446, 2630, 534, 2640)],                # дверная риска 504аю
+    ('p:122:504аю', 'p:122:504.2ю'): [(422, 2606, 462, 2668),                 # подпись «12 / 8.1» (504)
+                                      (446, 2630, 534, 2640)],                # дверная риска 504аю
+    ('p:122:504.1ю', 'p:122:504.2ю'): [(422, 2606, 462, 2668),                # подпись «12 / 8.1» (504)
+                                       (446, 2630, 534, 2640)],               # дверная риска 504аю
 }
 
 
@@ -148,15 +236,76 @@ class ExtraLayerTest(unittest.TestCase):
     def edge_between(self, a, b):
         return [e for e in self.doc['edges'] if {e['a'], e['b']} == {a, b}]
 
+    def eff_between(self, a, b):
+        return [e for e in self.edges if {e['a'], e['b']} == {a, b}]
+
+    def junction_at(self, x, y, tol=1):
+        return sorted(nid for nid, n in self.nodes.items()
+                      if n.get('kind') == 'junction' and abs(n['point'][0] - x) <= tol
+                      and abs(n['point'][1] - y) <= tol)
+
+    def merged_path(self, start, goal, allow_kinds=('walk',), rooms_blocked=True):
+        """BFS по действующему графу (tower минус removeEdges + extra). Комнаты — терминальные
+        (как в JS): старт/финиш можно, промежуточные комнаты не раскрываются."""
+        adj = collections.defaultdict(list)
+        for e in self.edges:
+            if e['kind'] not in allow_kinds:
+                continue
+            adj[e['a']].append((e['b'], e))
+            adj[e['b']].append((e['a'], e))
+        rooms = self.room_ids() | set(OWN_NEW_122_ROOMS)
+        q = collections.deque([(start, [start], [])])
+        seen = {start}
+        while q:
+            u, nodes, es = q.popleft()
+            if u == goal:
+                return nodes, es
+            if rooms_blocked and u != start and u in rooms:
+                continue
+            for v, e in adj.get(u, ()):
+                if v in seen:
+                    continue
+                seen.add(v)
+                q.append((v, nodes + [v], es + [e]))
+        return None
+
+    def path_points(self, nodes, edges):
+        """Геометрия пути с учётом doorPoint: у walk с doorPoint конец-комната заменяется на doorPoint."""
+        pts = []
+        for i, e in enumerate(edges):
+            u = nodes[i]
+            def endpt(nid):
+                n = self.nodes[nid]
+                if e.get('doorPoint') and n.get('kind') == 'room':
+                    return list(e['doorPoint'])
+                return list(n['point'])
+            seg = [endpt(e['a'])] + [list(q) for q in (e.get('via') or [])] + [endpt(e['b'])]
+            if u != e['a']:
+                seg = list(reversed(seg))
+            if pts and pts[-1] == seg[0]:
+                pts.extend(seg[1:])
+            else:
+                pts.extend(seg)
+        return pts
+
+    @staticmethod
+    def geom_has(pts, xy, tol=1):
+        return any(abs(q[0] - xy[0]) <= tol and abs(q[1] - xy[1]) <= tol for q in pts)
+
     # ---------- contract ----------
     def test_01_shape(self):
         self.assertEqual(set(self.doc.keys()), {'nodes', 'edges', 'patches', 'removeEdges'})
         for key in ('nodes', 'edges', 'patches', 'removeEdges'):
             self.assertIsInstance(self.doc[key], list)
-        # north5 removeEdges (ложная прямая через 524) + снятое ребро tower 506ю->522ю (via 1800,2945)
-        self.assertEqual(self.doc['removeEdges'],
-                         [['j:102:cg0', 'j:102:cg1'], ['j:122:c1d', 'j:122:c2a'],
-                          ['j:106:lowA', 'j:106:lowB'], ['j:106:lowC', 'j:106:lowD']])
+        # north5 removeEdges (ложная прямая через 524), снятое ребро tower 506ю->522ю (via 1800,2945),
+        # p12 юг 5: старый c2b<->c2c (и, при разбиении, прежние цельные рёбра осей 122).
+        rem = {tuple(sorted((a, b))) for a, b in self.doc['removeEdges']}
+        self.assertEqual(len(rem), len(self.doc['removeEdges']), 'duplicate removeEdges pairs')
+        self.assertTrue({tuple(sorted(p)) for p in REQUIRED_REMOVE_EDGES} <= rem, rem)
+        tower_pairs = {tuple(sorted((e['a'], e['b']))) for e in self.tower['edges']}
+        for pair in self.doc['removeEdges']:
+            self.assertEqual(len(pair), 2)
+            self.assertIn(tuple(sorted(pair)), tower_pairs, f'removeEdges must reference tower edge: {pair}')
         self.assertGreater(len(self.own), 0)
         self.assertGreater(len(self.doc['edges']), 0)
         self.assertTrue(set(self.own).isdisjoint(self.tnodes), 'own node ids collide with tower')
@@ -170,9 +319,29 @@ class ExtraLayerTest(unittest.TestCase):
                 self.assertTrue(n.get('label'))
                 self.assertEqual(set(n.keys()), {'id', 'sheet', 'point', 'kind', 'label'})
                 continue
-            self.assertEqual(n['kind'], 'junction')
+            if n['kind'] == 'room':
+                # p12 юг 5: новые комнаты extra — только 522ю, 506ю, 518ю
+                self.assertIn(n['id'], OWN_NEW_122_ROOMS, n['id'])
+                self.assertEqual(n['sheet'], 122)
+                self.assertEqual(n['building'], 22, n['id'])
+                self.assertEqual(n.get('access'), 'door', n['id'])
+                self.assertTrue(n.get('label'), n['id'])
+                thr, ctr = OWN_NEW_122_ROOMS[n['id']]
+                self.assertEqual(n['point'], thr, n['id'])
+                self.assertEqual(n['center'], ctr, n['id'])
+                self.assertEqual(n['label'], n['id'].split(':')[-1], n['id'])
+                self.assertTrue(set(n.keys()) <= {'id', 'sheet', 'point', 'kind', 'label', 'center',
+                                                  'building', 'aliases', 'access', 'displayLabel', 'roomTitle',
+                                                  'approachVia', 'note'}, n)
+                if 'aliases' in n:
+                    self.assertTrue(isinstance(n['aliases'], list) and all(isinstance(a, str) and a.strip() for a in n['aliases']), n['id'])
+                self.assertNotIn(' ', n['id'])
+                continue
+            self.assertEqual(n['kind'], 'junction', n['id'])
             if n['sheet'] == N5_SHEET:
                 self.assertTrue(n['id'].startswith('j:102:n5-'), n['id'])
+            elif n['sheet'] == 122:
+                self.assertTrue(n['id'].startswith('j:122:'), n['id'])
             else:
                 self.assertIn(n['sheet'], ALLOWED_SHEETS)
                 self.assertTrue(n['id'].startswith(f'j:{n["sheet"]}:ex-'), n['id'])
@@ -206,12 +375,21 @@ class ExtraLayerTest(unittest.TestCase):
                 self.assertIn(sa, (102, 119, 122), 'gap edges: north5 (102), 119 (arc->I) or 122 (513ю)')
                 self.assertTrue(e.get('text') and e.get('back'), e)
                 self.assertFalse(e.get('via'))
+                self.assertEqual(set(e.keys()) - {'a', 'b', 'kind', 'text', 'back'}, set(), e)
             else:
-                self.assertEqual(set(e.keys()) - {'a', 'b', 'kind', 'via'}, set(), e)
-            # any room endpoint must be a patched door room
+                self.assertEqual(set(e.keys()) - {'a', 'b', 'kind', 'via', 'text', 'back', 'doorPoint', 'note'}, set(), e)
+                if 'text' in e or 'back' in e:
+                    self.assertTrue(e.get('text') and e.get('back'), f'text/back must be paired: {e}')
+                if 'doorPoint' in e:
+                    # p12: второй порог комнаты на walk ровно с одной комнатой (тот же лист)
+                    self.assertEqual(len([x for x in (e['a'], e['b']) if self.nodes[x]['kind'] == 'room']), 1, e)
+                    dp = e['doorPoint']
+                    self.assertTrue(isinstance(dp, list) and len(dp) == 2 and all(isinstance(v, (int, float)) for v in dp), e)
+                    self.assertTrue(0 <= dp[0] <= w and 0 <= dp[1] <= h, e)
+            # any room endpoint must be a patched door room (or new own room 522ю/506ю/518ю)
             for end in (e['a'], e['b']):
                 if self.nodes[end]['kind'] == 'room':
-                    self.assertIn(end, OWN_DOOR_ROOMS | N5_DOOR_ROOMS, end)
+                    self.assertIn(end, OWN_DOOR_ROOMS | N5_DOOR_ROOMS | set(OWN_NEW_122_ROOMS) | ALREADY_DOOR_122, end)
                     self.assertEqual(self.nodes[end]['access'], 'door', end)
 
     def test_04_no_vertical_or_foreign_edges(self):
@@ -239,12 +417,16 @@ class ExtraLayerTest(unittest.TestCase):
     def test_05_patches(self):
         door_rooms = {p['id'] for p in self.doc['patches'] if 'access' in p}
         self.assertEqual(door_rooms, OWN_DOOR_ROOMS | N5_DOOR_ROOMS)
-        self.assertEqual(len(OWN_DOOR_ROOMS), 21,
-                         'own new door rooms: 106(10)+104(2)+119(6)+122(3: 511ю,513ю,515ю)')
+        self.assertEqual(len(OWN_DOOR_ROOMS), 41,
+                         'own/patched door rooms: 106(10)+104(2)+119(6)+122(23: 3 старых + 20 юг 5)')
         self.assertEqual(len(N5_DOOR_ROOMS), 28, 'north5 new door rooms on sheet 102')
-        # point-only patches: north5 Б; точки лестниц 122/119; площадки/лестницы 106 (Г, Б, В)
-        self.assertEqual(set(self.patches.keys()) - door_rooms,
-                         {'s:102:B', 's:122:bar', 's:119:arc', 's:106:G', 's:106:B', 's:106:V'})
+        # point-only patches: north5 Б; точки лестниц 122/119; площадки/лестницы 106 (Г, Б, В);
+        # при необходимости — только точки уже-дверных 122 (504аю/505ю/507ю) или якорей 122
+        required_point_only = {'s:102:B', 's:122:bar', 's:119:arc', 's:106:G', 's:106:B', 's:106:V'}
+        optional_point_only = {'p:122:504аю', 'p:122:505ю', 'p:122:507ю', 's:122:corner', 's:122:right'}
+        extra_point_only = set(self.patches.keys()) - door_rooms
+        self.assertTrue(required_point_only <= extra_point_only, required_point_only - extra_point_only)
+        self.assertTrue(extra_point_only <= required_point_only | optional_point_only, extra_point_only - required_point_only)
         self.assertEqual(self.patches['s:106:G']['point'], [525, 1745])
         self.assertEqual(self.patches['s:106:B']['point'], [3540, 2828])
         self.assertEqual(self.patches['s:106:V']['point'], [1743, 3156])
@@ -257,7 +439,10 @@ class ExtraLayerTest(unittest.TestCase):
         self.assertNotIn('access', self.patches['s:119:arc'])
         for pid, p in self.patches.items():
             self.assertIn(pid, self.tnodes, pid)
-            self.assertTrue(set(p.keys()) <= {'id', 'access', 'point'}, p)
+            self.assertTrue(set(p.keys()) <= {'id', 'access', 'point', 'note', 'aliases', 'label'}, p)
+            if 'aliases' in p:
+                self.assertTrue(isinstance(p['aliases'], list) and p['aliases'] and
+                                all(isinstance(a, str) and a.strip() for a in p['aliases']), pid)
             w, h = self.sizes[self.tnodes[pid]['sheet']]
             x, y = p['point']
             self.assertTrue(0 <= x <= w and 0 <= y <= h)
@@ -294,6 +479,20 @@ class ExtraLayerTest(unittest.TestCase):
         for rid in ('p:106:279', 'p:106:281', 'p:106:277', 'p:106:272а', 'p:106:282', 'p:106:280', 'p:106:278'):
             self.assertNotIn('center', self.patches[rid])
             self.assertEqual(self.nodes[rid]['center'], self.tnodes[rid]['center'], rid)
+        # p12 юг 5: пороги/доступность 122 по iu3.md; center сохраняется из tower, патчи center не задают
+        for rid, pt in SOUTH5_POINTS.items():
+            self.assertEqual(self.nodes[rid]['access'], 'door', rid)
+            self.assertEqual(self.nodes[rid]['point'], pt, rid)
+            if rid in self.tnodes:
+                self.assertEqual(self.nodes[rid]['center'], self.tnodes[rid]['center'], rid + ' center preserved')
+                if rid in self.patches and 'access' in self.patches[rid]:
+                    self.assertNotIn('center', self.patches[rid], rid)
+        for rid, ctr in SOUTH5_CENTERS.items():
+            self.assertEqual(self.nodes[rid]['center'], ctr, rid)
+        for rid, (thr, ctr) in OWN_NEW_122_ROOMS.items():
+            self.assertIn(rid, self.own)
+            self.assertEqual(self.own[rid]['point'], thr, rid)
+            self.assertEqual(self.own[rid]['center'], ctr, rid)
 
     # ---------- connectivity (merged tower + extra) ----------
     def test_10_106_closed_from_G_to_high_rise_corridor(self):
@@ -354,22 +553,22 @@ class ExtraLayerTest(unittest.TestCase):
         self.assertNotIn('p:119:227ю', seen)
 
     def test_13_122_V_and_honest_511_513_approach(self):
-        rooms = self.room_ids()
+        rooms = self.room_ids() | set(OWN_NEW_122_ROOMS)
         own_g = self.extra_graph()
-        # достижимость от Б/В/правой лестницы
-        r = self.reach(['s:122:corner'])
+        # достижимость от Б/В/правой лестницы (без транзита через комнаты)
+        r = self.reach(['s:122:corner'], forbid_transit=rooms)
         for nid in ['j:122:c1a', 'j:122:c1b', 'j:122:c1c', 'j:122:c1d', 'j:122:c2a', 'j:122:c2b',
-                    'j:122:c2c', 'j:122:ex-fork', 'j:122:ex-hall', 'p:122:511ю']:
-            self.assertIn(nid, r)
-        rb = self.reach(['s:122:bar'])
+                    'j:122:c2c', 'j:122:ex-fork', 'j:122:ex-hall', 'p:122:511ю', 'p:122:522ю']:
+            self.assertIn(nid, r, nid)
+        rb = self.reach(['s:122:bar'], forbid_transit=rooms)
         for nid in ['j:122:ex-fork', 'j:122:ex-hall', 'j:122:c2c', 'j:122:c2b', 'j:122:c1d',
-                    's:122:corner', 'p:122:511ю']:
+                    's:122:corner', 'p:122:511ю', 'p:122:522ю']:
             self.assertIn(nid, rb, nid)
-        rr = self.reach(['s:122:right'])
+        rr = self.reach(['s:122:right'], forbid_transit=rooms)
         for nid in ['j:122:ex-tamb515', 'p:122:515ю']:
             self.assertIn(nid, rr)
 
-        # 1) В: s:122:bar [2270,2700] -> 2325,2700 -> fork [2400,2700]; отдельный walk к 511ю
+        # 1) В: s:122:bar [2270,2700] -> 2325,2700 -> fork [2400,2700]; к 511ю [2400,2603] и 522ю [2400,2803]
         e_bar = self.edge_between('s:122:bar', 'j:122:ex-fork')
         self.assertEqual(len(e_bar), 1)
         self.assertEqual(e_bar[0]['via'], [[2325, 2700]])
@@ -377,11 +576,17 @@ class ExtraLayerTest(unittest.TestCase):
         e511 = self.edge_between('j:122:ex-fork', 'p:122:511ю')
         self.assertEqual(len(e511), 1)
         self.assertEqual(e511[0]['kind'], 'walk')
-        self.assertEqual(e511[0].get('via'), [])
+        self.assertEqual(e511[0].get('via', []), [])
         self.assertEqual(self.nodes['p:122:511ю']['point'], [2400, 2603])
         self.assertEqual(self.nodes['p:122:511ю']['access'], 'door')
         self.assertEqual(self.nodes['p:122:511ю']['center'], [2320, 2470])
-        # вниз из развилки к 522ю через [2400,2803] к [2400,2940]
+        # 522ю: новый room extra, порог [2400,2803], центр [2225,2923]
+        self.assertIn('p:122:522ю', self.own)
+        self.assertEqual(self.own['p:122:522ю']['kind'], 'room')
+        self.assertEqual(self.own['p:122:522ю']['access'], 'door')
+        self.assertEqual(self.own['p:122:522ю']['point'], [2400, 2803])
+        self.assertEqual(self.own['p:122:522ю']['center'], [2225, 2923])
+        # вниз из развилки через [2400,2803] к [2400,2940] (сквозной via сохранён)
         e_down = self.edge_between('j:122:ex-fork', 'j:122:ex-hall')
         self.assertEqual(len(e_down), 1)
         self.assertEqual(e_down[0]['via'], [[2400, 2803]])
@@ -399,7 +604,7 @@ class ExtraLayerTest(unittest.TestCase):
         self.assertEqual(e_506[0]['kind'], 'walk')
         self.assertEqual(e_506[0]['via'], [[1859, 2969]])
 
-        # 3) 513ю: НЕТ walk-прохода через 520ю; единственное ребро — честный gap
+        # 3) 513ю: НЕТ walk-прохода через 520ю; единственное ребро — честный gap (не снимаем)
         inc513 = [e for e in self.doc['edges'] if 'p:122:513ю' in (e['a'], e['b'])]
         self.assertEqual(len(inc513), 1)
         self.assertEqual(inc513[0]['kind'], 'gap')
@@ -408,7 +613,7 @@ class ExtraLayerTest(unittest.TestCase):
         self.assertTrue(inc513[0].get('text') and inc513[0].get('back'))
         # walk-only из коридора до 513ю недостижим
         wg = collections.defaultdict(list)
-        for e in self.doc['edges']:
+        for e in self.edges:
             if e['kind'] == 'walk':
                 wg[e['a']].append(e['b']); wg[e['b']].append(e['a'])
         self.assertNotIn('p:122:513ю', self.reach(['j:122:c2a'], edges=wg))
@@ -430,6 +635,45 @@ class ExtraLayerTest(unittest.TestCase):
         for e in self.doc['edges']:
             self.assertTrue({e['a'], e['b']}.isdisjoint({'p:122:517ю', 'p:122:515ю.1'}))
             self.assertTrue({e['a'], e['b']}.isdisjoint(FORBIDDEN_122))
+
+    def test_13b_122_corner_west_door_no_south_wall_cut(self):
+        # Б на 122: s:122:corner [745,2630] -> [745,2808] -> западная дверь [702,2808]
+        # -> [600,2808] -> j:122:h1b [600,2845]; далее существующий ход tower h1b -> c1a.
+        self.assertEqual(self.nodes['s:122:corner']['point'], [745, 2630])
+        self.assertEqual(self.nodes['j:122:h1b']['point'], [600, 2845])
+        self.assertEqual(self.nodes['j:122:c1a']['point'], [640, 2955])
+        inc_corner = [e for e in self.doc['edges'] if 's:122:corner' in (e['a'], e['b'])]
+        self.assertEqual(len(inc_corner), 1, 'у s:122:corner ровно один подход extra')
+        e = inc_corner[0]
+        self.assertEqual(e['kind'], 'walk')
+        self.assertEqual({e['a'], e['b']}, {'s:122:corner', 'j:122:h1b'})
+        self.assertEqual(e['via'], [[745, 2808], [702, 2808], [600, 2808]])
+        # подход проходит через отметку западной двери [702,2808]
+        self.assertIn([702, 2808], e['via'])
+        self.assertTrue(all(y <= 2808 for _, y in e['via']))
+        # запрет среза через южную стену: нет ребра extra corner -> c1a, нет старых via
+        self.assertEqual(self.edge_between('s:122:corner', 'j:122:c1a'), [])
+        self.assertEqual(self.edge_between('j:122:h1b', 'j:122:c1a'), [],
+                         'ход h1b -> c1a остаётся только в tower, не дублируется')
+        for old_pt in ([720, 2740], [735, 2860], [745, 2935], [700, 2955]):
+            self.assertNotIn(old_pt, e['via'])
+        own_g = self.extra_graph()
+        self.assertEqual(sorted(own_g['s:122:corner']), ['j:122:h1b'])
+        # сквозная достижимость сохраняется через существующий ход tower h1b -> c1a
+        e_tower = [x for x in self.tower['edges'] if {x['a'], x['b']} == {'j:122:h1b', 'j:122:c1a'}]
+        self.assertEqual(len(e_tower), 1)
+        self.assertEqual(e_tower[0]['kind'], 'walk')
+        self.assertEqual(e_tower[0]['via'], [[608, 2876], [612, 2940]])
+        self.assertIn('j:122:c1a', self.reach(['s:122:corner']))
+        # p12 юг 5: прежнее цельное h1b→c1a разбито на h1b→[608,2876]→ex-ax612 [612,2940]→c1a;
+        # путь corner→c1a идёт через h1b и ex-ax612, без среза по старым via и без транзита через комнаты
+        e_split = self.edge_between('j:122:h1b', 'j:122:ex-ax612')
+        self.assertEqual(len(e_split), 1); self.assertEqual(e_split[0]['via'], [[608, 2876]])
+        self.assertEqual(len(self.edge_between('j:122:ex-ax612', 'j:122:c1a')), 1)
+        p = self.merged_path('s:122:corner', 'j:122:c1a', allow_kinds=('walk',), rooms_blocked=True)
+        self.assertIsNotNone(p)
+        self.assertEqual(p[0][:4], ['s:122:corner', 'j:122:h1b', 'j:122:ex-ax612', 'j:122:c1a'])
+        self.assertEqual(self.edge_between('s:122:corner', 'j:122:h1b')[0]['via'], [[745, 2808], [702, 2808], [600, 2808]])
 
     def test_13a_119_V_and_I_landings(self):
         # В на 119: правая площадка [2250,2855], проём [2305,2855], тамбур [2380,2855] на дуге;
@@ -630,6 +874,337 @@ class ExtraLayerTest(unittest.TestCase):
             self.assertFalse(any(bad in (e['a'], e['b']) for e in self.doc['edges']), bad)
         self.assertEqual(self.nodes['p:106:223']['access'], 'plan')
 
+    # ---------- p12 · юг 5 (лист 122) по .studio/nav-ref/p12/iu3.md ----------
+    def _walk_only(self, a, b):
+        res = self.merged_path(a, b, allow_kinds=('walk',), rooms_blocked=True)
+        self.assertIsNotNone(res, f'нет walk-only пути без транзита через комнаты: {a} → {b}')
+        nodes, es = res
+        self.assertTrue(all(e['kind'] == 'walk' for e in es), (a, b, [e['kind'] for e in es]))
+        rooms = self.room_ids() | set(OWN_NEW_122_ROOMS)
+        for nid in nodes[1:-1]:
+            self.assertNotIn(nid, rooms, f'транзит через комнату {nid} в {a} → {b}')
+        for nid in nodes:
+            self.assertEqual(self.nodes[nid]['sheet'], 122, f'{a} → {b}: узел вне 122: {nid}')
+        return nodes, es, self.path_points(nodes, es)
+
+    def test_30_south5_own_rooms_522_506_518(self):
+        own_rooms = {n['id'] for n in self.doc['nodes'] if n['kind'] == 'room'}
+        self.assertEqual(own_rooms, set(OWN_NEW_122_ROOMS),
+                         'новые room в extra: только p:122:522ю, p:122:506ю, p:122:518ю')
+        for rid, (thr, ctr) in OWN_NEW_122_ROOMS.items():
+            n = self.own[rid]
+            self.assertEqual(n['sheet'], 122, rid)
+            self.assertEqual(n['kind'], 'room', rid)
+            self.assertEqual(n['access'], 'door', rid)
+            self.assertEqual(n['building'], 22, rid)
+            self.assertEqual(n['center'], ctr, rid)
+            self.assertEqual(n['point'], thr, rid)
+            self.assertEqual(n['label'], rid.split(':')[-1], rid)
+            # 522ю: короткая метка 522ю + подпись кафедры ИУ3 и поисковые алиасы
+        n522 = self.own['p:122:522ю']
+        self.assertEqual(n522['label'], '522ю')
+        if 'displayLabel' in n522:
+            self.assertEqual(n522['displayLabel'], '522ю · кафедра ИУ3')
+        aliases = {a.strip().lower().replace('ё', 'е') for a in n522.get('aliases', [])}
+        for need in ('кафедра иу3', 'кафедра иу-3', 'иу3', 'иу-3', 'иу 3', 'iu3'):
+            self.assertIn(need, aliases, f'522ю: нет поискового алиаса {need!r}: {sorted(aliases)}')
+        # 506ю/518ю — проходные пространства-назначения: room + access door + собственные центры
+        self.assertEqual(self.own['p:122:506ю']['center'], [1337, 2958])
+        self.assertEqual(self.own['p:122:518ю']['center'], [2228, 3088])
+        # действующий граф без дублирующихся неориентированных пар рёбер
+        pairs = collections.Counter(frozenset((e['a'], e['b'])) for e in self.edges)
+        dups = [tuple(k) for k, v in pairs.items() if v > 1]
+        self.assertEqual(dups, [], f'дублирующиеся рёбра в действующем графе: {dups}')
+
+    def test_31_south5_bar_fork_511_522_and_east_tambour(self):
+        # В: s:122:bar [2270,2700] → [2325,2700] → j:122:ex-fork [2400,2700]
+        self.assertEqual(self.nodes['s:122:bar']['point'], [2270, 2700])
+        self.assertEqual(self.own['j:122:ex-fork']['point'], [2400, 2700])
+        self.assertEqual(self.own['j:122:ex-hall']['point'], [2400, 2940])
+        e_bar = self.edge_between('s:122:bar', 'j:122:ex-fork')
+        self.assertEqual(len(e_bar), 1); self.assertEqual(e_bar[0]['via'], [[2325, 2700]])
+        # 511ю [2400,2603] строго вверх от развилки; 522ю [2400,2803] строго вниз
+        e511 = self.edge_between('j:122:ex-fork', 'p:122:511ю')
+        self.assertEqual(len(e511), 1); self.assertEqual(e511[0]['kind'], 'walk')
+        self.assertEqual(e511[0].get('via', []), [])
+        self.assertEqual(self.nodes['p:122:511ю']['point'], [2400, 2603])
+        self.assertEqual(self.nodes['p:122:511ю']['access'], 'door')
+        e522 = self.edge_between('j:122:ex-fork', 'p:122:522ю')
+        self.assertEqual(len(e522), 1); self.assertEqual(e522[0]['kind'], 'walk')
+        self.assertEqual(e522[0].get('via', []), [])
+        self.assertEqual(self.own['p:122:522ю']['point'], [2400, 2803])
+        # сквозной ex-fork ↔ ex-hall via [2400,2803] сохранён; от 522ю прямые отводы к обоим концам
+        e_down = self.eff_between('j:122:ex-fork', 'j:122:ex-hall')
+        self.assertEqual(len(e_down), 1); self.assertEqual(e_down[0]['kind'], 'walk')
+        self.assertEqual(e_down[0]['via'], [[2400, 2803]])
+        for other in ('j:122:ex-fork', 'j:122:ex-hall'):
+            inc = self.edge_between('p:122:522ю', other)
+            self.assertEqual(len(inc), 1, f'прямой walk 522ю ↔ {other}')
+            self.assertEqual(inc[0]['kind'], 'walk')
+            self.assertEqual(inc[0].get('via', []), [])
+        # 511ю → 522ю: один прямой шаг через тамбур, без лестницы
+        nodes, es, _ = self._walk_only('p:122:511ю', 'p:122:522ю')
+        self.assertEqual(nodes, ['p:122:511ю', 'j:122:ex-fork', 'p:122:522ю'])
+        self.assertNotIn('stairs', [e['kind'] for e in es])
+        # ex-hall ↔ c2c сохранён, через c2c только к 520ю [2476,2930]
+        e_hc = self.eff_between('j:122:ex-hall', 'j:122:c2c')
+        self.assertEqual(len(e_hc), 1); self.assertEqual(e_hc[0]['kind'], 'walk')
+        self.assertEqual(self.nodes['p:122:520ю']['point'], [2476, 2930])
+        self.assertEqual(self.nodes['p:122:520ю']['access'], 'door')
+        self.assertEqual(len(self.eff_between('j:122:c2c', 'p:122:520ю')), 1)
+        inc_c2c = {nid for e in self.edges if 'j:122:c2c' in (e['a'], e['b'])
+                   for nid in (e['a'], e['b']) if nid != 'j:122:c2c'}
+        self.assertEqual(inc_c2c, {'j:122:ex-hall', 'p:122:520ю'}, 'c2c соединяет только ex-hall и 520ю')
+        inc_520 = {nid for e in self.edges if 'p:122:520ю' in (e['a'], e['b'])
+                   for nid in (e['a'], e['b']) if nid != 'p:122:520ю'}
+        self.assertEqual(inc_520, {'j:122:c2c'}, '520ю доступна только через c2c')
+        # старый c2b ↔ c2c убран; вместо него c2b [2250,2930] ↔ ex-hall
+        self.assertEqual(self.eff_between('j:122:c2b', 'j:122:c2c'), [], 'старый c2b—c2c должен быть снят')
+        e_be = self.edge_between('j:122:c2b', 'j:122:ex-hall')
+        self.assertEqual(len(e_be), 1, 'новый walk c2b ↔ ex-hall')
+        self.assertEqual(e_be[0]['kind'], 'walk')
+        # путь на запад не ходит сначала к 520ю и обратно; 522ю не транзит
+        nodes, es, pts = self._walk_only('p:122:520ю', 'p:122:511ю')
+        self.assertNotIn('p:122:522ю', nodes)
+        self.assertNotIn('p:122:520ю', nodes[1:])
+        self.assertTrue(self.geom_has(pts, [2400, 2803]), 'сквозной проход через [2400,2803]')
+        # 513ю: gap сохранён, walk-only недостижим
+        inc513 = [e for e in self.doc['edges'] if 'p:122:513ю' in (e['a'], e['b'])]
+        self.assertEqual(len(inc513), 1)
+        self.assertEqual(inc513[0]['kind'], 'gap')
+        self.assertEqual({inc513[0]['a'], inc513[0]['b']}, {'j:122:ex-fork', 'p:122:513ю'})
+        self.assertTrue(inc513[0].get('text') and inc513[0].get('back'))
+        self.assertIsNone(self.merged_path('j:122:c2a', 'p:122:513ю', allow_kinds=('walk',), rooms_blocked=True))
+        self.assertIsNone(self.merged_path('j:122:ex-fork', 'p:122:513ю', allow_kinds=('walk',), rooms_blocked=True))
+        # 501ю/502ю и их подходы не тронуты extra
+        for e in self.doc['edges']:
+            self.assertTrue({e['a'], e['b']}.isdisjoint(FORBIDDEN_122), e)
+
+    def test_32_south5_506_two_doors_and_507_block(self):
+        # 506ю: центр [1337,2958], восточный порог [1859,2969]
+        self.assertEqual(self.own['p:122:506ю']['center'], [1337, 2958])
+        self.assertEqual(self.own['p:122:506ю']['point'], [1859, 2969])
+        # прямой сквозной walk c1d ↔ c2a строго via [[1859,2969]]
+        e_cross = self.edge_between('j:122:c1d', 'j:122:c2a')
+        self.assertEqual(len(e_cross), 1); self.assertEqual(e_cross[0]['kind'], 'walk')
+        self.assertEqual(e_cross[0]['via'], [[1859, 2969]])
+        self.assertFalse(any({e['a'], e['b']} == {'j:122:c1d', 'j:122:c2a'} for e in self.eff_tower_edges))
+        # восточная дверь 506ю ведёт к c1d и к c2a (прямые walk, без возвратов)
+        for jn in ('j:122:c1d', 'j:122:c2a'):
+            inc = self.edge_between('p:122:506ю', jn)
+            self.assertEqual(len(inc), 1, f'506ю ↔ {jn}')
+            self.assertEqual(inc[0]['kind'], 'walk')
+            self.assertIn(inc[0].get('via') or [], ([], [[1859, 2969]]), inc[0])
+        self.assertEqual(self._walk_only('j:122:c1d', 'p:122:506ю')[0], ['j:122:c1d', 'p:122:506ю'])
+        self.assertEqual(self._walk_only('j:122:c2a', 'p:122:506ю')[0], ['j:122:c2a', 'p:122:506ю'])
+        # западная дверь: doorPoint [608,2876] к h1b [600,2845] со стороны Б, и к внутренней оси через [612,2940]
+        e_w = self.edge_between('p:122:506ю', 'j:122:h1b')
+        self.assertEqual(len(e_w), 1, 'западный вход 506ю ↔ h1b')
+        self.assertEqual(e_w[0]['kind'], 'walk')
+        self.assertEqual(e_w[0].get('doorPoint'), [608, 2876], 'западный второй порог 506ю — doorPoint [608,2876]')
+        # к внутренней оси через [612,2940]: прямой walk 506ю ↔ ex-ax612 с тем же doorPoint и h1b ↔ ex-ax612
+        e_ax = self.edge_between('p:122:506ю', 'j:122:ex-ax612')
+        self.assertEqual(len(e_ax), 1, 'западный вход 506ю ↔ внутренняя ось ex-ax612 [612,2940]')
+        self.assertEqual(e_ax[0]['kind'], 'walk')
+        self.assertEqual(e_ax[0].get('doorPoint'), [608, 2876])
+        self.assertEqual(self.junction_at(612, 2940), ['j:122:ex-ax612'])
+        e_h = self.edge_between('j:122:h1b', 'j:122:ex-ax612')
+        self.assertEqual(len(e_h), 1, 'h1b ↔ ex-ax612 через западный порог [608,2876]')
+        self.assertEqual(e_h[0]['kind'], 'walk')
+        self.assertEqual(e_h[0]['via'], [[608, 2876]])
+        # подход Б сохранён: s:122:corner → h1b через [745,2808],[702,2808],[600,2808]
+        e_c = self.edge_between('s:122:corner', 'j:122:h1b')
+        self.assertEqual(len(e_c), 1); self.assertEqual(e_c[0]['via'], [[745, 2808], [702, 2808], [600, 2808]])
+        nodes, es, pts = self._walk_only('s:122:corner', 'p:122:506ю')
+        self.assertEqual(nodes, ['s:122:corner', 'j:122:h1b', 'p:122:506ю'])
+        self.assertTrue(self.geom_has(pts, [608, 2876], 2))
+        # 507ю [1938,2884] к c2a (tower) + вход из c2a во внутреннюю развилку [1938,2798] через порог 507ю
+        self.assertEqual(self.nodes['p:122:507ю']['point'], [1938, 2884])
+        self.assertEqual(self.nodes['p:122:507ю']['access'], 'door')
+        self.assertEqual(len(self.eff_between('p:122:507ю', 'j:122:c2a')), 1)
+        forks = self.junction_at(1938, 2798)
+        self.assertEqual(len(forks), 1, f'внутренняя развилка 507ю [1938,2798]: {forks}')
+        f507 = forks[0]
+        nodes, es, pts = self._walk_only('j:122:c2a', f507)
+        self.assertTrue(self.geom_has(pts, [1938, 2884]), f'вход в 507ю через порог [1938,2884]: {pts}')
+        self.assertNotIn('p:122:507ю', nodes, 'транзит в развилку 507ю не через узел комнаты')
+        # прямой отвод от 507ю внутрь (к развилке)
+        e_in = self.edge_between('p:122:507ю', f507)
+        self.assertEqual(len(e_in), 1, 'прямой walk 507ю ↔ развилка [1938,2798]')
+        self.assertEqual(e_in[0]['kind'], 'walk')
+        self.assertEqual(e_in[0].get('via', []), [])
+        # развилка → 507аю [1962,2768] через [1962,2798] (разрыв x1950–1974); на запад к 507бю [1854,2798]
+        self.assertEqual(self.nodes['p:122:507аю']['point'], [1962, 2768])
+        self.assertEqual(self.nodes['p:122:507бю']['point'], [1854, 2798])
+        for rid in ('p:122:507аю', 'p:122:507бю'):
+            self.assertEqual(self.nodes[rid]['access'], 'door', rid)
+        e_a = self.edge_between(f507, 'p:122:507аю')
+        self.assertEqual(len(e_a), 1); self.assertEqual(e_a[0]['kind'], 'walk')
+        self.assertEqual(e_a[0]['via'], [[1962, 2798]])
+        e_b = self.edge_between(f507, 'p:122:507бю')
+        self.assertEqual(len(e_b), 1); self.assertEqual(e_b[0]['kind'], 'walk')
+        self.assertEqual(e_b[0].get('via', []), [])
+        # 507аю ↔ 507бю внутри 507ю, без выхода за входной порог
+        nodes, es, _ = self._walk_only('p:122:507аю', 'p:122:507бю')
+        self.assertEqual(nodes, ['p:122:507аю', f507, 'p:122:507бю'])
+        self.assertNotIn('j:122:c2a', nodes)
+        # никакой прямой из 506ю сквозь стену в 507бю: только через коридор/c2a и развилку 507ю
+        self.assertEqual(self.edge_between('p:122:506ю', 'p:122:507бю'), [])
+        nodes, es, _ = self._walk_only('p:122:506ю', 'p:122:507бю')
+        self.assertNotEqual(len(nodes), 2, '506ю → 507бю не должно быть прямым ребром сквозь стену')
+        self.assertIn(f507, nodes)
+        self.assertIn('j:122:c2a', nodes)
+        # 505ю [1487,2882] к c1c
+        self.assertEqual(self.nodes['p:122:505ю']['point'], [1487, 2882])
+        self.assertEqual(self.nodes['p:122:505ю']['access'], 'door')
+        self.assertEqual(len(self.eff_between('p:122:505ю', 'j:122:c1c')), 1)
+
+    def test_33_south5_518_516_and_axis_doors(self):
+        # 516ю [1952,3031] к c2a
+        self.assertEqual(self.nodes['p:122:516ю']['point'], [1952, 3031])
+        self.assertEqual(self.nodes['p:122:516ю']['access'], 'door')
+        e516 = self.edge_between('p:122:516ю', 'j:122:c2a')
+        self.assertEqual(len(e516), 1); self.assertEqual(e516[0]['kind'], 'walk')
+        # 518ю [2233,3040] к c2b; через порог к развилке [2233,3106] и прямой отвод от порога внутрь
+        self.assertEqual(self.nodes['p:122:518ю']['point'], [2233, 3040])
+        e518 = self.edge_between('p:122:518ю', 'j:122:c2b')
+        self.assertEqual(len(e518), 1); self.assertEqual(e518[0]['kind'], 'walk')
+        # (по растре листа 122 риски 518.1/518.2 и развилка — y3121; в iu3.md было округлено 3106)
+        forks = self.junction_at(2233, 3121)
+        self.assertEqual(len(forks), 1, f'развилка 518ю [2233,3121]: {forks}')
+        f518 = forks[0]
+        e_pf = self.edge_between('p:122:518ю', f518)
+        self.assertEqual(len(e_pf), 1, 'прямой walk 518ю → развилка [2233,3121]')
+        self.assertEqual(e_pf[0]['kind'], 'walk')
+        self.assertEqual(e_pf[0].get('via', []), [])
+        nodes, es, pts = self._walk_only('j:122:c2b', f518)
+        self.assertTrue(self.geom_has(pts, [2233, 3040]), 'из c2b к развилке 518ю только через порог [2233,3040]')
+        # 518.1ю [2196,3106] налево и 518.2ю [2271,3106] направо; никаких прямых из коридора вместо тамбура
+        self.assertEqual(self.nodes['p:122:518.1ю']['point'], [2196, 3121])
+        self.assertEqual(self.nodes['p:122:518.2ю']['point'], [2271, 3121])
+        for rid in ('p:122:518.1ю', 'p:122:518.2ю'):
+            self.assertEqual(self.nodes[rid]['access'], 'door', rid)
+            e = self.edge_between(f518, rid)
+            self.assertEqual(len(e), 1, f'развилка 518ю ↔ {rid}')
+            self.assertEqual(e[0]['kind'], 'walk')
+            self.assertEqual(e[0].get('via', []), [])
+            self.assertEqual(self.edge_between('j:122:c2b', rid), [], f'нет прямой из коридора c2b в {rid}')
+        self.assertEqual(self._walk_only('p:122:518.1ю', 'p:122:518.2ю')[0],
+                         ['p:122:518.1ю', f518, 'p:122:518.2ю'])
+        self.assertEqual(self._walk_only('j:122:c2b', 'p:122:518.1ю')[0], ['j:122:c2b', f518, 'p:122:518.1ю'])
+
+        # южная сторона: пороги и проекции на ось y2955
+        for rid, pt, proj in (
+            ('p:122:514аю', [1656, 3039], (1656, 2955)),
+            ('p:122:514ю', [1377, 3039], (1377, 2955)),
+            ('p:122:512ю', [1191, 3043], (1191, 2955)),
+            ('p:122:510ю', [811, 3041], (811, 2955)),
+        ):
+            self.assertEqual(self.nodes[rid]['access'], 'door', rid)
+            self.assertEqual(self.nodes[rid]['point'], pt, rid)
+            ax = self.junction_at(*proj)
+            self.assertEqual(len(ax), 1, f'{rid}: проекция на оси y2955 {proj}: {ax}')
+            e = self.edge_between(rid, ax[0])
+            self.assertEqual(len(e), 1, f'{rid} ↔ ось {proj}')
+            self.assertEqual(e[0]['kind'], 'walk')
+            self.assertEqual(e[0].get('via', []), [], f'{rid}: без возвратов вдоль линии')
+        # 510ю: второй порог [617,3041] ближе к Б (doorPoint на ребре к оси у Б)
+        dp510 = [e for e in self.doc['edges'] if e.get('doorPoint') == [617, 3041]]
+        self.assertEqual(len(dp510), 1, '510ю: второй порог [617,3041] как doorPoint')
+        ends = {dp510[0]['a'], dp510[0]['b']}
+        self.assertIn('p:122:510ю', ends)
+        other = (ends - {'p:122:510ю'}).pop()
+        onode = self.nodes[other]
+        self.assertEqual(onode['kind'], 'junction', other)
+        self.assertTrue(600 <= onode['point'][0] <= 660 and 2930 <= onode['point'][1] <= 2965,
+                        f'510ю второй порог ведёт к оси у Б: {other} {onode["point"]}')
+        # север: 503аю [1016,2888], 503бю [1072,2888]; изнутри 503аю в 503а.1ю [990,2776], 503а.2ю [1017,2750]
+        self.assertEqual(self.nodes['p:122:503аю']['point'], [1016, 2888])
+        self.assertEqual(self.nodes['p:122:503бю']['point'], [1072, 2888])
+        for rid in ('p:122:503аю', 'p:122:503бю', 'p:122:503а.1ю', 'p:122:503а.2ю'):
+            self.assertEqual(self.nodes[rid]['access'], 'door', rid)
+        ax1016 = self.junction_at(1016, 2955)
+        ax1072 = self.junction_at(1072, 2955)
+        self.assertEqual(len(ax1016), 1, f'проекция 503аю на ось y2955: {ax1016}')
+        self.assertEqual(len(ax1072), 1, f'проекция 503бю на ось y2955: {ax1072}')
+        e_b = self.edge_between('p:122:503бю', ax1072[0])
+        self.assertEqual(len(e_b), 1); self.assertEqual(e_b[0]['kind'], 'walk')
+        forks = self.junction_at(1016, 2776)
+        self.assertEqual(len(forks), 1, f'свободная развилка 503аю [1016,2776]: {forks}')
+        f503 = forks[0]
+        nodes, es, pts = self._walk_only(ax1016[0], f503)
+        self.assertTrue(self.geom_has(pts, [1016, 2888]), 'из оси в 503аю только через порог [1016,2888]')
+        self.assertNotIn('p:122:503аю', nodes, 'транзит к развилке 503аю не через узел комнаты')
+        e_in = self.edge_between('p:122:503аю', f503)
+        self.assertEqual(len(e_in), 1, 'прямой walk 503аю ↔ развилка [1016,2776]')
+        self.assertEqual(e_in[0]['kind'], 'walk')
+        self.assertEqual(e_in[0].get('via', []), [])
+        self.assertEqual(self.nodes['p:122:503а.1ю']['point'], [990, 2776])
+        self.assertEqual(self.nodes['p:122:503а.2ю']['point'], [1017, 2750])
+        for rid in ('p:122:503а.1ю', 'p:122:503а.2ю'):
+            e = self.edge_between(f503, rid)
+            self.assertEqual(len(e), 1, f'развилка 503аю ↔ {rid}')
+            self.assertEqual(e[0]['kind'], 'walk')
+            self.assertEqual(e[0].get('via', []), [])
+        self.assertEqual(self._walk_only('p:122:503а.1ю', 'p:122:503а.2ю')[0],
+                         ['p:122:503а.1ю', f503, 'p:122:503а.2ю'])
+        self.assertEqual(self._walk_only(ax1016[0], 'p:122:503а.1ю')[0], [ax1016[0], f503, 'p:122:503а.1ю'])
+
+        # запад: 508ю [501,2935] к оси у [612,2940], через 508ю в 508аю [389,3042]
+        self.assertEqual(self.nodes['p:122:508ю']['point'], [501, 2935])
+        self.assertEqual(self.nodes['p:122:508аю']['point'], [389, 3042])
+        for rid in ('p:122:508ю', 'p:122:508аю'):
+            self.assertEqual(self.nodes[rid]['access'], 'door', rid)
+        starts = self.junction_at(612, 2940, tol=2) or ['j:122:c1a', 'j:122:h1b']
+        ok = None
+        for st in starts:
+            res = self.merged_path(st, 'p:122:508аю', allow_kinds=('walk',), rooms_blocked=True)
+            if res and self.geom_has(self.path_points(*res), [612, 2940], 2)                     and self.geom_has(self.path_points(*res), [501, 2935], 2):
+                ok = res; break
+        self.assertIsNotNone(ok, '508аю достижима с оси у [612,2940] только через порог 508ю [501,2935]')
+        self.assertNotIn('p:122:508ю', ok[0][1:-1], '508ю не транзитный узел room')
+
+        # 504аю (на плане 504ю): порог [479,2634] от оси x545, внутри [436,2634] → 504.1ю [436,2683], 504.2ю [436,2598]
+        for rid, pt in (('p:122:504аю', [479, 2634]), ('p:122:504.1ю', [436, 2683]), ('p:122:504.2ю', [436, 2598])):
+            self.assertEqual(self.nodes[rid]['point'], pt, rid)
+            self.assertEqual(self.nodes[rid]['access'], 'door', rid)
+        self.assertEqual(self.nodes['p:122:504аю']['center'], [445, 2635], 'center 504аю сохранён')
+        self.assertEqual(self.eff_between('p:122:504аю', 'j:122:h1m'), [],
+                         'старый подход 504аю→h1m снят (порог от оси x545)')
+        starts = self.junction_at(545, 2634, tol=2) or ['j:122:h1t', 'j:122:h1m']
+        for target in ('p:122:504.1ю', 'p:122:504.2ю'):
+            found = None
+            for st in starts:
+                res = self.merged_path(st, target, allow_kinds=('walk',), rooms_blocked=True)
+                if not res:
+                    continue
+                pts = self.path_points(*res)
+                if all(self.geom_has(pts, q, 2) for q in ([545, 2634], [479, 2634], [436, 2634])):
+                    found = res; break
+            self.assertIsNotNone(found, f'504аю: путь от оси x545 через [479,2634] и [436,2634] к {target}')
+            self.assertNotIn('p:122:504аю', found[0][1:-1], '504аю не транзитный узел room')
+        nodes, es, pts = self._walk_only('p:122:504.1ю', 'p:122:504.2ю')
+        self.assertTrue(self.geom_has(pts, [436, 2634]), '504.1ю ↔ 504.2ю внутри 504 через [436,2634]')
+        self.assertNotIn('p:122:504аю', nodes)
+
+    def test_34_south5_local_walk_only_routes(self):
+        # Все локальные направления по 122: только walk, без stairs/guide/gap и без транзита через комнаты.
+        for a, b in (
+            ('p:122:511ю', 'p:122:522ю'), ('p:122:522ю', 'p:122:520ю'),
+            ('p:122:505ю', 'p:122:507аю'), ('p:122:507аю', 'p:122:507бю'),
+            ('p:122:507бю', 'p:122:506ю'), ('p:122:518.1ю', 'p:122:518.2ю'),
+            ('p:122:518.2ю', 'p:122:520ю'), ('p:122:504.1ю', 'p:122:504.2ю'),
+            ('p:122:504аю', 'p:122:508аю'), ('p:122:503а.1ю', 'p:122:503а.2ю'),
+            ('p:122:503ю', 'p:122:503а.1ю'), ('p:122:514аю', 'p:122:516ю'),
+            ('p:122:510ю', 'p:122:514ю'), ('p:122:506ю', 'p:122:505ю'),
+        ):
+            self._walk_only(a, b)
+            self._walk_only(b, a)
+        # 506ю → 522ю идёт коридором c1d→c2a через [1859,2969] (не сквозь перегородку)
+        nodes, es, pts = self._walk_only('p:122:506ю', 'p:122:522ю')
+        self.assertIn('j:122:c2a', nodes)
+        self.assertTrue(self.geom_has(pts, [1859, 2969], 2), 'c1d→c2a через отметку [1859,2969]')
+
     # ---------- raster wall check (own 106/104/119/122 edges only) ----------
     def test_20_no_wall_crossing(self):
         from PIL import Image
@@ -648,7 +1223,14 @@ class ExtraLayerTest(unittest.TestCase):
             if sa not in imgs:
                 imgs[sa] = Image.open(os.path.join(ATLAS, f'{sa}.webp')).convert('L').load()
             px = imgs[sa]
-            pa, pb = self.nodes[e['a']]['point'], self.nodes[e['b']]['point']
+
+            def _end(nid):
+                # p12: у walk с doorPoint геометрия у комнаты идёт от doorPoint, а не от point комнаты
+                n = self.nodes[nid]
+                if e.get('doorPoint') and n.get('kind') == 'room':
+                    return list(e['doorPoint'])
+                return n['point']
+            pa, pb = _end(e['a']), _end(e['b'])
             pts = [tuple(pa)] + [tuple(q) for q in (e.get('via') or [])] + [tuple(pb)]
             zones = list(ALLOWED_INK.get((e['a'], e['b']), [])) + list(ALLOWED_INK.get((e['b'], e['a']), []))
 

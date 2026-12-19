@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render `palace` layer overlay on ORIGINAL atlas webp sheets (natural orientation).
 
-Outputs to .studio/qa/navigator/p2/palace/:
+Outputs to .studio/qa/navigator/p12/palace/:
   overlay_{62,64,111,67}.png  — full-resolution sheet with nodes/edges/portals
   crop_{sheet}_{name}.png     — zoomed QA crops (max 1500 px wide)
 Guide edges are drawn WITHOUT a connecting line (only ring markers), because they are
@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 NET = os.path.join(ROOT, 'navigator', 'public', 'network')
 ATLAS = os.path.join(ROOT, 'navigator', 'public', 'atlas')
-OUT = os.path.join(ROOT, '.studio', 'qa', 'navigator', 'p2', 'palace')
+OUT = os.path.join(ROOT, '.studio', 'qa', 'navigator', 'p12', 'palace')
 os.makedirs(OUT, exist_ok=True)
 
 
@@ -73,20 +73,38 @@ KEY_J = {'toSouth', 'toNorth', 'pal-corner', 'pal-east-end', 'pal-N-end', 'pal-S
          'pal-79', 'pal-82', 'pal-vestibule', 'pal-hall-end', 'pal-I', 'pal-V-left',
          'pal-LW-780', 'pal-LW-end', 'pal-LW-930', 'pal-LW-1075', 'pal-LW-1270',
          'pal-326', 'pal-330-329', 'pal-332-331', 'pal-334-333', 'pal-336', 'pal-335', 'pal-338'}
+SHEETS = (62, 64, 111, 113, 115, 67, 68, 66, 71)
 CROPS = {
-    62: [('entrances', (1500, 640, 2780, 1020))],
+    62: [('entrances', (1500, 640, 2780, 1020)),
+         ('A', (140, 1380, 440, 1600)), ('K', (3660, 1300, 4030, 1600))],
     64: [('canteen', (40, 680, 700, 1090)),
          ('center', (1330, 130, 2720, 1020)),
          ('right', (2380, 130, 3720, 1020)),
-         ('farE', (3550, 690, 4090, 980))],
+         ('farE', (3550, 690, 4090, 980)),
+         ('A', (110, 1360, 450, 1600)), ('K', (3650, 1330, 4030, 1600)),
+         ('EE', (3600, 700, 4040, 1000)), ('mid', (3600, 990, 3900, 1300)),
+         ('Kmid', (3600, 1300, 4040, 1600))],
     111: [('blockE', (2250, 440, 3040, 1000)),
           ('wing', (2620, 660, 3760, 1000)),
           ('farE', (3600, 620, 4090, 1000)),
           ('leftwing', (60, 720, 720, 1580)),
-          ('north', (1400, 150, 2700, 770))],
+          ('north', (1400, 150, 2700, 770)),
+          ('v341', (740, 700, 1730, 960)),
+          ('west340', (100, 1440, 470, 1600)),
+          ('I96K', (3680, 720, 4040, 1000)),
+          ('corr108', (3680, 980, 4040, 1340)),
+          ('K109', (3680, 1340, 4040, 1600))],
+    113: [('gallery219', (1410, 400, 1670, 680))],
+    115: [('312a', (3000, 720, 3280, 950)), ('i450', (3680, 480, 4040, 830))],
     67: [('entry', (2300, 420, 3068, 950)),
          ('hall', (1280, 520, 2460, 880)),
-         ('west', (560, 560, 1640, 820))],
+         ('west', (560, 560, 1640, 820)),
+         ('club249', (1650, 540, 2050, 820))],
+    68: [('club349N', (600, 240, 1400, 760)), ('club349S', (600, 640, 1400, 1120)),
+         ('club349E', (2560, 240, 2900, 1140)),
+         ('club349W', (1150, 240, 1420, 1100))],
+    66: [('club178', (2500, 150, 2980, 1120))],
+    71: [('antr178', (2580, 120, 2980, 1250))],
 }
 
 
@@ -97,7 +115,7 @@ def label(draw, xy, text, fill, font=FONT_S, anchor='la'):
     draw.text((x, y), text, fill=fill, font=font, anchor=anchor)
 
 
-for sheet in (62, 64, 111, 67):
+for sheet in SHEETS:
     base_img = Image.open(os.path.join(ATLAS, f'{sheet}.webp')).convert('RGBA')
     ov = Image.new('RGBA', base_img.size, (0, 0, 0, 0))
     d = ImageDraw.Draw(ov)

@@ -1494,6 +1494,57 @@ function searchPath(index, startId, goalId, opts = {}) {
   const sameFloorOnly = !!opts.sameFloorOnly;
   const useSyn = !!syntheticLinks;
   const guideMeters = new Map();
+  const startNodeForLevel = index.byId.get(startId);
+  const goalNodeForLevel = index.byId.get(goalId);
+  const startDisplayLevel = startNodeForLevel ? displayedLevelOfSheet(index, startNodeForLevel.sheet) : null;
+  const goalDisplayLevel = goalNodeForLevel ? displayedLevelOfSheet(index, goalNodeForLevel.sheet) : null;
+  const crossLevelSearch = startDisplayLevel != null && goalDisplayLevel != null && startDisplayLevel !== goalDisplayLevel;
+  const hasApproachViaEnd = !!(startNodeForLevel && typeof startNodeForLevel.approachVia === 'string' && startNodeForLevel.approachVia.trim())
+    || !!(goalNodeForLevel && typeof goalNodeForLevel.approachVia === 'string' && goalNodeForLevel.approachVia.trim());
+  // approachVia — только для межэтажного поиска (разные уровни) или для резервного поиска ГУК
+  // с floorPolicy при !sameFloorOnly (когда горизонтальный вариант уже не найден); без концов
+  // с approachVia карту и проверки не создаём вовсе.
+  const approachViaSearch = hasApproachViaEnd && (crossLevelSearch || (floorPolicy && !sameFloorOnly));
+  const adjustedWalkCosts = approachViaSearch ? new Map() : null;
+  const rawPointsNear = (a, b) => validPoint(a) && validPoint(b)
+    && Math.abs(a[0] - b[0]) <= 0.05 && Math.abs(a[1] - b[1]) <= 0.05;
+  const findWalkRec = (fromId, toId, requireViaAt) => {
+    for (const rec of index.adj.get(fromId) || []) {
+      if (rec.kind !== 'walk' || rec.to !== toId || !rec.edge) continue;
+      if (requireViaAt) {
+        const via = Array.isArray(rec.edge.via) ? rec.edge.via : [];
+        if (!via.some((p) => rawPointsNear(p, requireViaAt))) continue;
+      }
+      return rec;
+    }
+    return null;
+  };
+  // Декларативный approachVia граничной комнаты (например, 522ю → j:122:ex-fork):
+  // для межэтажного пути ребро neighbor↔комната ранжируется как neighbor→approachVia (via на
+  // пороге) + approachVia→комната. Только стоимость для выбора пути; move/step/длины не меняются.
+  const adjustedBoundaryWalkCost = (fromId, toId) => {
+    if (!adjustedWalkCosts) return null;
+    const key = pairKey(fromId, toId);
+    if (adjustedWalkCosts.has(key)) return adjustedWalkCosts.get(key);
+    let value = null;
+    const ends = [[index.byId.get(fromId), toId], [index.byId.get(toId), fromId]];
+    for (const [roomNode, neighborId] of ends) {
+      if (!roomNode || roomNode.kind !== 'room' || neighborId === roomNode.id) continue;
+      const ref = typeof roomNode.approachVia === 'string' ? roomNode.approachVia.trim() : '';
+      if (!ref) continue;
+      const approach = index.byId.get(ref);
+      if (!approach || approach.id === roomNode.id || approach.sheet !== roomNode.sheet) continue;
+      if (neighborId === approach.id) continue; // прямое ребро fork↔комната — как прежде
+      const recNeighborApproach = findWalkRec(neighborId, approach.id, roomNode.point);
+      if (!recNeighborApproach) continue;
+      const recApproachRoom = findWalkRec(approach.id, roomNode.id, null);
+      if (!recApproachRoom) continue;
+      value = edgeCost('walk', preferLift, recNeighborApproach) + edgeCost('walk', preferLift, recApproachRoom);
+      break;
+    }
+    adjustedWalkCosts.set(key, value);
+    return value;
+  };
   const floorExtraFor = (kind, move) => {
     if (!floorPolicy) return 0;
     if (kind === 'stairs' || kind === 'lift') return FLOOR_HOP_PRIORITY_BIAS;
@@ -1552,11 +1603,27 @@ function searchPath(index, startId, goalId, opts = {}) {
       let extra = 0;
       if (kind === 'stairs' && cur.vm === 2) extra = VERTICAL_SWITCH_PENALTY;
       else if (kind === 'lift' && cur.vm === 1) extra = VERTICAL_SWITCH_PENALTY;
-      const nc = cur.cost + edgeCost(kind, preferLift, move) + extra + floorExtraFor(kind, move);
+      let rankCost = edgeCost(kind, preferLift, move);
+      let adjusted = null;
+      if (kind === 'walk') {
+        adjusted = adjustedBoundaryWalkCost(cur.id, toId);
+        if (adjusted != null) rankCost = adjusted;
+      }
+      const nc = cur.cost + rankCost + extra + floorExtraFor(kind, move);
       const old = dist.get(nk);
-      if (old === undefined || nc < old) {
+      const oldInfo = old !== undefined ? prev.get(nk) : null;
+      const oldAdjusted = !!(oldInfo && oldInfo.rankAdjusted);
+      let better = old === undefined || nc < old;
+      // При равенстве ранга физическое прямое граничное ребро (rankAdjusted) важнее обхода
+      // через ту же развилку; допуск только для этой пары рёбер, без влияния на прочие пути.
+      if (old !== undefined && (adjusted != null || oldAdjusted)) {
+        if (nc < old - 1e-9) better = true;
+        else if (Math.abs(nc - old) <= 1e-9) better = adjusted != null && !oldAdjusted;
+        else better = false;
+      }
+      if (better) {
         dist.set(nk, nc);
-        prev.set(nk, { prevKey: cur.key, move });
+        prev.set(nk, { prevKey: cur.key, move, rankAdjusted: adjusted != null });
         heap.push({ key: nk, id: toId, used: nextUsed, vm: nextVm, cost: nc, seq: seq++ });
       }
     };
@@ -1715,6 +1782,136 @@ function directionText(move) {
   return typeof t === 'string' ? t.trim() : '';
 }
 
+// Явные text/back рёбер walk (локальные лестницы p12) выбранного направления.
+function explicitMoveTexts(segs, startSeg, endSeg) {
+  const out = [];
+  const seen = new Set();
+  for (let s = startSeg; s <= endSeg; s++) {
+    const move = segs[s] && segs[s].move;
+    if (!move) continue;
+    const raw = directionText(move);
+    if (!raw) continue;
+    const text = cleanStepText(raw, '');
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+  }
+  return out;
+}
+
+function joinExplicitCommands(texts) {
+  const parts = [];
+  for (const raw of texts || []) {
+    const s = cleanStepText(raw, '');
+    if (s) parts.push(s);
+  }
+  if (!parts.length) return '';
+  let out = parts[0];
+  for (let i = 1; i < parts.length; i++) {
+    if (!/[.!?…]$/.test(out)) out = `${out.replace(/[,;:]\s*$/, '')}.`;
+    out += ` ${capitalizeFirstLetter(parts[i])}`;
+  }
+  if (parts.length > 1 && !/[.!?…]$/.test(out)) out = ensureSentenceEnd(out);
+  return out;
+}
+
+// Упоминание обозначения цели как отдельного токена: 100ю ≠ 100.1ю, 341.3 ≠ 341.1.
+function textMentionsLabel(text, label) {
+  const t = String(text || '').toLowerCase().replace(/ё/g, 'е');
+  const l = String(label || '').trim().toLowerCase().replace(/ё/g, 'е');
+  if (!t || !l) return false;
+  const esc = l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?!(?:\\s*[.,]\\s*\\d|[\\p{L}\\p{N}]))`, 'u');
+  return re.test(t);
+}
+
+function explicitTargetPhrase(node) {
+  if (!node) return '';
+  const label = labelOf(node);
+  if (!label) return '';
+  if (node.kind === 'room') {
+    const sp = SPECIAL_ROOM_PHRASES[specialRoomKind(node)];
+    if (sp) return `${capitalizeFirstLetter(sp.approach)}.`;
+    if (node.id === 'p:120:345') return 'К читальному залу 345.';
+    if (/^\d/.test(label)) return `К аудитории ${label}.`;
+    return `К помещению «${label}».`;
+  }
+  const stair = /^Лестница\s+(.+)$/iu.exec(label);
+  if (stair) return `К лестнице ${stair[1]}.`;
+  return `К «${label}».`;
+}
+
+function explicitStartPhrase(baseTitle, fromNode) {
+  const t = String(baseTitle || '').trim();
+  if (/^Выйдите из\s+/iu.test(t)) {
+    return ensureSentenceEnd(t.replace(/^Выйдите из\s+/iu, 'От '));
+  }
+  const label = labelOf(fromNode);
+  if (fromNode && fromNode.kind === 'room' && label) return `От «${label}».`;
+  return '';
+}
+
+function splitNestedHintFromDetail(detail) {
+  const raw = String(detail || '').trim();
+  if (!raw) return { main: '', nested: '' };
+  const m = /(?:^|\.\s+)((?:Вход в|Выход из)\s+[\s\S]+)$/u.exec(raw);
+  if (!m) return { main: raw, nested: '' };
+  return { main: raw.slice(0, m.index).trim(), nested: m[1].trim() };
+}
+
+// Явный текст ребра — семантический заголовок шага; деталь собирается как связное
+// продолжение без повтора приказа к уже названной цели и без оборванного «и …».
+function withExplicitWalkText(text, explicitTexts, fromNode, toNode) {
+  if (!explicitTexts || !explicitTexts.length) return text;
+  const hint = joinExplicitCommands(explicitTexts);
+  const baseTitle = text && typeof text.title === 'string' ? text.title.trim() : '';
+  let baseDetail = text && typeof text.detail === 'string' ? text.detail.trim() : '';
+  baseDetail = baseDetail.replace(/\s*В коридор выходить не нужно\.?/giu, '').trim();
+  const split = splitNestedHintFromDetail(baseDetail);
+  const rest = split.main.trim();
+  const nested = split.nested.trim();
+
+  const targetLabel = labelOf(toNode);
+  const targetNamed = !!(targetLabel && textMentionsLabel(hint, targetLabel));
+  let extraPart = '';
+  if (rest && !/^и\s+/iu.test(rest)) {
+    extraPart = ensureSentenceEnd(capitalizeFirstLetter(rest));
+  }
+  let targetPhrase = '';
+  if (!targetNamed) {
+    // Проверенная форма цели из базового текста шага сохраняется (например, «Идите к аудитории 279.»).
+    if (baseTitle && /^(?:Идите к|Найдите лестницу|Пройдите к)(?=\s|$)/u.test(baseTitle)) {
+      targetPhrase = ensureSentenceEnd(baseTitle);
+    } else {
+      targetPhrase = ensureSentenceEnd(explicitTargetPhrase(toNode));
+    }
+  } else if (baseTitle && /^Идите к(?=\s|$)/u.test(baseTitle) && extraPart && !/^Ориентир:/iu.test(extraPart)) {
+    // Крыловая подпись части («По дворцу.») без ориентира сохраняет прежнюю форму проверенных шагов.
+    targetPhrase = ensureSentenceEnd(baseTitle);
+  }
+
+  const parts = [];
+  if (targetPhrase) parts.push(targetPhrase);
+  if (extraPart) parts.push(extraPart);
+  if (nested) parts.push(ensureSentenceEnd(capitalizeFirstLetter(nested)));
+
+  const fromLabel = labelOf(fromNode);
+  const startNamed = !!(fromLabel && textMentionsLabel(hint, fromLabel));
+  const hasRoomTitle = [fromNode, toNode].some((n) => !!n && typeof n.roomTitle === 'string' && !!n.roomTitle.trim());
+  // Самодостаточный явный текст комнаты с roomTitle уже называет обе стороны
+  // (например, 511ю↔522ю): не добавляем бессодержательное «От «…».».
+  const selfContained = !parts.length && targetNamed && startNamed && hasRoomTitle;
+  if (!parts.length && !selfContained) {
+    const startPhrase = explicitStartPhrase(baseTitle, fromNode);
+    if (startPhrase) parts.push(startPhrase);
+  }
+
+  let title = hint;
+  const detail = parts.join(' ');
+  if (title && detail && !/[.!?…]$/.test(title)) title = ensureSentenceEnd(title);
+  return { ...text, title, detail, keepEmptyDetail: selfContained && !parts.length };
+}
+
 // Точка конца ребра в координатах отображения: для walk с doorPoint у комнаты
 // берём именно второй порог (в px листа ребра), иначе — обычную point узла.
 function moveEndpointDisplay(index, move, node) {
@@ -1793,14 +1990,152 @@ function parseFloorRange(text) {
   return { from: null, to: null };
 }
 
-function floorRangePhrase(fromFloor, toFloor) {
+// Антресоль в явных данных (лист/этаж узла или текст stairs): «2 антр», «3 антр»,
+// «1-я антресоль 2 этажа», «антресоль цоколя». Не угадываем по номеру листа.
+function parseMezzaninePlace(text) {
+  const raw = String(text == null ? '' : text).trim().toLowerCase().replace(/ё/g, 'е');
+  if (!raw) return null;
+  if (!/антресол|антр(?![а-я])/u.test(raw)) return null;
+  let m = /антресол[а-я]*\s+(-?\d+)\s+этаж/u.exec(raw);
+  if (m) return { floor: Number(m[1]), mezz: true };
+  m = /(-?\d+)\s*(?:-?\s*[а-я]\s+)?антресол/u.exec(raw);
+  if (m) return { floor: Number(m[1]), mezz: true };
+  m = /(-?\d+)\s+антр(?![а-я])/u.exec(raw);
+  if (m) return { floor: Number(m[1]), mezz: true };
+  return { floor: null, mezz: true };
+}
+
+// Этаж узла с признаком антресоли. Для обычных этажей порядок источников и правила
+// совпадают с floorOfNode; мезонин определяется раньше, даже если node.floor задан числом.
+function floorPlaceOfNode(index, node) {
+  if (!node) return null;
+  const fields = [];
+  if (node.floor !== undefined && node.floor !== null && String(node.floor).trim() !== '') {
+    fields.push(String(node.floor).trim());
+  }
+  if (index && index.composites instanceof Map) {
+    const comp = index.composites.get(node.sheet);
+    if (comp && comp.floor !== undefined && comp.floor !== null && String(comp.floor).trim() !== '') {
+      fields.push(String(comp.floor).trim());
+    }
+  }
+  if (index && index.sheetInfo instanceof Map) {
+    const info = index.sheetInfo.get(node.sheet);
+    if (info && info.label !== undefined && info.label !== null && String(info.label).trim() !== '') {
+      fields.push(String(info.label).trim());
+    }
+  }
+  const lbl = labelOf(node);
+  if (lbl) fields.push(lbl);
+  for (const raw of fields) {
+    const mezz = parseMezzaninePlace(raw);
+    if (mezz) return mezz;
+  }
+  if (node.floor !== undefined && node.floor !== null && String(node.floor).trim() !== '') {
+    const f = Number(node.floor);
+    if (Number.isFinite(f)) return { floor: f, mezz: false };
+  }
+  if (index && index.composites instanceof Map) {
+    const comp = index.composites.get(node.sheet);
+    if (comp && Number.isFinite(comp.floor)) return { floor: comp.floor, mezz: false };
+  }
+  if (index && index.sheetInfo instanceof Map) {
+    const info = index.sheetInfo.get(node.sheet);
+    if (info) {
+      const raw = String(info.label || '').trim();
+      if (raw && Number.isFinite(Number(raw))) return { floor: Number(raw), mezz: false };
+      const m = /(-?\d+)\s*этаж/i.exec(raw);
+      if (m) return { floor: Number(m[1]), mezz: false };
+    }
+  }
+  const lm = /(-?\d+)\s*этаж/i.exec(lbl || '');
+  if (lm) return { floor: Number(lm[1]), mezz: false };
+  return null;
+}
+
+// Этаж из направленного текста stairs (обычный или антресоль), если у узлов нет данных.
+// Границы слов — юникодные (кириллическое «на» не имеет ASCII \b).
+function parseFloorPlaceRange(text) {
+  const t = String(text || '');
+  let from = null;
+  let to = null;
+  const range = /(?:^|[^\p{L}\p{N}])(?:с|со)\s+(-?\d+)\s*(?:этажа)?\s+на\s+(-?\d+)\s+этаж/iu.exec(t);
+  if (range) {
+    from = { floor: Number(range[1]), mezz: false };
+    to = { floor: Number(range[2]), mezz: false };
+  }
+  const mezzSrc = /(?:^|[^\p{L}\p{N}])(?:с|со)\s+(?:[-\d]+\s*(?:[а-яё]+\s*)?)?антресол[а-яё]*\s*(?:(-?\d+)\s+этажа)?/iu.exec(t);
+  if (mezzSrc) from = { floor: mezzSrc[1] !== undefined ? Number(mezzSrc[1]) : null, mezz: true };
+  const mezzDst = /(?:^|[^\p{L}\p{N}])на\s+(?:[-\d]+\s*(?:[а-яё]+\s*)?)?антресол[а-яё]*\s*(?:(-?\d+)\s+этажа)?/iu.exec(t);
+  if (mezzDst) to = { floor: mezzDst[1] !== undefined ? Number(mezzDst[1]) : null, mezz: true };
+  if (!from) {
+    const src = /(?:^|[^\p{L}\p{N}])(?:с|со)\s+(-?\d+)\s+этажа/iu.exec(t);
+    if (src) from = { floor: Number(src[1]), mezz: false };
+  }
+  if (!to) {
+    const dst = /(?:^|[^\p{L}\p{N}])на\s+(-?\d+)\s+этаж/iu.exec(t);
+    if (dst) to = { floor: Number(dst[1]), mezz: false };
+  }
+  return { from, to };
+}
+
+// Явный текст важнее этажа-числа только в сторону антресоли; иначе приоритет у узла.
+function pickFloorPlace(nodePlace, textPlace) {
+  if (nodePlace && nodePlace.mezz) {
+    if (nodePlace.floor == null && textPlace && textPlace.mezz && textPlace.floor != null) return textPlace;
+    return nodePlace;
+  }
+  if (textPlace && textPlace.mezz) {
+    if (textPlace.floor == null && nodePlace && nodePlace.floor != null) {
+      return { floor: nodePlace.floor, mezz: true };
+    }
+    return textPlace;
+  }
+  return nodePlace || textPlace || null;
+}
+
+function floorPlaceDestination(place) {
+  if (!place) return '';
+  if (place.mezz) return place.floor != null ? `на антресоль ${place.floor} этажа` : 'на антресоль';
+  if (place.floor == null) return '';
+  if (place.floor < 0) return 'в подвал';
+  return `на ${place.floor} этаж`;
+}
+
+function floorStartPrefix(floor, soTwo) {
+  return floor === 2 && soTwo ? 'со 2' : `с ${floor}`;
+}
+
+function floorPlaceOrigin(place, opts) {
+  if (!place) return '';
+  const soTwo = !!(opts && opts.soTwo);
+  if (place.mezz) return place.floor != null ? `с антресоли ${place.floor} этажа` : 'с антресоли';
+  if (place.floor == null) return '';
+  if (place.floor < 0) return 'из подвала';
+  return `${floorStartPrefix(place.floor, soTwo)} этажа`;
+}
+
+function floorPlaceRangePhrase(fromPlace, toPlace, opts) {
+  const f = fromPlace || null;
+  const t = toPlace || null;
+  if (f && t && !f.mezz && !t.mezz && f.floor != null && t.floor != null) {
+    return floorRangePhrase(f.floor, t.floor, opts);
+  }
+  const src = floorPlaceOrigin(f, opts);
+  const dst = floorPlaceDestination(t);
+  if (src && dst) return `${src} ${dst}`;
+  return src || dst || '';
+}
+
+function floorRangePhrase(fromFloor, toFloor, opts) {
+  const soTwo = !!(opts && opts.soTwo);
   if (fromFloor != null && toFloor != null) {
     if (fromFloor < 0 && toFloor >= 0) return `из подвала на ${toFloor} этаж`;
-    if (fromFloor >= 0 && toFloor < 0) return `с ${fromFloor} этажа в подвал`;
+    if (fromFloor >= 0 && toFloor < 0) return `${floorStartPrefix(fromFloor, soTwo)} этажа в подвал`;
     if (fromFloor < 0 && toFloor < 0) return 'в подвале';
-    return `с ${fromFloor} на ${toFloor} этаж`;
+    return `${floorStartPrefix(fromFloor, soTwo)} на ${toFloor} этаж`;
   }
-  if (fromFloor != null) return `с ${fromFloor} этажа`;
+  if (fromFloor != null) return `${floorStartPrefix(fromFloor, soTwo)} этажа`;
   if (toFloor != null) return toFloor < 0 ? 'в подвал' : `на ${toFloor} этаж`;
   return '';
 }
@@ -1863,17 +2198,104 @@ function stairKeyForMove(move, fromNode, toNode) {
   return a || b || null;
 }
 
+function capitalizeFirstLetter(text) {
+  const s = String(text || '').trim();
+  if (!s) return '';
+  return s[0].toUpperCase() + s.slice(1);
+}
+
+function ensureSentenceEnd(text) {
+  let s = String(text || '').trim();
+  if (!s) return '';
+  s = s.replace(/[,;:]\s*$/, '');
+  if (!/[.!?…]$/.test(s)) s += '.';
+  return s;
+}
+
+// Заменяет этажный фрагмент в исходной конструкции stairs на новый диапазон,
+// сохраняя порядок слов и ориентир («По лестнице А у 201вю поднимитесь со 2 на 5 этаж.»).
+function replaceStairsFloorRange(text, range, fromPlace, toPlace, viaMezz, opts) {
+  const fullPatterns = [
+    /(?<![\p{L}\p{N}])(?:с|со)\s+-?\d+\s*(?:этажа)?\s+на\s+-?\d+\s+этаж/iu,
+    /(?<![\p{L}\p{N}])(?:с|со)\s+-?\d+\s*(?:этажа)?\s+на\s+(?:[-\d]+\s*(?:[а-яё]+\s*)?)?антресол[а-яё]*\s*(?:-?\d+\s+этажа)?/iu,
+    /(?<![\p{L}\p{N}])с\s+(?:[-\d]+\s*(?:[а-яё]+\s*)?)?антресол[а-яё]*\s*(?:-?\d+\s+этажа)?\s+на\s+(?:(?:[-\d]+\s*(?:[а-яё]+\s*)?)?антресол[а-яё]*\s*(?:-?\d+\s+этажа)?|-?\d+\s+этаж)/iu,
+    /(?<![\p{L}\p{N}])из\s+подвала\s+на\s+-?\d+\s+этаж/iu,
+    /(?<![\p{L}\p{N}])(?:с|со)\s+-?\d+\s+этажа\s+в\s+подвал/iu,
+  ];
+  for (const re of fullPatterns) {
+    if (re.test(text)) return { text: text.replace(re, range), replaced: true };
+  }
+  const originPatterns = [
+    /(?<![\p{L}\p{N}])с\s+(?:[-\d]+\s*(?:[а-яё]+\s*)?)?антресол[а-яё]*\s*(?:-?\d+\s+этажа)?/iu,
+    /(?<![\p{L}\p{N}])(?:с|со)\s+-?\d+\s+этажа/iu,
+    /(?<![\p{L}\p{N}])из\s+подвала/iu,
+  ];
+  const destPatterns = [
+    /(?<![\p{L}\p{N}])на\s+(?:[-\d]+\s*(?:[а-яё]+\s*)?)?антресол[а-яё]*\s*(?:-?\d+\s+этажа)?/iu,
+    /(?<![\p{L}\p{N}])на\s+(?:следующий|предыдущий)\s+этаж/iu,
+    /(?<![\p{L}\p{N}])на\s+-?\d+\s+этаж/iu,
+    /(?<![\p{L}\p{N}])в\s+подвал/iu,
+  ];
+  const originRe = originPatterns.find((re) => re.test(text)) || null;
+  const destRe = destPatterns.find((re) => re.test(text)) || null;
+  if (originRe && destRe) {
+    if (viaMezz && viaMezz.length) {
+      let out = text.replace(originRe, range);
+      out = out.replace(destRe, '').replace(/\s{2,}/g, ' ').replace(/\s+([.,;:])/g, '$1');
+      return { text: out, replaced: true };
+    }
+    const newOrigin = floorPlaceOrigin(fromPlace, opts);
+    const newDest = floorPlaceDestination(toPlace);
+    if (newOrigin && newDest) {
+      let out = text.replace(originRe, newOrigin);
+      out = out.replace(destRe, newDest);
+      return { text: out, replaced: true };
+    }
+    return { text: text.replace(originRe, range), replaced: true };
+  }
+  if (originRe) return { text: text.replace(originRe, range), replaced: true };
+  if (destRe) return { text: text.replace(destRe, range), replaced: true };
+  return { text, replaced: false };
+}
+
 // Заголовок сжатой лестничной серии: без промежуточных этажей/листов, с полным диапазоном.
-function stairsChainTitle(firstText, fromFloor, toFloor, chainDir) {
+// Антресоль сохраняется явными фразами «на антресоль N этажа» / «с антресоли N этажа».
+function stairsChainTitle(firstText, fromPlace, toPlace, chainDir, viaMezz) {
   const text = cleanStepText(firstText, '');
-  const range = fromFloor != null && toFloor != null ? floorRangePhrase(fromFloor, toFloor) : '';
+  const fromFloor = fromPlace && !fromPlace.mezz ? fromPlace.floor : null;
+  const toFloor = toPlace && !toPlace.mezz ? toPlace.floor : null;
+  const hasMezz = !!(fromPlace && fromPlace.mezz) || !!(toPlace && toPlace.mezz);
+  const bothKnown = !!(fromPlace && toPlace
+    && (fromPlace.floor != null || fromPlace.mezz)
+    && (toPlace.floor != null || toPlace.mezz));
+  // «со 2» сохраняем в конструкциях «По лестнице … поднимитесь…» и с антресолью;
+  // обычные проверенные «Поднимитесь по лестнице … со 2 на 3» сохраняют прежнее «с 2».
+  const soTwo = /(?:^|[^\p{L}\p{N}])со\s+2(?!\d)/iu.test(text)
+    && (/^По\s+[^,.()]*лестниц/iu.test(text) || /антресол/iu.test(text));
+  const opts = { soTwo };
+  let range = hasMezz || bothKnown ? floorPlaceRangePhrase(fromPlace, toPlace, opts) : '';
+  // Антресоль внутри серии при обычных концах: не сжимаем её в обычный этаж.
+  if (!hasMezz && viaMezz && viaMezz.length && range) {
+    const src = floorPlaceOrigin(fromPlace, opts);
+    const dst = floorPlaceDestination(toPlace);
+    const via = floorPlaceDestination(viaMezz[0]);
+    if (src && dst && via) range = `${src} ${via} и далее ${dst}`;
+  }
   if (range) {
+    const replaced = replaceStairsFloorRange(text, range, fromPlace, toPlace, viaMezz, opts);
+    if (replaced.replaced) {
+      let out = replaced.text.replace(/[\s,;]+к\s+[^]*$/iu, '');
+      out = out.replace(/\s+([.,;:])/g, '$1').replace(/\s{2,}/g, ' ').trim();
+      out = out.replace(/^[,;:.]\s*/, '');
+      out = capitalizeFirstLetter(out);
+      return cleanStepText(ensureSentenceEnd(out), 'Лестница');
+    }
     let verb = chainDir === 'down' ? 'Спуститесь' : chainDir === 'up' ? 'Поднимитесь' : '';
     if (!verb) verb = /^спуст/i.test(text) ? 'Спуститесь' : /^подним/i.test(text) ? 'Поднимитесь' : 'Перейдите';
     let phrase = '';
-    const m = /(по\s+[^,.()]*?лестниц[а-яё]*[^,.()]*?)(?=\s+(?:с|со|на)\s+(?:-?\d+|этаж|след|пред)|\s*[.,(]|$)/iu.exec(text);
+    const m = /(по\s+[^,.()]*?лестниц[а-яё]*[^,.()]*?)(?=\s+(?:(?:с|со|на)\s+(?:-?\d+|этаж|антресол|след|пред)|поднимитесь|спуститесь|перейдите|идите|пройдите)|\s*[.,(]|$)/iu.exec(text);
     if (m) phrase = m[1].trim();
-    return cleanStepText(`${verb} ${phrase || 'по лестнице'} ${range}.`, 'Лестница');
+    return cleanStepText(ensureSentenceEnd(`${verb} ${lowerFirstLetter(phrase) || 'по лестнице'} ${range}`), 'Лестница');
   }
   return cleanStepText(compressVerticalTitle(firstText, 'stairs', fromFloor, toFloor, null, null), 'Лестница');
 }
@@ -1885,10 +2307,19 @@ function makeCompressedVerticalStep(index, chainMoves, chainNodes, kind) {
   const lastText = directionText(chainMoves[chainMoves.length - 1]);
   const firstParsed = parseFloorRange(firstText);
   const lastParsed = parseFloorRange(lastText);
+  const firstPlaceParsed = parseFloorPlaceRange(firstText);
+  const lastPlaceParsed = parseFloorPlaceRange(lastText);
+  const fromPlace = pickFloorPlace(floorPlaceOfNode(index, firstNode), firstPlaceParsed.from);
+  const toPlace = pickFloorPlace(floorPlaceOfNode(index, lastNode), lastPlaceParsed.to);
+  const viaMezz = [];
+  for (let k = 1; k < chainNodes.length - 1; k++) {
+    const p = floorPlaceOfNode(index, chainNodes[k]);
+    if (p && p.mezz) viaMezz.push(p);
+  }
   const fromFloor = floorOfNode(index, firstNode) ?? firstParsed.from;
   const toFloor = floorOfNode(index, lastNode) ?? lastParsed.to;
   const title = kind === 'stairs'
-    ? stairsChainTitle(firstText, fromFloor, toFloor, verticalDir(firstText))
+    ? stairsChainTitle(firstText, fromPlace, toPlace, verticalDir(firstText), viaMezz)
     : cleanStepText(compressVerticalTitle(firstText, kind, fromFloor, toFloor, firstNode, lastNode), kind === 'lift' ? 'Лифт' : 'Переход');
   const arrival = journeyPoint(index, lastNode);
   return {
@@ -2327,6 +2758,15 @@ function withNestedAccessHint(index, text, fromNode, toNode) {
   const nameOf = (n) => labelOf(n) || n.id;
   const exitOuter = fromNode && fromNode.kind === 'room' ? nestedOuterRoom(index, fromNode) : null;
   const entryOuter = toNode && toNode.kind === 'room' ? nestedOuterRoom(index, toNode) : null;
+  // Две вложенные комнаты с одним и тем же внешним узлом (например, 507аю ↔ 507бю
+  // внутри 507ю): одна внутренняя дверь назначения и общее пояснение без повторов.
+  if (exitOuter && entryOuter && exitOuter.id === entryOuter.id) {
+    return {
+      ...text,
+      title: `Пройдите к внутренней двери ${nameOf(toNode)}`,
+      detail: `Обе двери внутри ${nameOf(exitOuter)}. В коридор выходить не нужно.`,
+    };
+  }
   // Прямой шаг внутренняя → внешняя (320.1ю → 320ю): внутренний выход, не в коридор.
   if (exitOuter && toNode && toNode.id === exitOuter.id) {
     return {
@@ -2594,6 +3034,7 @@ function makeGateStep(index, gateNode, prevNode, nextNode) {
 function buildSteps(index, path) {
   const { nodes: nodeIds, moves } = path;
   const steps = [];
+  const keepEmptyDetail = new WeakSet();
   const gateDone = new Set();
   const emitGateAt = (k) => {
     if (k < 0 || k >= nodeIds.length || gateDone.has(k)) return;
@@ -2631,7 +3072,7 @@ function buildSteps(index, path) {
           }
         }
         pushPoint(pts, toDisp.point);
-        segs.push({ fromNode, toNode, points: pts });
+        segs.push({ fromNode, toNode, points: pts, move: mv });
         j++;
       }
       if (!segs.length) {
@@ -2643,16 +3084,21 @@ function buildSteps(index, path) {
         const pts = [];
         pushPoint(pts, fromDisp.point);
         pushPoint(pts, toDisp.point);
-        const { title, detail } = withNestedAccessHint(index, walkStepText(fromNode, toNode), fromNode, toNode);
-        steps.push({
+        const rawMoveText = directionText(moves[i]);
+        const explicit = rawMoveText ? [cleanStepText(rawMoveText, '')].filter(Boolean) : [];
+        let text = withNestedAccessHint(index, walkStepText(fromNode, toNode), fromNode, toNode);
+        text = withExplicitWalkText(text, explicit, fromNode, toNode);
+        const fallbackStep = {
           kind: 'walk',
-          title,
-          detail,
+          title: text.title,
+          detail: text.detail,
           level: fromDisp.level,
           points: pts,
           from: fromNode.id,
           to: toNode.id,
-        });
+        };
+        if (text.keepEmptyDetail) keepEmptyDetail.add(fallbackStep);
+        steps.push(fallbackStep);
         i++;
         continue;
       }
@@ -2730,7 +3176,9 @@ function buildSteps(index, path) {
         }
         // Приписка о входе/выходе через другую комнату (320.1ю через 320ю) — на видимом walk-шаге.
         text = withNestedAccessHint(index, text, first.fromNode, last.toNode);
-        steps.push({
+        // Явные text/back только тех рёбер, что вошли именно в этот шаг (после поворотов/швов).
+        text = withExplicitWalkText(text, explicitMoveTexts(segs, startSeg, endSeg - 1), first.fromNode, last.toNode);
+        const walkStep = {
           kind: 'walk',
           title: text.title,
           detail: text.detail,
@@ -2738,7 +3186,9 @@ function buildSteps(index, path) {
           points,
           from: first.fromNode.id,
           to: last.toNode.id,
-        });
+        };
+        if (text.keepEmptyDetail) keepEmptyDetail.add(walkStep);
+        steps.push(walkStep);
         startSeg = endSeg;
       }
       i = j;
@@ -2874,7 +3324,11 @@ function buildSteps(index, path) {
     }
   }
   if (nodeIds.length) emitGateAt(nodeIds.length - 1);
-  return steps.map(sanitizeStep);
+  return steps.map((st) => {
+    const out = sanitizeStep(st);
+    if (keepEmptyDetail.has(st)) out.detail = '';
+    return out;
+  });
 }
 
 function makeStopStep(index, node) {

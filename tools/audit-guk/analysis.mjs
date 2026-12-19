@@ -708,6 +708,72 @@ function parseFloorRangeText(text) {
   return null;
 }
 
+// Разбор словесных формул антресоли в инструкции вертикального ребра:
+//   «на антресоль N этажа» — движение НА антресоль; «с антресоли N этажа» — движение С антресоли.
+// Регистр/ё/пробелы нормализуются; возвращаются все найденные номера этажей по обеим формулам.
+function parseMezzanineFloorText(text) {
+  const t = String(text == null ? '' : text).toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+  const toward = [];
+  const from = [];
+  const reToward = /(?:^|[^а-яa-z])на\s+антресоль\s+(-?\d+)\s+этажа(?=$|[^а-яa-z])/gu;
+  const reFrom = /(?:^|[^а-яa-z])с\s+антресоли\s+(-?\d+)\s+этажа(?=$|[^а-яa-z])/gu;
+  let m;
+  while ((m = reToward.exec(t)) !== null) toward.push(Number(m[1]));
+  while ((m = reFrom.exec(t)) !== null) from.push(Number(m[1]));
+  return {
+    normalized: t,
+    toward,
+    from,
+    mentionsMezzanine: /антресол/.test(t),
+  };
+}
+
+// Строгая проверка одной инструкции (text или back) для пары «этаж N ↔ антресоль этого же N».
+// direction='toward': инструкция ведёт на антресоль — обязана содержать «на антресоль N этажа»
+//   и не содержать «с антресоли M этажа». direction='from': обязана содержать «с антресоли N этажа»
+//   и не содержать «на антресоль M этажа». Номер этажа сверяется с N; повреждённые/пустые подписи — не ok.
+function validateMezzanineInstruction(text, floor, direction) {
+  const parsed = parseMezzanineFloorText(text);
+  const expected = direction === 'toward'
+    ? `на антресоль ${floor} этажа`
+    : `с антресоли ${floor} этажа`;
+  const own = direction === 'toward' ? parsed.toward : parsed.from;
+  const wrong = direction === 'toward' ? parsed.from : parsed.toward;
+  const ok = own.length > 0 && own.every((v) => v === floor) && wrong.length === 0;
+  return {
+    direction,
+    expected,
+    ok,
+    toward: parsed.toward,
+    from: parsed.from,
+    mentionsMezzanine: parsed.mentionsMezzanine,
+  };
+}
+
+// Строгая классификация вертикального ребра для антресольной пары «этаж N ↔ антресоль этого же N»:
+// только stairs разных планов (листов) одного корпуса с одинаковым НОМЕРОМ этажа и ровно одним alt-листом
+// по model.sheets.info. Для остальных пар (лифты, разные корпуса, два не-alt или два alt-листа, разные
+// этажи, один лист) возвращает null — там действуют прежние правила «несоседних» этажей.
+export function classifySameFloorAltStairs({ kind, aSheet, bSheet, buildingA, buildingB, floorA, floorB, infoA, infoB }) {
+  if (kind !== 'stairs') return null;
+  if (aSheet === bSheet || !(aSheet > 0) || !(bSheet > 0)) return null;
+  if (!infoA || !infoB) return null;
+  if (buildingA == null || buildingB == null || buildingA !== buildingB) return null;
+  if (floorA == null || floorB == null || floorA !== floorB) return null;
+  const altA = infoA.alt === true;
+  const altB = infoB.alt === true;
+  if (altA === altB) return null;
+  return {
+    floor: floorA,
+    altSheet: altA ? aSheet : bSheet,
+    altSide: altA ? 'a' : 'b',
+    // направление text (a→b): с антресоли, если a — антресоль; на антресоль, если антресоль — b.
+    textDirection: altA ? 'from' : 'toward',
+    // направление back (b→a) всегда противоположно text.
+    backDirection: altA ? 'toward' : 'from',
+  };
+}
+
 export function analyzeEdges(model) {
   const byId = model.index.byId;
   const adj = makeAdjacency(model);
@@ -820,11 +886,54 @@ export function analyzeEdges(model) {
         if (ba != null && bb != null && ba !== bb) {
           err('vertical_cross_building', `${kind} ${e.a}—${e.b}: разные корпуса ${ba} ≠ ${bb}.`);
         }
+        const ia = model.sheets.info.get(Number(aSheet));
+        const ib = model.sheets.info.get(Number(bSheet));
         const fa = floorOfSheet(model, aSheet);
         const fb = floorOfSheet(model, bSheet);
         metrics.floors = [fa, fb];
-        if (fa != null && fb != null && Math.abs(fa - fb) !== 1) {
-          // Не ошибка геометрии ребра, а подозрительная подпись листа/этажа в atlas (например, лист 84 Высотки помечен -1).
+        // Антресольная пара «этаж N ↔ антресоль этого же N» (только stairs одного корпуса, разные листы,
+        // одинаковый номер этажа, ровно один alt по model.sheets.info): вместо ложного «несоседние»
+        // проверяем обе инструкции на антресоль и правильный номер этажа (в обе стороны записи).
+        // Все прочие пары (включая same-floor без ровно одного alt, лифты, разные корпуса) сохраняют
+        // прежнее предупреждение vertical_nonconsecutive_floor_labels без исключений.
+        const sameFloorAlt = classifySameFloorAltStairs({
+          kind, aSheet, bSheet, buildingA: ba, buildingB: bb, floorA: fa, floorB: fb, infoA: ia, infoB: ib,
+        });
+        if (sameFloorAlt) {
+          const n = sameFloorAlt.floor;
+          const textCheck = validateMezzanineInstruction(e.text, n, sameFloorAlt.textDirection);
+          const backCheck = validateMezzanineInstruction(e.back, n, sameFloorAlt.backDirection);
+          metrics.mezzanineStairs = {
+            floor: n,
+            altSheet: sameFloorAlt.altSheet,
+            altSide: sameFloorAlt.altSide,
+            text: {
+              direction: textCheck.direction,
+              expected: textCheck.expected,
+              ok: textCheck.ok,
+              toward: textCheck.toward,
+              from: textCheck.from,
+              mentionsMezzanine: textCheck.mentionsMezzanine,
+            },
+            back: {
+              direction: backCheck.direction,
+              expected: backCheck.expected,
+              ok: backCheck.ok,
+              toward: backCheck.toward,
+              from: backCheck.from,
+              mentionsMezzanine: backCheck.mentionsMezzanine,
+            },
+            valid: textCheck.ok && backCheck.ok,
+          };
+          if (!textCheck.ok) {
+            err('vertical_mezzanine_text_mismatch',
+              `${kind} ${e.a}—${e.b}: text «${e.text || ''}» должен вести ${textCheck.expected} (лист-антресоль ${sameFloorAlt.altSheet}, этаж ${n}; листы ${aSheet}→${bSheet}).`);
+          }
+          if (!backCheck.ok) {
+            err('vertical_mezzanine_back_mismatch',
+              `${kind} ${e.a}—${e.b}: back «${e.back || ''}» должен вести ${backCheck.expected} (лист-антресоль ${sameFloorAlt.altSheet}, этаж ${n}; листы ${bSheet}→${aSheet}).`);
+          }
+        } else if (fa != null && fb != null && Math.abs(fa - fb) !== 1) {
           warn('vertical_nonconsecutive_floor_labels', `${kind} ${e.a}—${e.b}: по подписям atlas этажи ${fa}→${fb} не соседние (листы ${aSheet}→${bSheet}).`);
         }
         const pt = parseFloorRangeText(e.text);
@@ -937,6 +1046,33 @@ export function analyzeEdges(model) {
     unparsed: edgesOut.filter((e) => (e.kind === 'stairs' || e.kind === 'lift') && !e.metrics.textFloors).length,
     mismatch: edgesOut.filter((e) => (e.kind === 'stairs' || e.kind === 'lift') && e.errors.some((x) => /vertical_(text|back)_floor_mismatch/.test(x.code))).length,
   };
+  // Явная сводка проверки антресольных пар «этаж N ↔ антресоль этого же N»: валидные, повреждённые подписи.
+  const mezzStairsEdges = edgesOut.filter((e) => e.metrics && e.metrics.mezzanineStairs);
+  const verticalMezzanineStairs = {
+    total: mezzStairsEdges.length,
+    valid: mezzStairsEdges.filter((e) => e.metrics.mezzanineStairs.valid).length,
+    invalid: mezzStairsEdges.filter((e) => !e.metrics.mezzanineStairs.valid).length,
+    edges: mezzStairsEdges.map((e) => {
+      const m = e.metrics.mezzanineStairs;
+      return {
+        edge: `${e.a}—${e.b}`,
+        a: e.a,
+        b: e.b,
+        status: e.status,
+        floor: m.floor,
+        altSheet: m.altSheet,
+        altSide: m.altSide,
+        valid: m.valid,
+        textOk: m.text.ok,
+        textDirection: m.text.direction,
+        textExpected: m.text.expected,
+        backOk: m.back.ok,
+        backDirection: m.back.direction,
+        backExpected: m.back.expected,
+        errors: e.errors.map((x) => x.code),
+      };
+    }),
+  };
 
   return {
     summary: {
@@ -953,6 +1089,7 @@ export function analyzeEdges(model) {
       seamMaxGap: seamGaps.length ? seamGaps[0].gap : 0,
       seamResiduals: seamGaps,
       verticalTextStats,
+      verticalMezzanineStairs,
       stairLandingsWithoutFloorAccess,
       stairNoVertical,
       liftNoVertical,
@@ -1279,6 +1416,23 @@ export function selectMatrixPoints(model) {
   const reachableStairs = stairNodes.filter((n) => vNoGap.comp.get(n.id) === mainCid).map((n) => n.id).sort();
   const unreachableStairs = stairNodes.filter((n) => vNoGap.comp.get(n.id) !== mainCid).map((n) => n.id).sort();
 
+  // Основная компонента полного графа: нужна как запасной выбор точки этажа для листа, где в транзитной
+  // компоненте нет ничего, кроме самой лестницы (антресоль 124: единственная подтверждённая дверь 101.а2ю —
+  // терминальная комната и в транзитный граф не входит; без этого s:124:end оставалась без точки этажа).
+  const fc = fullComponents(model);
+  const fullGukSizes = new Map();
+  for (const n of gukNodes) {
+    const cid = fc.comp.get(n.id);
+    if (cid != null) fullGukSizes.set(cid, (fullGukSizes.get(cid) || 0) + 1);
+  }
+  let mainFullCid = null;
+  let bestFull = -1;
+  for (const [cid, sz] of fullGukSizes) {
+    if (sz > bestFull || (sz === bestFull && (mainFullCid == null || cid < mainFullCid))) {
+      bestFull = sz;
+      mainFullCid = cid;
+    }
+  }
   const floorPointBySheet = new Map();
   for (const sheet of sheets) {
     const onSheet = gukNodes.filter((n) => sheetOf(n) === sheet && degOf(n.id) > 0);
@@ -1287,7 +1441,15 @@ export function selectMatrixPoints(model) {
     const transitCands = inMain.filter((n) => n.kind !== 'room' && n.kind !== 'poi' && n.kind !== 'stairs')
       .sort((a, b) => a.id.localeCompare(b.id));
     const other = inMain.filter((n) => n.kind === 'stairs' || n.kind === 'poi').sort((a, b) => a.id.localeCompare(b.id));
-    const pick = doorCands[0] || transitCands[0] || other[0] || null;
+    let pick = doorCands[0] || transitCands[0] || other[0] || null;
+    if (!pick || pick.kind === 'stairs') {
+      // Точка этажа не должна совпадать с самой лестницей: для такого листа берём подтверждённую дверь
+      // (терминальную комнату) с того же листа из основной компоненты полного графа.
+      const doorFallback = onSheet
+        .filter((n) => n.kind === 'room' && n.access === 'door' && fc.comp.get(n.id) === mainFullCid)
+        .sort((a, b) => a.id.localeCompare(b.id));
+      if (doorFallback.length) pick = doorFallback[0];
+    }
     floorPointBySheet.set(sheet, pick ? { id: pick.id, kind: pick.kind, label: pick.label || '', point: pick.point, sheet } : null);
   }
 

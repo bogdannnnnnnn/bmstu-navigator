@@ -299,12 +299,19 @@ test('9102: формулировки переходов дворец↔севе�
   assert.equal(northFwd.steps[0].kind, 'walk');
   assert.equal(northFwd.steps[0].title, 'Выйдите из «253»');
   assert.equal(northFwd.steps[0].detail, 'Через переход у 219 в северное крыло.');
+  // 9102, сторона Д: короткие ступени у лестницы Д идут с явным текстом в обе стороны.
+  assert.equal(northFwd.steps[1].kind, 'walk');
+  assert.equal(northFwd.steps[1].title, 'Пройдите короткие ступени у лестницы Д в северное крыло.');
+  assert.equal(northFwd.steps[1].detail, 'Идите к аудитории 279. По северному крылу.');
 
   const northRev = planJourney(index, ['p:106:279', 'p:64:253']);
   assert.equal(northRev.status, 'ok');
   assert.equal(northRev.steps[0].kind, 'walk');
-  assert.equal(northRev.steps[0].title, 'Выйдите из «279»');
+  assert.equal(northRev.steps[0].title, 'По коротким ступеням у лестницы Д пройдите в сторону дворца.');
   assert.equal(northRev.steps[0].detail, 'По северному коридору во дворец.');
+  assert.equal(northRev.steps[1].kind, 'walk');
+  assert.equal(northRev.steps[1].title, 'Идите к аудитории 253');
+  assert.equal(northRev.steps[1].detail, 'По дворцу.');
 
   const southFwd = planJourney(index, ['p:64:243', 's:119:arc']);
   assert.equal(southFwd.status, 'ok');

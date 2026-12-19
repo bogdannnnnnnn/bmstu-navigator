@@ -23,9 +23,12 @@ EXTERNAL_PALACE = {
     'j:64:pal-N-end': {'id': 'j:64:pal-N-end', 'sheet': 64, 'point': [1654, 310], 'kind': 'junction'},
     'j:64:pal-S-end': {'id': 'j:64:pal-S-end', 'sheet': 64, 'point': [2425, 168], 'kind': 'junction'},
 }
-FLOOR = {118: 1, 119: 2, 120: 3, 121: 4, 122: 5, 109: 1, 106: 2, 104: 3, 103: 4, 102: 5,
+FLOOR = {118: 1, 119: 2, 120: 3, 121: 4, 122: 5, 123: 6, 109: 1, 106: 2, 104: 3, 103: 4, 102: 5,
          75: 1, 76: 2, 77: 3, 78: 4, 79: 5}
-BUILDING = {118: 22, 119: 22, 120: 22, 121: 22, 122: 22, 109: 21, 106: 21, 104: 21, 103: 21, 102: 21,
+# Лист 124 — антресоль 1 этажа южного крыла (не отдельный этаж): в FLOOR не входит.
+MEZZ = {124: 1}
+BUILDING = {118: 22, 119: 22, 120: 22, 121: 22, 122: 22, 123: 22, 124: 22,
+            109: 21, 106: 21, 104: 21, 103: 21, 102: 21,
             75: 19, 76: 19, 77: 19, 78: 19, 79: 19}
 
 # ---------------- лист 120 (корректурный лист p9, 19.12): контракт сети ----------------
@@ -208,9 +211,26 @@ class LinksNetworkTest(unittest.TestCase):
             ('s:106:V', 's:109:V'), ('s:104:V', 's:106:V'),
             ('s:106:G', 's:109:G'), ('s:104:G', 's:106:G'),
             ('p:122:502аю', 'p:122:502ю'),
+            # p12: старые трассы от торцевых лестниц 119/118 (через стену 201вю и [620,970]) и
+            # прежний подход особой лестницы 122 из лобби (s:122:tip переехала на площадку [539,490]).
+            ('j:119:v1', 's:119:end'), ('j:118:v1', 's:118:end'), ('j:122:lobby', 's:122:tip'),
         }
         self.assertEqual(self.removed_pairs, expected)
         self.assertTrue(expected <= self.base_edge_pairs, 'removeEdges must target existing tower edges')
+        # старые рёбра сняты: в эффективном графе нет прежних via-трасс, а по каждой паре осталось
+        # ровно одно (новое) ребро links.
+        for via in ([[575, 975], [440, 1020]], [[620, 970], [540, 1040]], [[560, 498], [482, 504]]):
+            self.assertEqual([e for e in self.edges if e.get('via') == via], [],
+                             f'старая трасса {via} должна быть снята removeEdges')
+        for a, b in (('s:119:end', 'j:119:v1'), ('s:118:end', 'j:118:v1'), ('s:122:tip', 'j:122:lobby')):
+            self.assertIn(tuple(sorted((a, b))), self.base_edge_pairs, f'нет базового ребра {a}↔{b}')
+        # 119 и 122: новое ребро links той же пары ровно одно; 118: старый прямой ход снят, новый идёт
+        # через развилку j:118:links_fork (прямой пары s:118:end↔j:118:v1 в links нет).
+        for a, b in (('s:119:end', 'j:119:v1'), ('s:122:tip', 'j:122:lobby')):
+            self.assertEqual(len([e for e in self.edges if {e['a'], e['b']} == {a, b}]), 1,
+                             f'{a}↔{b}: после removeEdges должно остаться ровно новое ребро links')
+        self.assertEqual([e for e in self.edges if {e['a'], e['b']} == {'s:118:end', 'j:118:v1'}], [],
+                         's:118:end↔j:118:v1: старая пара снята и напрямую не возвращается')
         # after application no duplicate undirected walk/stairs pair of same kind in links vs base
         base_pairs = {(e['a'], e['b'], e['kind']) for doc in self.base.values() for e in doc['edges']
                       if tuple(sorted((e['a'], e['b']))) not in self.removed_pairs}
@@ -311,9 +331,25 @@ class LinksNetworkTest(unittest.TestCase):
         e_n = self._one_edge('j:64:pal-N-end', 'j:64:links_palN')
         self.assertEqual(e_n['kind'], 'walk')
         self.assertEqual(e_n['via'], [[1653.0, 296.0], [1640.5, 214.0]])
-        e_106 = self._one_edge('j:106:links_palN', 'j:106:ex-gfork')
-        self.assertEqual(e_106['kind'], 'walk')
-        self.assertEqual(e_106['via'], [[193.0, 1568.0], [193.0, 1745.0]])
+        # Север: врезка развилки [193,245] вместо одного длинного walk links_palN ↔ ex-gfork.
+        # Верхняя половина — короткие ступени с явным text/back, нижняя — прежняя ось с теми же опорами.
+        e_top = self._one_edge('j:106:links_palN', 'j:106:links_dfork')
+        self.assertEqual(e_top['kind'], 'walk')
+        self.assertEqual(e_top['via'], [[193.0, 190.0], [193.0, 212.0]])
+        self.assertEqual(e_top['text'], 'Пройдите короткие ступени у лестницы Д в северное крыло.')
+        self.assertEqual(e_top['back'], 'По коротким ступеням у лестницы Д пройдите в сторону дворца.')
+        e_low = self._one_edge('j:106:links_dfork', 'j:106:ex-gfork')
+        self.assertEqual(e_low['kind'], 'walk')
+        self.assertEqual(e_low['via'], [[193.0, 1568.0], [193.0, 1745.0]])
+        # старого прямого ребра links_palN ↔ ex-gfork больше нет
+        self.assertEqual([e for e in self.links['edges']
+                          if {e['a'], e['b']} == {'j:106:links_palN', 'j:106:ex-gfork'}], [])
+        # опоры и шов сохранены
+        self.assertEqual(self.nodes['j:106:links_palN']['point'], [193.0, 106.508876])
+        self.assertEqual(self.nodes['j:106:links_dfork']['point'], [193.0, 245.0])
+        e_seam = [e for e in self.links['edges'] if e['kind'] == 'seam'
+                  and {e['a'], e['b']} == {'j:64:links_palN', 'j:106:links_palN'}]
+        self.assertEqual(len(e_seam), 1)
         # Старых guide-прыжков дворца больше нет; в links к gfork идёт walk от шва высотки.
         for a, b in (('j:64:pal-S-end', 'j:119:palace'), ('j:64:pal-N-end', 's:106:G')):
             self.assertEqual(
@@ -322,9 +358,13 @@ class LinksNetworkTest(unittest.TestCase):
         e_hall = self._one_edge('j:106:links_seam', 'j:106:ex-gfork')
         self.assertEqual(e_hall['kind'], 'walk')
         self.assertEqual(e_hall['via'], [[160.0, 1838.0]])
-        # 247/201а/223 не участвуют в рёбрах links.
+        # 247/201а/223ю не участвуют в рёбрах links; 223 — только ветвь-лист от j:106:links_d223.
         touched = {x for e in self.links['edges'] for x in (e['a'], e['b'])}
-        self.assertTrue(touched.isdisjoint({'p:64:247', 'p:64:201а', 'p:106:223', 'p:119:223ю'}))
+        self.assertTrue(touched.isdisjoint({'p:64:247', 'p:64:201а', 'p:119:223ю'}))
+        inc223 = [e for e in self.links['edges'] if 'p:106:223' in (e['a'], e['b'])]
+        self.assertEqual(len(inc223), 1, inc223)
+        self.assertEqual({inc223[0]['a'], inc223[0]['b']}, {'j:106:links_d223', 'p:106:223'})
+        self.assertEqual(inc223[0]['kind'], 'walk')
 
     def _one_edge(self, a, b):
         cand = [e for e in self.links['edges'] if {e['a'], e['b']} == {a, b}]
@@ -333,26 +373,76 @@ class LinksNetworkTest(unittest.TestCase):
 
     # ---------------- vertical chains ----------------
     def test_05_vertical_stairs_adjacent_floor_same_building(self):
+        mezz_pairs = {frozenset(('s:118:end', 's:124:end')): 118,
+                      frozenset(('s:124:end', 's:119:end')): 119}
         for e in self.links['edges']:
             if e['kind'] != 'stairs':
                 continue
             a, b = self.all_nodes[e['a']], self.all_nodes[e['b']]
             sa, sb = a['sheet'], b['sheet']
             self.assertEqual(BUILDING[sa], BUILDING[sb], e)
-            self.assertEqual(abs(FLOOR[sa] - FLOOR[sb]), 1, f'non-adjacent stairs {e["a"]}->{e["b"]}')
+            pair = frozenset((e['a'], e['b']))
+            if sa in MEZZ or sb in MEZZ:
+                # 124 — антресоль 1 этажа: только 118 (1 этаж) и 119 (2 этаж), не отдельный этаж и без перескоков
+                self.assertIn(pair, mezz_pairs, f'антресольная лестница вне 118↔124↔119: {e["a"]}->{e["b"]}')
+                self.assertEqual({sa, sb}, {124, mezz_pairs[pair]}, e)
+            else:
+                self.assertEqual(abs(FLOOR[sa] - FLOOR[sb]), 1, f'non-adjacent stairs {e["a"]}->{e["b"]}')
+        # 6 этаж (123): только 122↔123, по одной лестнице на площадку; блоки 600 и 606 не смешиваются
+        tip6 = {frozenset((e['a'], e['b'])) for e in self.links['edges'] if e['kind'] == 'stairs'
+                and ({e['a'], e['b']} & {'s:123:tip', 's:123:corner'})}
+        self.assertEqual(tip6, {frozenset(('s:122:tip', 's:123:tip')),
+                                frozenset(('s:122:corner', 's:123:corner'))})
 
-    def test_06_special_stair_only_from_3_and_4(self):
-        # особая лестница к 501ю/502ю: 120 -> 121 -> 122; с 119 (2 этаж) напрямую не соединяем
-        stair_pairs = {frozenset((e['a'], e['b'])) for e in self.links['edges'] if e['kind'] == 'stairs'}
-        self.assertIn(frozenset(('s:120:tip', 's:121:tip')), stair_pairs)
-        self.assertIn(frozenset(('s:121:tip', 's:122:tip')), stair_pairs)
-        self.assertNotIn(frozenset(('s:119:end', 's:120:tip')), stair_pairs)
-        # links не добавляет ни одного ребра с s:119:end
-        self.assertFalse(any('s:119:end' in (e['a'], e['b']) for e in self.links['edges']))
-        # links не добавляет горизонтальных рёбер к кластеру 501/502 и нижнему лобби 122
-        protected = {'s:122:tip', 'j:122:lobby', 'p:122:501ю', 'p:122:501аю', 'p:122:501вю', 'p:122:502аю'}
+    def test_06_special_stair_and_201v_links_strict(self):
+        # p12: 2→3 от s:119:end ↔ s:120:tip добавлена по планам и поручению владельца 201вю;
+        # прежние ограничения «нет 2→3 / нет рёбер с s:119:end» заменены жёсткими проверками
+        # новых связей. Особая 3→4→5 сохранена; прямых 2→4/2→5/3→5/2→6 и связей с 502ю/502аю нет.
+        stair_edges = {(e['a'], e['b']): e for e in self.links['edges'] if e['kind'] == 'stairs'}
+        self.assertIn(('s:119:end', 's:120:tip'), stair_edges)
+        self.assertIn(('s:120:tip', 's:121:tip'), stair_edges)
+        self.assertIn(('s:121:tip', 's:122:tip'), stair_edges)
+        self.assertIn(('s:122:tip', 's:123:tip'), stair_edges)
+        e23 = stair_edges[('s:119:end', 's:120:tip')]
+        self.assertEqual(e23['text'], 'По лестнице А у 201вю поднимитесь со 2 на 3 этаж')
+        self.assertEqual(e23['back'], 'По лестнице А спуститесь с 3 на 2 этаж к 201вю')
+        self.assertEqual(e23.get('via', []), [])
+        self.assertEqual(self.all_nodes['s:119:end']['point'], [525, 889])
+        self.assertEqual(self.all_nodes['s:120:tip']['point'], [496.7, 803.7])
+        # у s:119:end в links ровно три ребра: новая лестница 2→3 и два walk (ось 119 и короткие ступени 200аю)
+        inc119 = sorted((e['kind'], e['a'], e['b']) for e in self.links['edges']
+                        if 's:119:end' in (e['a'], e['b']))
+        self.assertEqual(inc119, [
+            ('stairs', 's:119:end', 's:120:tip'),
+            ('stairs', 's:124:end', 's:119:end'),
+            ('walk', 's:119:end', 'j:119:v1'),
+            ('walk', 's:119:end', 'p:119:200аю'),
+        ])
+        # никаких прямых 2→4 / 2→5 / 3→5 / 2→6
+        stair_pairs = {frozenset(k) for k in stair_edges}
+        for bad in (('s:119:end', 's:121:tip'), ('s:119:end', 's:122:tip'),
+                    ('s:119:end', 's:123:tip'), ('s:120:tip', 's:122:tip'),
+                    ('s:120:tip', 's:123:tip')):
+            self.assertNotIn(frozenset(bad), stair_pairs, f'прямая лестница {bad} запрещена')
+        # у s:122:tip в links ровно три ребра: 3→4, 5→6 и подход в лобби [482,490]; 502/502аю не участвуют
+        tip_edges = sorted((e['kind'], e['a'], e['b']) for e in self.links['edges']
+                           if 's:122:tip' in (e['a'], e['b']))
+        self.assertEqual(tip_edges, [
+            ('stairs', 's:121:tip', 's:122:tip'),
+            ('stairs', 's:122:tip', 's:123:tip'),
+            ('walk', 's:122:tip', 'j:122:lobby'),
+        ])
+        tip_walk = [e for e in self.links['edges'] if e['kind'] == 'walk'
+                    and {e['a'], e['b']} == {'s:122:tip', 'j:122:lobby'}][0]
+        self.assertEqual(tip_walk.get('via'), [[482.0, 490.0]])
+        self.assertEqual(self.all_nodes['s:122:tip']['point'], [539, 490])
+        # links не добавляет горизонтальных рёбер к кластеру 501/502 и нижнему коридору 122
+        # (единственное исключение — разрешённый подход s:122:tip ↔ j:122:lobby через [482,490]).
+        protected = {'j:122:lobby', 'p:122:501ю', 'p:122:501аю', 'p:122:501вю'}
         for e in self.links['edges']:
             if e['kind'] == 'walk':
+                if {e['a'], e['b']} == {'s:122:tip', 'j:122:lobby'}:
+                    continue
                 self.assertNotIn(e['a'], protected, e)
                 self.assertNotIn(e['b'], protected, e)
         # единственный walk у 502-го кластера — подход h1t -> j:122:links-502a-approach; к 502ю только gap
@@ -371,10 +461,14 @@ class LinksNetworkTest(unittest.TestCase):
         self.assertNotIn('j:122:links_seam', [x for u, v, _ in p for x in (u, v)])
         # 502ю не добавляется к особому лобби: links не соединяет lobby с h1t/общим коридором 122
         self.assertIsNone(self.path('j:122:lobby', 'j:122:h1t', kinds={'walk'}))
-        protected = {'s:122:tip', 'j:122:lobby'}
-        for e in self.links['edges']:
-            if e['kind'] == 'walk':
-                self.assertFalse({e['a'], e['b']} & protected, e)
+        # единственный walk links у лобби/501/особой лестницы — новый подход s:122:tip ↔ lobby [482,490]
+        lobby_walks = [e for e in self.links['edges'] if e['kind'] == 'walk'
+                       and ({e['a'], e['b']} & {'s:122:tip', 'j:122:lobby', 'p:122:501ю',
+                                                'p:122:501аю', 'p:122:501вю'})]
+        self.assertEqual(len(lobby_walks), 1, lobby_walks)
+        self.assertEqual({lobby_walks[0]['a'], lobby_walks[0]['b']}, {'s:122:tip', 'j:122:lobby'})
+        self.assertEqual(lobby_walks[0].get('via'), [[482.0, 490.0]])
+        self.assertFalse({lobby_walks[0]['a'], lobby_walks[0]['b']} & {'p:122:502ю', 'p:122:502аю'})
         # без особой лестницы 121<->122 501ю недостижима с 4 этажа (обходного коридора нет)
         blocked = [e for e in self.edges if {e['a'], e['b']} == {'s:121:tip', 's:122:tip'}]
         self.assertEqual(len(blocked), 1)
@@ -405,17 +499,23 @@ class LinksNetworkTest(unittest.TestCase):
             p = self.path(a, b, kinds={'walk', 'seam', 'stairs', 'lift', 'exit', 'guide'})
             self.assertIsNotNone(p, f'no gapless path {a} -> {b}')
             self.assertFalse(any(e['kind'] == 'gap' for _, _, e in p), f'gap in {a} -> {b}')
-        # Восстановленные переходы: строго walk -> seam -> walk в указанных узлах.
-        for start, goal, nodes_path in (
+        # Восстановленные переходы: walk -> seam -> walk; север идёт через врезку развилки [193,245].
+        for start, goal, nodes_path, want_kinds in (
             ('j:64:pal-S-end', 'j:119:palace',
-             ['j:64:pal-S-end', 'j:64:links_palS', 'j:119:links_palS', 'j:119:palace']),
+             ['j:64:pal-S-end', 'j:64:links_palS', 'j:119:links_palS', 'j:119:palace'],
+             ['walk', 'seam', 'walk']),
             ('j:64:pal-N-end', 'j:106:ex-gfork',
-             ['j:64:pal-N-end', 'j:64:links_palN', 'j:106:links_palN', 'j:106:ex-gfork']),
+             ['j:64:pal-N-end', 'j:64:links_palN', 'j:106:links_palN', 'j:106:links_dfork',
+              'j:106:ex-gfork'],
+             ['walk', 'seam', 'walk', 'walk']),
         ):
             p = self.path(start, goal)
             self.assertIsNotNone(p, f'no restored path {start} -> {goal}')
             self.assertEqual([u for u, _, _ in p] + [p[-1][1]], nodes_path)
-            self.assertEqual([e['kind'] for _, _, e in p], ['walk', 'seam', 'walk'])
+            kinds = [e['kind'] for _, _, e in p]
+            self.assertEqual(kinds, want_kinds, f'{start}→{goal}')
+            self.assertEqual(kinds.count('seam'), 1)
+            self.assertTrue(all(k in ('walk', 'seam') for k in kinds))
         # Юг до s:119:arc: walk-seam-walk до palace, затем walk правым коридором к площадке I.
         p = self.path('j:64:pal-S-end', 's:119:arc')
         self.assertEqual([u for u, _, _ in p] + [p[-1][1]],
@@ -427,8 +527,8 @@ class LinksNetworkTest(unittest.TestCase):
         p = self.path('j:64:pal-N-end', 's:106:G')
         self.assertEqual([u for u, _, _ in p] + [p[-1][1]],
                          ['j:64:pal-N-end', 'j:64:links_palN', 'j:106:links_palN',
-                          'j:106:ex-gfork', 's:106:G'])
-        self.assertEqual([e['kind'] for _, _, e in p], ['walk', 'seam', 'walk', 'walk'])
+                          'j:106:links_dfork', 'j:106:ex-gfork', 's:106:G'])
+        self.assertEqual([e['kind'] for _, _, e in p], ['walk', 'seam', 'walk', 'walk', 'walk'])
         self.assertFalse(any(e['kind'] in ('guide', 'gap') for _, _, e in p))
 
     def test_09_vertical_chains_reach(self):
@@ -523,19 +623,36 @@ class LinksNetworkTest(unittest.TestCase):
         self.assertEqual(g[0]['a'], 'e:109:yard')
         self.assertEqual(g[0]['text'], 'Найдите лестницу Г рядом с лабораторией 195')
         self.assertEqual(g[0]['back'], 'Идите к выходу во двор у лаборатории 195')
-        # особая лестница к 501ю не обещает 502ю; патч снимает 502ю из подписи базовой s:122:tip
-        self.assertEqual(self.links['patches'], [{'id': 's:122:tip', 'label': 'Особая лестница к 501ю (у 501аю)'}])
+        # особая лестница к 501ю не обещает 502ю; патч подписи объединён с переносом s:122:tip
+        # на площадку [539,490] (south6.md) и остаётся первым в детерминированном списке патчей.
+        self.assertEqual(self.links['patches'][0],
+                         {'id': 's:122:tip', 'point': [539, 490], 'label': 'Особая лестница к 501ю (у 501аю)'})
         self.assertIn('501ю', self.links['patches'][0]['label'])
         self.assertNotIn('502ю', self.links['patches'][0]['label'])
-        tip_nodes = {'s:120:tip', 's:121:tip', 's:122:tip', 's:121:tip'}
+        patch_ids = [p['id'] for p in self.links['patches']]
+        self.assertEqual(len(patch_ids), len(set(patch_ids)), 'дубли патчей links')
+        for pt in self.links['patches']:
+            self.assertIn(pt['id'], self.all_nodes, f'патч на отсутствующий узел {pt["id"]}')
+            self.assertNotIn('center', pt, 'center комнат патчами не меняется')
+            self.assertFalse({'sheet', 'kind', 'aliases'} & set(pt), f'недопустимое поле в патче {pt}')
+            if str(pt.get('label', '')).strip():
+                self.assertNotIn('502', pt['label'], pt)
+            if 'note' in pt:
+                self.assertEqual(pt['note'], '', f'снятие пометки только пустой строкой: {pt}')
+        tip_nodes = {'s:120:tip', 's:121:tip', 's:122:tip', 's:123:tip'}
         for n in self.links['nodes']:
             if n['id'] in tip_nodes and n.get('label'):
                 self.assertNotIn('502', n['label'], n)
         for e in self.links['edges']:
-            if e['kind'] == 'stairs' and any(x in tip_nodes for x in (e['a'], e['b'])) and {e['a'], e['b']} & {'s:121:tip'}:
+            if e['kind'] == 'stairs' and ({e['a'], e['b']} & tip_nodes):
                 self.assertNotIn('502', e['text'], e)
                 self.assertNotIn('502', e['back'], e)
-                self.assertIn('501', e['text'], e)
+                self.assertNotIn('502', e.get('note', ''), e)
+                if {e['a'], e['b']} <= {'s:120:tip', 's:121:tip', 's:122:tip'}:
+                    self.assertIn('501', e['text'], e)
+                if {e['a'], e['b']} == {'s:119:end', 's:120:tip'}:
+                    self.assertIn('201вю', e['text'] + e['back'], e)
+                    self.assertNotIn('501', e['text'] + e['back'], e)
         # gap-рёбра links: ровно одно — к 502ю; на листе 120 заглушек gap/guide больше нет
         gaps = [e for e in self.links['edges'] if e['kind'] == 'gap']
         gaps_502 = [g for g in gaps if {g['a'], g['b']} == {'j:122:links-502a-approach', 'p:122:502ю'}]
@@ -578,8 +695,15 @@ class LinksNetworkTest(unittest.TestCase):
         pairs = {(e['a'], e['b'], e['kind']) for e in edges}
         undirected = {frozenset((e['a'], e['b'])): e for e in edges}
 
-        # extra подключает 5 этаж: Б -> 506ю; В [2270,2700] -> развилка [2400,2700]; 511ю/522ю
-        self.assertIn(('s:122:corner', 'j:122:c1a', 'walk'), pairs)
+        # extra подключает 5 этаж: новый подход Б на 122 — s:122:corner → [745,2808] → [702,2808] →
+        # [600,2808] → j:122:h1b (старое ребро s:122:corner↔j:122:c1a, режущее стену, снято, south6.md);
+        # В [2270,2700] -> развилка [2400,2700]; 511ю/522ю.
+        self.assertIn(('s:122:corner', 'j:122:h1b', 'walk'), pairs)
+        self.assertNotIn(('s:122:corner', 'j:122:c1a', 'walk'), pairs)
+        e_corner = [e for e in edges if {e['a'], e['b']} == {'s:122:corner', 'j:122:h1b'}][0]
+        self.assertEqual(e_corner['via'], [[745, 2808], [702, 2808], [600, 2808]])
+        self.assertIsNotNone(self.path('s:122:corner', 'j:122:h1b', kinds={'walk'}),
+                             'новый подход extra: walk от s:122:corner к j:122:h1b')
         self.assertIn(('s:122:bar', 'j:122:ex-fork', 'walk'), pairs)
         e_bar = [e for e in edges if {e['a'], e['b']} == {'s:122:bar', 'j:122:ex-fork'}][0]
         self.assertEqual(e_bar['via'], [[2325, 2700]])
@@ -737,7 +861,19 @@ class LinksNetworkTest(unittest.TestCase):
                       # лист 120 (p9): 43 комнаты, сквозной walk, дуга R=1010, 320.1ю через 320ю
                       'j:120:hall_fork', 'j:120:links_seam', 'j:120:arc7', 'j:120:v_vest',
                       'poi:120:339ю', 'p:120:cafe', 'p:120:wc', 'l:22:330аю', 'p:120:320.1ю',
-                      'Вход в 320.1ю через 320ю.', 'R=1010', '43'):
+                      'Вход в 320.1ю через 320ю.', 'R=1010', '43',
+                      # p12: крылья Д и А, антресоль 1 этажа, верхние площадки 6 этажа (wings.md, south6.md)
+                      's:109:D', 's:106:D', 's:104:D', 's:119:end', 's:120:tip', 's:124:end',
+                      'j:106:links_dfork', 'j:104:links_337', 'p:104:337.4', 'p:119:200аю',
+                      'p:118:100.1ю', 'p:124:101.а2ю', '[539,490]', '[482,490]', '[193,190]',
+                      '[193,212]', '[455,377]', '[455,565]', '[181,409]', 'антресоль 1 этажа',
+                      '201вю', 's:123:tip', 's:123:corner', 'p:123:600ю', 'p:123:606ю',
+                      '600ю', '606ю', '604ю', '615ю', '606ю↔604ю', '606ю↔605ю',
+                      # ИУ3 (iu3.md): лестница В 3↔4↔5 — 3↔4 без номеров 5 этажа, 4↔5 к 511ю/522ю и 415ю/417ю;
+                      # подпись 4 этажа «у 415ю и 417ю», 5 этаж «у 511ю и 522ю» — extra
+                      'по лестнице В с 3 на 4 этаж', 'по лестнице В с 4 на 5 этаж к 511ю и 522ю',
+                      'по лестнице В с 5 на 4 этаж к 415ю и 417ю', 'Лестница В у 415ю и 417ю (4 этаж)',
+                      'Лестница В у 511ю и 522ю (5 этаж)', 's:121:se', '522ю', 's:122:bar'):
             self.assertIn(token, text, f'GUK-LINKS.md missing {token}')
 
     # ---------------- лист 120: корректурный лист p9 (120.md) ----------------
@@ -1286,6 +1422,488 @@ class LinksNetworkTest(unittest.TestCase):
         for e in self.links['edges']:
             if e['kind'] in ('guide', 'gap') and ({e['a'], e['b']} & ROOMS_120):
                 self.fail(f'комната 120 с заглушкой {e["kind"]}: {e}')
+
+
+    # ---------------- p12: лестницы крыльев (wings.md, south6.md) ----------------
+    def _edges_between(self, a, b, kind=None):
+        return [e for e in self.links['edges'] if {e['a'], e['b']} == {a, b}
+                and (kind is None or e['kind'] == kind)]
+
+    def _single(self, a, b, kind=None):
+        cand = self._edges_between(a, b, kind)
+        self.assertEqual(len(cand), 1, f'{a}↔{b} [{kind}]: {cand}')
+        return cand[0]
+
+    def _walk_polyline(self, edge):
+        pts = ([self.all_nodes[edge['a']]['point']] + list(edge.get('via') or [])
+               + [self.all_nodes[edge['b']]['point']])
+        return [tuple(round(float(v), 3) for v in p) for p in pts]
+
+    def _assert_no_zero_segments(self):
+        for e in self.links['edges']:
+            if e['kind'] not in ('walk', 'street'):
+                continue
+            pts = ([self.all_nodes[e['a']]['point']] + list(e.get('via') or [])
+                   + [self.all_nodes[e['b']]['point']])
+            for p, q in zip(pts, pts[1:]):
+                self.assertGreater(math.hypot(q[0] - p[0], q[1] - p[1]), 0.5,
+                                   f'{e["a"]}↔{e["b"]}: нулевой отрезок {p}→{q}')
+
+    def test_23_p12_north_stair_d_and_fork_106(self):
+        # Север, лестница Д: площадки на свободной части перед горизонтальными маршами; подписи уникальны.
+        for sid, pt in (('s:109:D', [455, 229]), ('s:106:D', [420, 245]), ('s:104:D', [431, 246])):
+            n = self.nodes[sid]
+            self.assertEqual((n['kind'], n['point']), ('stairs', pt), sid)
+            self.assertIn('Д', n['label'], sid)
+        labels = [self.nodes[s]['label'] for s in ('s:109:D', 's:106:D', 's:104:D')]
+        self.assertEqual(len(labels), len(set(labels)), labels)
+        # стояк 109(1) → 106(2) → 104(3); ориентиры в командах — 135, 223 и 337
+        e12 = self._single('s:109:D', 's:106:D', 'stairs')
+        self.assertEqual((e12['text'], e12['back']), (
+            'Поднимитесь по лестнице Д с 1 на 2 этаж к аудитории 223.',
+            'Спуститесь по лестнице Д со 2 на 1 этаж к аудитории 135.'))
+        e23 = self._single('s:106:D', 's:104:D', 'stairs')
+        self.assertEqual((e23['text'], e23['back']), (
+            'Поднимитесь по лестнице Д со 2 на 3 этаж к аудитории 337.',
+            'Спуститесь по лестнице Д с 3 на 2 этаж к аудитории 223.'))
+        for e in (e12, e23):
+            self.assertEqual(e.get('via', []), [])
+            self.assertTrue(e['text'].strip() and e['back'].strip())
+        self.assertIn('135', e12['back'])
+        self.assertIn('223', e12['text'])
+        self.assertIn('223', e23['back'])
+        self.assertIn('337', e23['text'])
+        # 108 пусто, на 107 нет выхода, на 105 не проводим, в подвал (110) не продлеваем
+        self.assertEqual({n['sheet'] for n in self.links['nodes'] if n['id'].endswith(':D')},
+                         {109, 106, 104})
+        for n in self.links['nodes']:
+            self.assertNotIn(n['sheet'], (108, 107, 105, 110), n['id'])
+        # 109: западный ход к 135 по риске проёма [414,234]; порог 135 [318,203]; ломаная без пустоты двора/195
+        self.assertEqual(self.all_nodes['p:109:135']['point'], [318, 203])
+        self.assertEqual(self.all_nodes['p:109:135'].get('access'), 'door')
+        e135 = self._single('s:109:D', 'p:109:135', 'walk')
+        self.assertEqual(e135.get('via'), [[414.0, 234.0], [361.0, 234.0], [361.0, 203.0]])
+        self.assertEqual(self._walk_polyline(e135), [(455.0, 229.0), (414.0, 234.0), (361.0, 234.0),
+                                                     (361.0, 203.0), (318.0, 203.0)])
+        self.assertEqual(e135.get('text'), None)
+        # 106: порог 223 [370,292], развилка [193,245], ветвь [370,245] → 223 и Д [420,245]; 223 — лист
+        self.assertEqual(self.all_nodes['p:106:223']['point'], [370, 292])
+        self.assertEqual(self.all_nodes['p:106:223'].get('access'), 'door')
+        self.assertEqual(self.nodes['j:106:links_dfork']['point'], [193, 245])
+        self.assertEqual(self.nodes['j:106:links_d223']['point'], [370, 245])
+        for a, b in (('j:106:links_dfork', 'j:106:links_d223'),
+                     ('j:106:links_d223', 'p:106:223'),
+                     ('j:106:links_d223', 's:106:D')):
+            self.assertEqual(self._single(a, b, 'walk').get('via', []), [], f'{a}↔{b}')
+        self.assertEqual(len([e for e in self.links['edges'] if 'p:106:223' in (e['a'], e['b'])]), 1,
+                         '223 — только ветвь-лист, не транзит')
+        # 104 не соединяется с 395.1/395.2 (нет двери)
+        touched = {x for e in self.links['edges'] for x in (e['a'], e['b'])}
+        self.assertTrue(touched.isdisjoint({'p:104:395.1', 'p:104:395.2'}))
+        for a, b in (('s:109:D', 'p:109:135'), ('p:109:135', 's:109:D'),
+                     ('j:106:links_dfork', 'p:106:223'), ('p:106:223', 'j:106:links_dfork'),
+                     ('j:106:links_dfork', 's:106:D'), ('s:106:D', 'p:106:223')):
+            self.assertIsNotNone(self.path(a, b), f'{a}→{b}')
+
+    def test_24_p12_104_block_337(self):
+        # пороги 337 и 337.x: 337.1 [455,377] и 337.4 [455,565] подтверждены Astra по рискам листа 104
+        for rid, pt in (('337', [397, 293]), ('337.1', [455, 377]), ('337.2', [338, 409]),
+                        ('337.3', [181, 293]), ('337.4', [455, 565])):
+            n = self.all_nodes[f'p:104:{rid}']
+            self.assertEqual(n['point'], pt, rid)
+            self.assertEqual(n.get('access'), 'door', rid)
+            self.assertTrue(n.get('center'), f'{rid}: center сохранён')
+        self.assertEqual(self.nodes['j:104:links_d']['point'], [397, 246])
+        self.assertEqual(self.nodes['j:104:links_337']['point'], [397, 360])
+        self.assertEqual(self.nodes['j:104:links_337_1']['point'], [468, 377])
+        self.assertEqual(self.nodes['j:104:links_337_4']['point'], [468, 565])
+        # Д [431,246] → j:links_d [397,246] → вход 337 [397,293] → ось внутри 337 [397,360]
+        self.assertEqual(self._single('s:104:D', 'j:104:links_d', 'walk').get('via', []), [])
+        self.assertEqual(self._single('j:104:links_d', 'p:104:337', 'walk').get('via', []), [])
+        self.assertEqual(self._single('j:104:links_d', 'j:104:links_337', 'walk').get('via', []), [])
+        # прямой внутренний ход 337 ↔ j:links_337: старт/финиш изнутри 337 не выходит к [397,246]
+        e337j = self._single('p:104:337', 'j:104:links_337', 'walk')
+        self.assertEqual(e337j.get('via', []), [])
+        self.assertEqual(self._walk_polyline(e337j), [(397.0, 293.0), (397.0, 360.0)])
+        # 337.1: [397,360] → дверь [455,377] → [468,377]; ветви-листья к 337.1
+        self.assertEqual(self._single('j:104:links_337', 'j:104:links_337_1', 'walk').get('via'),
+                         [[455.0, 377.0]])
+        self.assertEqual(self._single('j:104:links_337', 'p:104:337.1', 'walk').get('via', []), [])
+        self.assertEqual(self._single('j:104:links_337_1', 'p:104:337.1', 'walk').get('via', []), [])
+        self.assertEqual(self._single('j:104:links_337_1', 'j:104:links_337_4', 'walk').get('via', []), [])
+        # 337.2 [338,409] через [397,409]; 337.3 [181,293] через 337.2 горизонтально на y409 и по x181
+        self.assertEqual(self._single('j:104:links_337', 'p:104:337.2', 'walk').get('via'), [[397.0, 409.0]])
+        self.assertEqual(self._single('j:104:links_337', 'p:104:337.3', 'walk').get('via'),
+                         [[397.0, 409.0], [338.0, 409.0], [181.0, 409.0]])
+        # P1: прямой внутренний walk 337.2 ↔ 337.3 с via [181,409] — без возврата в 337
+        e23 = self._single('p:104:337.2', 'p:104:337.3', 'walk')
+        self.assertEqual(e23.get('via'), [[181.0, 409.0]])
+        self.assertEqual(self._walk_polyline(e23), [(338.0, 409.0), (181.0, 409.0), (181.0, 293.0)])
+        # 337.4: отдельные короткие ступени, вход со стороны 337.1 (не через 337, не коридор); text/back в обе стороны
+        e4 = self._single('j:104:links_337_4', 'p:104:337.4', 'walk')
+        self.assertEqual(e4.get('via', []), [])
+        self.assertEqual(e4['text'], 'Пройдите по коротким ступеням к аудитории 337.4.')
+        self.assertEqual(e4['back'], 'Пройдите по коротким ступеням от аудитории 337.4 к 337.1.')
+        self.assertNotIn('этаж', e4['text'] + e4['back'])
+        for other in ('p:104:337', 'p:104:337.2', 'p:104:337.3'):
+            self.assertEqual(self._edges_between('p:104:337.4', other), [], f'337.4↔{other} запрещено')
+        # инцидентность комнат блока 337 в links — только walk-листья (+ прямой 337.2↔337.3 как 320ю↔320.1ю)
+        for rid, deg in (('p:104:337', 2), ('p:104:337.1', 2), ('p:104:337.2', 2),
+                          ('p:104:337.3', 2), ('p:104:337.4', 1)):
+            inc = [e for e in self.links['edges'] if rid in (e['a'], e['b'])]
+            self.assertEqual(len(inc), deg, f'{rid}: {[e["a"] + "↔" + e["b"] for e in inc]}')
+            for e in inc:
+                self.assertEqual(e['kind'], 'walk', e)
+
+    def test_25_p12_south_stair_a_and_mezzanine(self):
+        # площадки/пороги: 119 [525,889], 118 [553,886], антресоль 124 [661,518]; 200аю [510,792], 100.1ю [390,1106],
+        # 101.а2ю [410,754]; центры и прежняя подпись комнат сохраняются
+        self.assertEqual(self.all_nodes['s:119:end']['point'], [525, 889])
+        self.assertEqual(self.all_nodes['s:118:end']['point'], [553, 886])
+        self.assertEqual((self.nodes['s:124:end']['kind'], self.nodes['s:124:end']['point']),
+                         ('stairs', [661, 518]))
+        for lid in ('s:119:end', 's:118:end'):
+            self.assertIn('А', self.all_nodes[lid]['label'], lid)
+        self.assertIn('антресол', self.nodes['s:124:end']['label'])
+        self.assertEqual(self.all_nodes['p:119:200аю']['point'], [510, 792])
+        self.assertEqual(self.all_nodes['p:119:200аю'].get('access'), 'door')
+        self.assertEqual(self.all_nodes['p:119:200аю']['center'], [510, 740])
+        self.assertEqual(self.all_nodes['p:118:100.1ю']['point'], [390, 1106])
+        self.assertEqual(self.all_nodes['p:118:100.1ю'].get('access'), 'door')
+        self.assertEqual(self.all_nodes['p:124:101.а2ю']['point'], [410, 754])
+        self.assertEqual(self.all_nodes['p:124:101.а2ю'].get('access'), 'door')
+        self.assertEqual(self.all_nodes['p:124:101.а2ю']['center'], [264, 500])
+        self.assertEqual(self.all_nodes['p:124:101.а2ю'].get('note', ''), '')
+        # 201вю не тронута (дверь уже с отводом), j:119:v1 [428,1100] на месте
+        self.assertEqual(self.all_nodes['p:119:201вю']['point'], [497, 1211])
+        self.assertEqual(self.all_nodes['j:119:v1']['point'], [428, 1100])
+        # 119: от площадки на запад через дверь [475,890], [405,894], порог [411,1014] → j:119:v1 [428,1100]
+        e119 = self._single('s:119:end', 'j:119:v1', 'walk')
+        self.assertEqual(e119.get('via'), [[475.0, 890.0], [405.0, 894.0], [411.0, 1014.0]])
+        self.assertEqual(self._walk_polyline(e119), [(525.0, 889.0), (475.0, 890.0), (405.0, 894.0),
+                                                      (411.0, 1014.0), (428.0, 1100.0)])
+        # 119: короткие ступени к 200аю через [513,824] — walk с text/back в обе стороны, без смены этажа
+        e200 = self._single('s:119:end', 'p:119:200аю', 'walk')
+        self.assertEqual(e200.get('via'), [[513.0, 824.0]])
+        self.assertEqual(e200['text'], 'Пройдите по коротким ступеням к аудитории 200аю.')
+        self.assertEqual(e200['back'], 'Пройдите по коротким ступеням от аудитории 200аю к лестнице А.')
+        self.assertIn('ступен', e200['text'] + e200['back'])
+        self.assertNotIn('этаж', e200['text'] + e200['back'])
+        # 118: вход [502,888] → [438,892] → короткие ступени [443,950],[448,1028] → развилка [454,1074];
+        # ниже ступеней открытый зал 100ю: j:118:v1 [531,1150] внутри, дверь 100.1ю [390,1106] от развилки
+        self.assertEqual(self.nodes['j:118:links_fork']['point'], [454, 1074])
+        e118 = self._single('s:118:end', 'j:118:links_fork', 'walk')
+        self.assertEqual(e118.get('via'), [[502.0, 888.0], [438.0, 892.0], [443.0, 950.0], [448.0, 1028.0]])
+        self.assertEqual(e118['text'], 'Пройдите по коротким ступеням к залу 100ю.')
+        self.assertEqual(e118['back'], 'Пройдите по коротким ступеням к лестнице А.')
+        self.assertEqual(self._single('j:118:links_fork', 'j:118:v1', 'walk').get('via', []), [])
+        self.assertEqual(self._single('j:118:links_fork', 'p:118:100.1ю', 'walk').get('via', []), [])
+        # 118 ↔ 124 ↔ 119: 124 — антресоль 1 этажа (не новый этаж), подписи в обе стороны, пометка о проверке по планам
+        self.assertFalse(any(n.get('sheet') == 124 and n['kind'] == 'room' for n in self.links['nodes']),
+                         'комнаты 101 на 124 не дублируются в links')
+        e8124 = self._single('s:118:end', 's:124:end', 'stairs')
+        self.assertEqual((e8124['text'], e8124['back']), (
+            'Поднимитесь по лестнице А с 1 этажа на антресоль 1 этажа.',
+            'Спуститесь по лестнице А с антресоли 1 этажа на 1 этаж к залу 100ю.'))
+        e1249 = self._single('s:124:end', 's:119:end', 'stairs')
+        self.assertEqual((e1249['text'], e1249['back']), (
+            'Поднимитесь по лестнице А с антресоли 1 этажа на 2 этаж к аудитории 201вю.',
+            'Спуститесь по лестнице А со 2 этажа на антресоль 1 этажа к аудитории 101.а2ю.'))
+        for e in (e8124, e1249):
+            self.assertEqual(e.get('via', []), [])
+            self.assertIn('антресол', e['text'])
+            self.assertNotIn('лист', (e['text'] + e['back'] + e.get('note', '')).lower())
+            self.assertIn('не проверялся', e.get('note', ''), 'честная пометка: по планам, доступ не проверялся')
+        # 124: собственный выход к 101.а2ю [410,754] по коридору и тамбуру
+        e124 = self._single('s:124:end', 'p:124:101.а2ю', 'walk')
+        self.assertEqual(e124.get('via'), [[598.0, 519.0], [521.0, 519.0], [526.0, 824.0],
+                                             [459.0, 824.0], [410.0, 824.0]])
+        self.assertEqual(self._walk_polyline(e124), [
+            (661.0, 518.0), (598.0, 519.0), (521.0, 519.0), (526.0, 824.0), (459.0, 824.0),
+            (410.0, 824.0), (410.0, 754.0)])
+        # 2→3: точные подписи (wings.md); 502ю/502аю не участвуют
+        e23 = self._single('s:119:end', 's:120:tip', 'stairs')
+        self.assertEqual((e23['text'], e23['back']), (
+            'По лестнице А у 201вю поднимитесь со 2 на 3 этаж',
+            'По лестнице А спуститесь с 3 на 2 этаж к 201вю'))
+        self.assertNotIn('502', e23['text'] + e23['back'] + e23.get('note', ''))
+        # старые трассы 119 мимо стены 201вю и 118 [620,970] сняты (test_03) и не вернулись
+        for bad_via in ([[575, 975], [440, 1020]], [[620, 970], [540, 1040]]):
+            self.assertEqual([e for e in self.links['edges'] if e.get('via') == bad_via], [])
+        # с s:118:end в links только две связи: вниз к развилке и антресольная лестница (не транзит в чужие крылья)
+        inc118 = sorted((e['kind'], e['a'], e['b']) for e in self.links['edges']
+                        if 's:118:end' in (e['a'], e['b']))
+        self.assertEqual(inc118, [
+            ('stairs', 's:118:end', 's:124:end'),
+            ('walk', 's:118:end', 'j:118:links_fork'),
+        ])
+        for rid in ('p:119:200аю', 'p:118:100.1ю', 'p:124:101.а2ю'):
+            inc = [e for e in self.links['edges'] if rid in (e['a'], e['b'])]
+            self.assertEqual(len(inc), 1, rid)
+            self.assertEqual(inc[0]['kind'], 'walk', rid)
+
+    def test_26_p12_south6_upper_landings_123(self):
+        # s:122:tip переехала с марша на площадку [539,490]; patch объединяет подпись и point; подход [482,490]
+        self.assertEqual(self.all_nodes['s:122:tip']['point'], [539, 490])
+        self.assertEqual(self.all_nodes['s:122:tip']['label'], 'Особая лестница к 501ю (у 501аю)')
+        e_tip_lobby = self._single('s:122:tip', 'j:122:lobby', 'walk')
+        self.assertEqual(e_tip_lobby.get('via'), [[482.0, 490.0]])
+        self.assertEqual(self._walk_polyline(e_tip_lobby), [(539.0, 490.0), (482.0, 490.0), (420.0, 520.0)])
+        # новые лестничные узлы 6 этажа: s:123:tip [704,546], s:123:corner [980,2967]
+        self.assertEqual((self.nodes['s:123:tip']['kind'], self.nodes['s:123:tip']['point']),
+                         ('stairs', [704, 546]))
+        self.assertEqual((self.nodes['s:123:corner']['kind'], self.nodes['s:123:corner']['point']),
+                         ('stairs', [980, 2967]))
+        self.assertIn('6 этаж', self.nodes['s:123:tip']['label'])
+        self.assertIn('6 этаж', self.nodes['s:123:corner']['label'])
+        self.assertNotEqual(self.nodes['s:123:tip']['label'], self.nodes['s:123:corner']['label'])
+        # 5↔6: А и Б, с этажами и номером; 502 не упоминается
+        eA = self._single('s:122:tip', 's:123:tip', 'stairs')
+        self.assertEqual((eA['text'], eA['back']), (
+            'Поднимитесь по лестнице А с 5 на 6 этаж к аудитории 600ю.',
+            'Спуститесь по лестнице А с 6 на 5 этаж к аудитории 501ю.'))
+        self.assertNotIn('502', eA['text'] + eA['back'])
+        self.assertIn('501', eA['text'] + eA['back'])
+        eB = self._single('s:122:corner', 's:123:corner', 'stairs')
+        self.assertEqual((eB['text'], eB['back']), (
+            'Поднимитесь по лестнице Б с 5 на 6 этаж к аудитории 606ю.',
+            'Спуститесь по лестнице Б с 6 на 5 этаж к аудитории 503аю.'))
+        self.assertNotIn('502', eB['text'] + eB['back'])
+        # верхние комнаты 123/124 — фактический источник upper.json, без дублей в links; пороги в point,
+        # access door, неактуальная пометка снята, прежние подпись и center сохранены
+        upper_by_id = {n['id']: n for n in (self.upper or {}).get('nodes', [])}
+        self.assertTrue(upper_by_id, 'нужен upper.json')
+        self.assertFalse(any(n.get('sheet') in (123, 124) and n['kind'] == 'room' for n in self.links['nodes']),
+                         'комнаты 123/124 не дублируются в links')
+        expect123 = {
+            '600ю': [634, 546], '600.1ю': [478, 688], '600.2ю': [545, 706], '600.3ю': [636, 682],
+            '600аю': [693, 436], '606ю': [916, 2967], '603ю': [755, 2659], '605ю': [846, 2654],
+            '604ю': [625, 2724], '615ю': [997, 3037],
+        }
+        for name, pt in expect123.items():
+            rid = f'p:123:{name}'
+            self.assertIn(rid, upper_by_id, f'{rid}: источник upper.json')
+            self.assertFalse(any(x['id'] == rid for x in self.links['nodes']), f'{rid}: узел не дублируется')
+            n = self.all_nodes[rid]
+            self.assertEqual(n['point'], pt, rid)
+            self.assertEqual(n.get('access'), 'door', rid)
+            self.assertEqual(n.get('note', ''), '', f'{rid}: неактуальная пометка снята')
+            self.assertEqual(n.get('center'), upper_by_id[rid]['center'], f'{rid}: center прежний')
+            self.assertEqual(n.get('label'), upper_by_id[rid]['label'], f'{rid}: подпись прежняя')
+        # 123: раздельные блоки 6 этажа — никаких рёбер links между верхом А (600*) и верхом Б (606/603/604/605/615);
+        # с 619ю и прочими маркерами 123 связей нет
+        topA = {'s:123:tip', 'j:123:links_tipf', 'j:123:links_600a', 'j:123:links_600b',
+                'p:123:600ю', 'p:123:600.1ю', 'p:123:600.2ю', 'p:123:600.3ю', 'p:123:600аю'}
+        topB = {'s:123:corner', 'j:123:links_606f', 'j:123:links_606s', 'j:123:links_606m',
+                'j:123:links_606n', 'p:123:606ю', 'p:123:603ю', 'p:123:605ю', 'p:123:604ю', 'p:123:615ю'}
+        touched123 = set()
+        for e in self.links['edges']:
+            ends = {e['a'], e['b']}
+            self.assertFalse(ends & topA and ends & topB, f'блоки 6 этажа смешаны: {e}')
+            self.assertNotIn('p:123:619ю', ends, '619ю не соединяется с верхом')
+            if any(self.all_nodes[x]['sheet'] == 123 for x in ends):
+                touched123 |= {x for x in ends if self.all_nodes[x]['sheet'] == 123}
+        self.assertEqual(touched123, topA | topB, 'на 123 используются только узлы верхов А и Б')
+        # с s:123:tip / s:123:corner — только ожидаемые рёбра (без вертикалей 123↔123 и без перескоков)
+        e123 = [e for e in self.links['edges'] if {'s:123:tip', 's:123:corner'} & {e['a'], e['b']}]
+        self.assertEqual(sorted((e['kind'], e['a'], e['b']) for e in e123), [
+            ('stairs', 's:122:corner', 's:123:corner'),
+            ('stairs', 's:122:tip', 's:123:tip'),
+            ('walk', 's:123:corner', 'j:123:links_606f'),
+            ('walk', 's:123:corner', 'p:123:615ю'),
+            ('walk', 's:123:tip', 'j:123:links_tipf'),
+            ('walk', 's:123:tip', 'p:123:600аю'),
+        ])
+        # верх А: дверная отметка 600ю [634,546], развилка площадки [670,546], ось 600ю x=541 от y546 до y686
+        self.assertEqual(self.nodes['j:123:links_tipf']['point'], [670, 546])
+        self.assertEqual(self.nodes['j:123:links_600a']['point'], [541, 546])
+        self.assertEqual(self.nodes['j:123:links_600b']['point'], [541, 686])
+        for a, b in (('s:123:tip', 'j:123:links_tipf'), ('j:123:links_tipf', 'p:123:600ю'),
+                     ('j:123:links_tipf', 'j:123:links_600a'), ('p:123:600ю', 'j:123:links_600a'),
+                     ('s:123:tip', 'p:123:600аю'), ('j:123:links_600a', 'j:123:links_600b')):
+            self.assertEqual(self._single(a, b, 'walk').get('via', []), [], f'{a}↔{b}')
+        self.assertEqual(self._walk_polyline(self._single('j:123:links_tipf', 'j:123:links_600a', 'walk')),
+                         [(670.0, 546.0), (541.0, 546.0)])
+        for rid in ('p:123:600.1ю', 'p:123:600.2ю', 'p:123:600.3ю'):
+            self.assertEqual(self._single('j:123:links_600b', rid, 'walk').get('via', []), [], rid)
+        # 600аю — только от площадки s:123:tip (не через 600ю); 600ю — лист с двумя walk (развилка и прямая ось)
+        self.assertEqual(sorted(e['a'] if e['b'] == 'p:123:600аю' else e['b'] for e in self.links['edges']
+                                if 'p:123:600аю' in (e['a'], e['b'])), ['s:123:tip'])
+        self.assertEqual(sorted((e['b'] if e['a'] == 'p:123:600ю' else e['a'])
+                                 for e in self.links['edges'] if 'p:123:600ю' in (e['a'], e['b'])),
+                         ['j:123:links_600a', 'j:123:links_tipf'])
+        # верх Б: развилка [940,2967], ось 606ю x=815 от y2967 до y2710 через [815,2855]; 606ю [916,2967]
+        self.assertEqual(self.nodes['j:123:links_606f']['point'], [940, 2967])
+        self.assertEqual(self.nodes['j:123:links_606s']['point'], [815, 2967])
+        self.assertEqual(self.nodes['j:123:links_606m']['point'], [815, 2855])
+        self.assertEqual(self.nodes['j:123:links_606n']['point'], [815, 2710])
+        for a, b in (('s:123:corner', 'j:123:links_606f'), ('j:123:links_606f', 'p:123:606ю'),
+                     ('j:123:links_606f', 'j:123:links_606s'), ('p:123:606ю', 'j:123:links_606s'),
+                     ('j:123:links_606s', 'j:123:links_606m'), ('j:123:links_606m', 'j:123:links_606n'),
+                     ('j:123:links_606n', 'p:123:603ю'), ('j:123:links_606n', 'p:123:605ю'),
+                     ('s:123:corner', 'p:123:615ю')):
+            self.assertEqual(self._single(a, b, 'walk').get('via', []), [], f'{a}↔{b}')
+        self.assertEqual(self._walk_polyline(self._single('j:123:links_606s', 'j:123:links_606m', 'walk')),
+                         [(815.0, 2967.0), (815.0, 2855.0)])
+        self.assertEqual(self._walk_polyline(self._single('j:123:links_606m', 'j:123:links_606n', 'walk')),
+                         [(815.0, 2855.0), (815.0, 2710.0)])
+        # 604ю: [815,2855] → [687,2855] → короткие ступени по x687 до [687,2724] → дверь [625,2724];
+        # walk с text/back о ступенях в обоих направлениях, без смены этажа
+        e604 = self._single('j:123:links_606m', 'p:123:604ю', 'walk')
+        self.assertEqual(e604.get('via'), [[687.0, 2855.0], [687.0, 2724.0]])
+        self.assertEqual(self._walk_polyline(e604), [(815.0, 2855.0), (687.0, 2855.0), (687.0, 2724.0),
+                                                      (625.0, 2724.0)])
+        self.assertEqual(e604['text'], 'Пройдите по коротким ступеням к аудитории 604ю.')
+        self.assertEqual(e604['back'], 'Пройдите по коротким ступеням от аудитории 604ю к 606ю.')
+        self.assertIn('ступен', e604['text'] + e604['back'])
+        self.assertNotIn('этаж', e604['text'] + e604['back'])
+        # 615ю — только walk от площадки corner (не через 606ю)
+        self.assertEqual([(e['kind'], e['a'], e['b']) for e in self.links['edges']
+                          if 'p:123:615ю' in (e['a'], e['b'])], [('walk', 's:123:corner', 'p:123:615ю')])
+        # 606ю — лист с двумя walk (развилка площадки + прямая ось), не транзит
+        self.assertEqual(sorted((e['b'] if e['a'] == 'p:123:606ю' else e['a'])
+                                 for e in self.links['edges'] if 'p:123:606ю' in (e['a'], e['b'])),
+                         ['j:123:links_606f', 'j:123:links_606s'])
+        # все walk листа 123: только внутри листа, без дублей пар и нулевых отрезков
+        seen = set()
+        for e in self.links['edges']:
+            if e['kind'] != 'walk':
+                continue
+            sa = self.all_nodes[e['a']]['sheet']; sb = self.all_nodes[e['b']]['sheet']
+            if sa != 123 and sb != 123:
+                continue
+            self.assertEqual((sa, sb), (123, 123), e)
+            key = frozenset((e['a'], e['b']))
+            self.assertNotIn(key, seen, f'дубль walk 123 {e["a"]}↔{e["b"]}')
+            seen.add(key)
+
+    def test_27_p12_route_controls_graph(self):
+        gapless = {'walk', 'seam', 'stairs', 'lift', 'exit', 'guide'}
+        # западный участок 119↔120 и антресоль/118/337/6 этаж: пути без gap в обе стороны
+        for a, b in (
+            ('p:119:201вю', 'p:120:301ю'), ('p:120:301ю', 'p:119:201вю'),
+            ('p:119:201вю', 'p:120:300ю'), ('p:120:300ю', 'p:119:201вю'),
+            ('p:119:202ю', 'p:120:300ю'), ('p:120:300ю', 'p:119:202ю'),
+            ('p:119:201вю', 'p:119:200аю'), ('p:119:200аю', 'p:119:201вю'),
+            ('p:119:201вю', 'p:118:100.1ю'), ('p:118:100.1ю', 'p:119:201вю'),
+            ('p:119:201вю', 'p:124:101.а2ю'), ('p:124:101.а2ю', 'p:119:201вю'),
+            ('p:106:223', 'p:104:337'), ('p:104:337', 'p:106:223'),
+            ('p:109:135', 'p:104:337'), ('p:104:337', 'p:109:135'),
+            ('p:104:337', 'p:104:337.1'), ('p:104:337', 'p:104:337.2'),
+            ('p:104:337', 'p:104:337.3'), ('p:104:337', 'p:104:337.4'),
+            ('p:104:337.2', 'p:104:337.3'), ('p:104:337.3', 'p:104:337.2'),
+            ('p:104:337.1', 'p:104:337.4'), ('p:104:337.4', 'p:104:337.1'),
+            ('p:122:501ю', 'p:123:600ю'), ('p:123:600ю', 'p:122:501ю'),
+            ('p:122:501ю', 'p:123:600.2ю'), ('p:123:600.2ю', 'p:122:501ю'),
+            ('p:122:511ю', 'p:123:606ю'), ('p:123:606ю', 'p:122:511ю'),
+            ('p:122:511ю', 'p:123:615ю'), ('p:123:615ю', 'p:122:511ю'),
+            ('p:123:606ю', 'p:123:604ю'), ('p:123:604ю', 'p:123:606ю'),
+            ('p:123:606ю', 'p:123:605ю'), ('p:123:605ю', 'p:123:606ю'),
+            ('p:123:615ю', 'p:123:604ю'), ('p:123:604ю', 'p:123:615ю'),
+            ('p:123:600ю', 'p:123:606ю'), ('p:123:606ю', 'p:123:600ю'),
+        ):
+            p = self.path(a, b, kinds=gapless)
+            self.assertIsNotNone(p, f'нет пути без gap {a}→{b}')
+            self.assertFalse(any(e['kind'] == 'gap' for _, _, e in p), f'gap в {a}→{b}')
+        # без лишней смены этажа: 201вю↔202ю — только walk/seam; 223↔219 и 223↔225 — от 223 до шва 106
+        # (j:106:links_palN) только walk без лестниц (дальше общий переход 9102; полный JS-маршрут — wings-routes)
+        for a, b in (('p:119:201вю', 'p:119:202ю'), ('p:119:202ю', 'p:119:201вю')):
+            p = self.path(a, b, kinds={'walk', 'seam'})
+            self.assertIsNotNone(p, f'{a}→{b}: нужен путь без смены этажа')
+        for target in ('j:106:links_palN', 'j:106:links_dfork'):
+            p = self.path('p:106:223', target, kinds={'walk', 'seam'})
+            self.assertIsNotNone(p, f'p:106:223→{target}: нужен walk без смены этажа')
+            self.assertTrue(all(e['kind'] == 'walk' for _, _, e in p))
+        # со сменой этажа: 223↔337 и 135↔337 — только через лестницу Д
+        for a, b in (('p:106:223', 'p:104:337'), ('p:104:337', 'p:106:223'),
+                     ('p:109:135', 'p:104:337'), ('p:104:337', 'p:109:135')):
+            p = self.path(a, b, kinds=gapless)
+            self.assertIsNotNone(p)
+            self.assertTrue(any(e['kind'] == 'stairs' for _, _, e in p), f'{a}↔{b}: нужна смена этажа')
+        # 118↔119 — только через антресоль 1 этажа (124): две stairs-связи 118↔124↔119
+        p = self.path('p:118:100.1ю', 'p:119:201вю', kinds={'walk', 'seam', 'stairs'})
+        self.assertIsNotNone(p)
+        st = [frozenset((e['a'], e['b'])) for _, _, e in p if e['kind'] == 'stairs']
+        self.assertEqual(st, [frozenset(('s:118:end', 's:124:end')), frozenset(('s:124:end', 's:119:end'))])
+        # 600ю↔606ю на 6 этаже только walk нельзя; с выходом с этажа (stairs) — можно и без gap
+        self.assertIsNone(self.path('p:123:600ю', 'p:123:606ю', kinds={'walk'}))
+        p = self.path('p:123:600ю', 'p:123:606ю', kinds=gapless)
+        self.assertIsNotNone(p)
+        self.assertTrue(any(e['kind'] == 'stairs' for _, _, e in p))
+        self.assertFalse(any(e['kind'] == 'gap' for _, _, e in p))
+        # 501ю↔502ю не смешиваются: из лобби/501/особой лестницы только walk к 501-кластеру (без 502/502аю/h1t)
+        p = self.path('j:122:lobby', 'p:122:502ю', kinds={'walk'})
+        self.assertIsNone(p)
+        # все walk links: только внутри листа; без нулевых отрезков
+        for e in self.links['edges']:
+            if e['kind'] == 'walk':
+                self.assertEqual(self.all_nodes[e['a']]['sheet'], self.all_nodes[e['b']]['sheet'], e)
+        self._assert_no_zero_segments()
+
+
+    def test_28_iu3_stair_v_texts_and_label(self):
+        # ИУ3 (iu3.md + уточнение Astra по кадру 4 этажа): лестница В явно называется на обоих рёбрах
+        # 3↔4↔5. На 3↔4 — только «по лестнице В» без номеров 5 этажа (511ю/522ю находятся наверху;
+        # первое ребро серии s:120:bar↔s:121:se видно при сжатии 3→4→5). На 4↔5 — «к 511ю и 522ю»
+        # вверх и «к 415ю и 417ю» вниз. Подпись 4 этажа — «у 415ю и 417ю»; 5 этаж («у 511ю и 522ю») — extra.
+        e34 = self._single('s:120:bar', 's:121:se', 'stairs')
+        self.assertEqual(e34['text'], 'Поднимитесь по лестнице В с 3 на 4 этаж.')
+        self.assertEqual(e34['back'], 'Спуститесь по лестнице В с 4 на 3 этаж.')
+        for key in ('text', 'back'):
+            self.assertIn('по лестнице В', e34[key])
+            for forbidden in ('511ю', '522ю', '415ю', '417ю', '507аю', '502'):
+                self.assertNotIn(forbidden, e34[key], f's:120:bar↔s:121:se.{key}: лишний номер {forbidden}')
+        e45 = self._single('s:121:se', 's:122:bar', 'stairs')
+        self.assertEqual(e45['text'], 'Поднимитесь по лестнице В с 4 на 5 этаж к 511ю и 522ю.')
+        self.assertEqual(e45['back'], 'Спуститесь по лестнице В с 5 на 4 этаж к 415ю и 417ю.')
+        self.assertIn('511ю', e45['text'])
+        self.assertIn('522ю', e45['text'])
+        self.assertIn('415ю', e45['back'])
+        self.assertIn('417ю', e45['back'])
+        for key in ('text', 'back', 'note'):
+            self.assertNotIn('507аю', e45.get(key, ''), f's:121:se↔s:122:bar.{key}: старый ориентир у 507аю убран')
+            self.assertNotIn('502', e45.get(key, ''), f's:121:se↔s:122:bar.{key}: 502ю не смешивается')
+        edges = [e34, e45]
+        for a, b, fa, fb, e in (('s:120:bar', 's:121:se', 3, 4, e34), ('s:121:se', 's:122:bar', 4, 5, e45)):
+            self.assertEqual(e.get('via', []), [])
+            self.assertEqual(FLOOR[int(a.split(':')[1])], fa, (a, b))
+            self.assertEqual(FLOOR[int(b.split(':')[1])], fb, (a, b))
+            # этажи в тексте/обратном тексте согласованы с листами (нужно и для сжатия, и для аудита)
+            self.assertIn(f'с {fa} на {fb} этаж', e['text'], (a, b))
+            self.assertIn(f'с {fb} на {fa} этаж', e['back'], (a, b))
+        # одинаковый ключ серии «лестница В» на обоих рёбрах — сжатие 3→4→5 остаётся возможным;
+        # первое ребро серии не содержит номеров 5 этажа, поэтому сжатая подпись 3→5 корректна.
+        import re
+        letter_re = re.compile(r'[Лл]естниц[а-яё]*\s+([А-ЯЁA-Z])(?=$|[\s(,.)])')
+        for e in edges:
+            for key in ('text', 'back'):
+                m = letter_re.search(e[key])
+                self.assertIsNotNone(m, f'{e["a"]}↔{e["b"]}.{key}: нет буквы лестницы')
+                self.assertEqual(m.group(1), 'В', f'{e["a"]}↔{e["b"]}.{key}: буква лестницы')
+        # подписи всех трёх площадок серии В называют лестницу В (s:121:se — патч links, s:122:bar — extra)
+        for nid in ('s:120:bar', 's:121:se', 's:122:bar'):
+            self.assertIn('Лестница В', self.all_nodes[nid]['label'], f'{nid}: подпись без «Лестница В»')
+        # links патчит только s:121:se (4 этаж, у 415ю и 417ю); s:122:bar — зона extra (не патчится links)
+        self.assertEqual([p for p in self.links['patches'] if p['id'] == 's:121:se'],
+                         [{'id': 's:121:se', 'label': 'Лестница В у 415ю и 417ю (4 этаж)'}])
+        self.assertEqual(self.all_nodes['s:121:se']['label'], 'Лестница В у 415ю и 417ю (4 этаж)')
+        self.assertNotIn('511', self.all_nodes['s:121:se']['label'], '4 этаж: без номеров 5 этажа')
+        self.assertNotIn('522', self.all_nodes['s:121:se']['label'], '4 этаж: без номеров 5 этажа')
+        self.assertEqual(self.all_nodes['s:121:se']['point'], [2260.0, 2493.0],
+                         's:121:se: геометрия площадки не менялась (только подпись)')
+        self.assertEqual(self.all_nodes['s:122:bar']['label'], 'Лестница В у 511ю и 522ю (5 этаж)',
+                         's:122:bar: подпись приходит из extra')
+        self.assertFalse(any(p['id'] == 's:122:bar' for p in self.links['patches']),
+                         's:122:bar патчит extra, не links')
+        self.assertIsNone(self.nodes.get('s:121:se'), 'узел s:121:se не дублируется в links')
+        self.assertIsNone(self.nodes.get('s:122:bar'), 'узел s:122:bar не дублируется в links')
+        # состав links не изменился топологически: те же 86 узлов / 200 рёбер / 11 removeEdges
+        self.assertEqual((len(self.links['nodes']), len(self.links['edges']), len(self.links['removeEdges'])),
+                         (86, 200, 11))
+        # тексты прежней 2↔3 (s:119:bar↔s:120:bar) не тронуты этой правкой (ориентир у 225аю)
+        e23 = self._single('s:119:bar', 's:120:bar', 'stairs')
+        self.assertEqual(e23['text'], 'Поднимитесь по лестнице нижней галереи у 225аю со 2 на 3 этаж.')
+        self.assertEqual(e23['back'], 'Спуститесь по лестнице нижней галереи у 225аю с 3 на 2 этаж.')
 
 
 if __name__ == '__main__':

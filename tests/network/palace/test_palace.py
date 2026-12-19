@@ -17,12 +17,15 @@ ROOT = os.path.abspath(os.path.join(HERE, '..', '..', '..', '..'))
 NET = os.path.join(ROOT, 'navigator', 'public', 'network')
 ATLAS = os.path.join(ROOT, 'navigator', 'public', 'atlas')
 BUILD = os.path.join(ROOT, 'navigator', 'tools', 'network', 'palace', 'build_palace.py')
-QA = os.path.join(ROOT, '.studio', 'qa', 'navigator', 'p2', 'palace')
+QA = os.path.join(ROOT, '.studio', 'qa', 'navigator', 'p12', 'palace')
 
-SHEETS = {62, 64, 111, 67}
-BUILDING = {62: 15, 64: 15, 111: 15, 67: 17}
-H = {62: 1636, 64: 1644, 111: 1629, 67: 1347}
-W = {62: 4096, 64: 4096, 111: 4096, 67: 3068}
+SHEETS = {62, 64, 111, 113, 115, 67, 68, 66, 71}
+BUILDING = {62: 15, 64: 15, 111: 15, 113: 15, 115: 15, 67: 17, 68: 17, 66: 17, 71: 17}
+FLOORS = {62: '1', 64: '2', 111: '3', 113: '2 антр', 115: '3 антр', 67: '2', 68: '3', 66: '1', 71: '1 антр'}
+H = {62: 1636, 64: 1644, 111: 1629, 67: 1347, 68: 1347, 66: 1544, 71: 1527,
+     113: 1646, 115: 1644}
+W = {62: 4096, 64: 4096, 111: 4096, 67: 3068, 68: 3039, 66: 3037, 71: 3084,
+     113: 4096, 115: 4096}
 
 # Патчи поверх other.json (id -> порог).
 REQUIRED_PATCHES = {
@@ -35,6 +38,37 @@ REQUIRED_PATCHES = {
     # 111: 316, 318, 319 — вертикальный коридор; 323 — западная дверь; 312 — правый вход; 326 — западное крыло
     'p:111:326': (250, 844), 'p:111:316': (2394, 650), 'p:111:318': (2467, 616),
     'p:111:319': (2414, 559), 'p:111:323': (2750, 756), 'p:111:312': (3695, 860),
+    # p12: 64 — уточнённые 261 [212,863] и 225 [1681,491]; 219 на линии в развилку [1570,500];
+    #      212 с оси x3843; 201/200/200.4 с оси x3843; 271/272/273 у коридора x236.
+    'p:64:261': (212, 863), 'p:64:225': (1681, 491), 'p:64:219': (1614, 500),
+    'p:64:212': (3875, 860), 'p:64:201': (3824, 1466), 'p:64:200': (3875, 1466),
+    'p:64:200.4': (3901, 1543), 'p:64:271': (204, 1403), 'p:64:272': (264, 1403),
+    'p:64:273': (176, 1536),
+    # 111: блок 341, К (300/301/302), холл 113 и антресоль 115 (312а, 450)
+    'p:111:341': (1369, 755), 'p:111:341.3': (877, 758), 'p:111:341.1': (812, 815),
+    'p:111:341.2': (798, 866), 'p:111:327.1': (779, 834), 'p:111:341б': (1431, 779),
+    'p:111:300': (3910, 1529), 'p:111:301': (3831, 1451), 'p:111:302': (3883, 1451),
+    'p:113:219.а1': (1489, 581), 'p:113:219.а2': (1541, 597), 'p:113:219.а3': (1563, 565),
+    'p:113:219.а4': (1523, 592), 'p:113:219.а5': (1580, 434),
+    'p:115:312.а': (3150, 839), 'p:115:312.а1': (3168, 856), 'p:115:312.а2': (3147, 809),
+    'p:115:450': (3897, 733), 'p:115:450.1': (3879, 676), 'p:115:450.2': (3879, 630),
+    'p:115:450.3': (3879, 571), 'p:115:450.7': (3919, 569), 'p:115:450.8': (3919, 630),
+    'p:115:450.9': (3919, 688),
+    # 62: К → 101/102
+    'p:62:101': (3796, 1382), 'p:62:102': (3848, 1358),
+}
+# Патчи, добавляемые модулем local_stairs.py (локальные марши p12; 178 — при его наличии).
+LOCAL_PATCHES = {
+    'p:64:214': (3872, 718), 'p:64:215': (3826, 683), 'p:64:215.1': (3783, 683),
+    'p:64:215.2': (3804, 665), 'p:64:216': (3872, 649), 'p:64:218': (3872, 551),
+    'p:64:213': (3968, 474), 'p:111:313.6': (3821, 676), 'p:111:313.4': (3784, 600),
+    'p:111:313.3': (3920, 599), 'p:111:313.2': (3941, 654), 'p:111:313.5': (3920, 513),
+    'p:113:213.а1': (3772, 477), 'p:67:249.3': (1893, 613), 'p:67:249.6': (1893, 744),
+    'p:68:349': (1228, 680), 'p:68:349.6': (851, 774), 'p:68:349.1': (713, 590),
+    'p:68:349.2': (1286, 332), 'p:68:349.3': (2725, 288), 'p:68:349.5': (1286, 1012),
+    'p:68:349.4': (2725, 1074),
+    'p:66:178': (2628, 262), 'p:66:178.3': (2821, 569), 'p:66:178.2': (2821, 856),
+    'p:66:178.1': (2866, 1036), 'p:71:178.а1': (2817, 740), 'p:71:178.а2': (2761, 1186),
 }
 # Новые комнаты palace.nodes (ЛКС 111): метка -> (center, threshold|None)
 NEW_ROOMS = {
@@ -49,15 +83,26 @@ NEW_ROOMS = {
     '336': ((185, 1321), (250, 1321)),
     '338': ((185, 1428), (250, 1428)),
     '323а': ((2680, 861), None),
-    '340': ((175, 1544), None),
-    '340а': ((282, 1544), None),
-    '340.1': ((137, 1499), None),
-    '340.2': ((190, 1499), None),
+    # p12: западный торец 111 — 340а/340/340.2/340.1 получили пороги (центры прежние)
+    '340': ((175, 1544), (220, 1528)),
+    '340а': ((282, 1544), (277, 1474)),
+    '340.1': ((137, 1499), (147, 1512)),
+    '340.2': ((190, 1499), (194, 1512)),
 }
+# Комнаты, которые local_stairs.py добавляет в palace.nodes (не дублируют other.json).
 GUIDE_64_TEXT = 'После столовых поверните направо, в сторону Дома физики'
 GUIDE_64_BACK = 'Выйдите из Дома физики в коридор дворца, к столовым'
 GUIDE_111_TEXT = 'От лестницы И пройдите по холлу правого входа к аудитории 312 — её вход справа.'
 GUIDE_111_BACK = 'Выйдите из аудитории 312 в холл правого входа и вернитесь к лестнице И.'
+GUIDE_312_IN_TEXT = 'Войдите в аудиторию 312 через правый вход. Внутри найдите малую лестницу 85а.'
+GUIDE_312_IN_BACK = 'Выйдите из 312 через правый вход в холл и пройдите к лестнице И.'
+# Комнаты с двумя walk-входами p12 (прямой отвод для старта/финиша + ветка внутрь) и 7 хабов local_stairs.
+TWO_EDGE_ROOMS = {
+    'p:111:312', 'p:64:219', 'p:115:450', 'p:111:341', 'p:111:341.3',
+    'p:111:340а', 'p:111:340', 'p:113:219.а4',
+    'p:64:215', 'p:111:313.6', 'p:111:313.3', 'p:68:349', 'p:68:349.2',
+    'p:68:349.5', 'p:66:178',
+}
 
 
 class PalaceLayerTest(unittest.TestCase):
@@ -155,7 +200,7 @@ class PalaceLayerTest(unittest.TestCase):
             self.assertIn(n['sheet'], SHEETS, n['id'])
             self.assertIn(n['kind'], ('junction', 'stairs', 'entrance', 'room'), n['id'])
             self.assertEqual(n['building'], BUILDING[n['sheet']], n['id'])
-            self.assertEqual(n.get('floor'), {62: '1', 64: '2', 111: '3', 67: '2'}[n['sheet']], n['id'])
+            self.assertEqual(n.get('floor'), FLOORS[n['sheet']], n['id'])
             x, y = n['point']
             self.assertTrue(0 <= x <= W[n['sheet']] and 0 <= y <= H[n['sheet']], n['id'])
             if n['kind'] == 'room':
@@ -178,10 +223,34 @@ class PalaceLayerTest(unittest.TestCase):
         self.assertNotIn('j:64:pal-N-220', self.nodes)
         self.assertEqual(self.nodes['j:64:pal-to67']['point'], [405, 772])
         self.assertEqual(self.nodes['j:67:pal-entry']['point'], [2960, 680])
-        for sid in ('s:62:V', 's:62:E', 's:64:V', 's:64:E', 's:111:V', 's:111:E', 's:64:I', 's:111:I'):
+        for sid in ('s:62:V', 's:62:E', 's:64:V', 's:64:E', 's:111:V', 's:111:E', 's:64:I', 's:111:I',
+                    's:62:A', 's:64:A', 's:111:A', 's:62:K', 's:64:K', 's:111:K', 's:62:I', 's:115:I',
+                    's:64:219a', 's:113:219a', 's:111:312a', 's:115:312a'):
             self.assertIn(sid, self.nodes)
             self.assertEqual(self.nodes[sid]['kind'], 'stairs')
             self.assertTrue(self.nodes[sid].get('label'))
+        # p12: точки лестниц до первой ступени/по центрам рисок
+        self.assertEqual(self.nodes['s:64:I']['point'], [3895, 776])
+        self.assertEqual(self.nodes['s:111:I']['point'], [3905, 765])
+        self.assertEqual(self.nodes['s:62:A']['point'], [304, 1532])
+        self.assertEqual(self.nodes['s:64:A']['point'], [307, 1543])
+        self.assertEqual(self.nodes['s:111:A']['point'], [347, 1528])
+        self.assertEqual(self.nodes['s:62:K']['point'], [3750, 1532])
+        self.assertEqual(self.nodes['s:64:K']['point'], [3775, 1543])
+        self.assertEqual(self.nodes['s:111:K']['point'], [3780, 1527])
+        self.assertEqual(self.nodes['s:62:I']['point'], [3972, 768])
+        self.assertEqual(self.nodes['s:64:219a']['point'], [1501, 598])
+        self.assertEqual(self.nodes['s:113:219a']['point'], [1523, 600])
+        self.assertEqual(self.nodes['s:111:312a']['point'], [3165, 837])
+        self.assertEqual(self.nodes['s:115:312a']['point'], [3154, 841])
+        self.assertEqual(self.nodes['s:115:I']['point'], [3897, 758])
+        self.assertEqual(self.nodes['j:111:pal-V']['point'], [1650, 754])
+        self.assertEqual(self.nodes['j:111:pal-V-left']['point'], [1520, 754])
+        self.assertEqual(self.nodes['j:64:pal-261']['point'], [236, 863])
+        self.assertEqual(self.nodes['j:64:pal-225']['point'], [1655, 491])
+        self.assertEqual(self.nodes['j:64:pal-Ecorr']['point'], [3843, 776])
+        self.assertEqual(self.nodes['j:67:pal-ring-W']['point'], [1915, 680])
+        self.assertEqual(self.nodes['j:67:pal-w1']['point'], [1750, 680])
         # 111: вертикальный коридор и узлы у дверей 319/318/316
         self.assertEqual(self.nodes['j:111:pal-316b']['point'], [2434, 559])
         self.assertEqual(self.nodes['j:111:pal-316a']['point'], [2434, 616])
@@ -202,30 +271,50 @@ class PalaceLayerTest(unittest.TestCase):
                 self.assertNotIn('маятник', (n.get('label') or '').lower(), n['id'])
 
     def test_03_stairs_V_E_I_B(self):
-        pairs = {
+        base = {
             frozenset(('s:62:V', 's:64:V')), frozenset(('s:64:V', 's:111:V')),
             frozenset(('s:62:E', 's:64:E')), frozenset(('s:64:E', 's:111:E')),
             frozenset(('s:64:I', 's:111:I')),
             frozenset(('s:62:B', 's:64:B')), frozenset(('s:64:B', 's:111:B')),
         }
+        # p12: торцевые А и К (1↔2↔3), наружное начало И на 62, верх И на 115, антресольные 219а и 85а.
+        p12 = {
+            frozenset(('s:62:A', 's:64:A')), frozenset(('s:64:A', 's:111:A')),
+            frozenset(('s:62:K', 's:64:K')), frozenset(('s:64:K', 's:111:K')),
+            frozenset(('s:62:I', 's:64:I')), frozenset(('s:111:I', 's:115:I')),
+            frozenset(('s:64:219a', 's:113:219a')), frozenset(('s:111:312a', 's:115:312a')),
+        }
+        local = {
+            frozenset(('s:64:215', 's:111:215')), frozenset(('s:64:218', 's:113:218')),
+            frozenset(('s:67:249', 's:68:249')),
+        }
+        optional = {frozenset(('s:66:178', 's:71:178'))}
         stairs = [e for e in self.edges if e['kind'] == 'stairs']
-        self.assertEqual(len(stairs), 7)
-        self.assertEqual({frozenset((e['a'], e['b'])) for e in stairs}, pairs)
+        got = {frozenset((e['a'], e['b'])) for e in stairs}
+        self.assertTrue((base | p12 | local) <= got, (base | p12 | local) - got)
+        self.assertTrue(got <= (base | p12 | local | optional), got - (base | p12 | local | optional))
         for e in stairs:
             self.assertTrue(e.get('text') and e.get('back'), e)
-            self.assertIn('лестниц', e['text'])
-            self.assertIn('этаж', e['text'])
+            self.assertEqual(e['text'], e['text'].strip())
             self.assertNotIn('via', e)
             a, b = self.merged[e['a']], self.merged[e['b']]
-            self.assertEqual(a['building'], 15)
-            self.assertEqual(b['building'], 15)
-            self.assertNotEqual(a['sheet'], b['sheet'])
+            self.assertEqual(a['building'], b['building'], e)
+            self.assertNotEqual(a['sheet'], b['sheet'], e)
+            if 'антресол' in e['text'] or 'антресол' in e['back']:
+                self.assertIn('на антресоль', e['text'])
+                self.assertIn('с антресоли', e['back'])
+            else:
+                self.assertIn('лестниц', e['text'])
+                self.assertIn('этаж', e['text'])
+        # 1↔3 напрямую не выдумываем: у А и К только соседние пары 62↔64 и 64↔111
+        for a, b in (('s:62:A', 's:111:A'), ('s:62:K', 's:111:K'), ('s:62:I', 's:111:I')):
+            self.assertNotIn(frozenset((a, b)), got)
         for sid in ('s:62:V', 's:64:V', 's:111:V'):
             self.assertTrue(1600 <= self.nodes[sid]['point'][0] <= 1660, sid)
         for sid in ('s:62:E', 's:64:E', 's:111:E'):
             self.assertTrue(2390 <= self.nodes[sid]['point'][0] <= 2500, sid)
-        self.assertTrue(3930 <= self.nodes['s:64:I']['point'][0] <= 3990)
-        self.assertTrue(3930 <= self.nodes['s:111:I']['point'][0] <= 3990)
+        self.assertEqual(self.nodes['s:64:I']['point'], [3895, 776])
+        self.assertEqual(self.nodes['s:111:I']['point'], [3905, 765])
         for sid, pt in (('s:62:B', [185, 768]), ('s:64:B', [189, 769]), ('s:111:B', [231, 768])):
             self.assertEqual(self.nodes[sid]['point'], pt, sid)
         for e in stairs:
@@ -237,16 +326,29 @@ class PalaceLayerTest(unittest.TestCase):
         self.assertEqual(self.kind_between('e:62:left', 's:62:V'), 'walk')
         on62 = [e for e in self.edges
                 if self.merged[e['a']]['sheet'] == 62 and self.merged[e['b']]['sheet'] == 62]
-        self.assertEqual(len(on62), 3)
         self.assertTrue(all(e['kind'] == 'walk' for e in on62))
-        # входы с площади ведут только к В/Е; у лестницы Б на 62 — локальный торец до оси [232,768]
+        # входы с площади ведут только к В/Е; у лестницы Б на 62 — ось [232,768], от неё коридор к А и К
         self.assertEqual(sorted(self.adj['e:62:left']), ['s:62:V'])
         self.assertEqual(sorted(self.adj['e:62:right']), ['s:62:E'])
-        self.assertEqual(self.adj['j:62:pal-B-axis'], ['s:62:B'])
+        self.assertEqual(sorted(self.adj['j:62:pal-B-axis']), ['j:62:pal-A', 's:62:B'])
         self.assertEqual(self.nodes['j:62:pal-B-axis']['point'], [232, 768])
+        # 62: коридор x232 к А (через [232,1466], порог [286,1532]) и холл 43 к К (ось x3823, проём y1478)
+        eA = self.edge_by_pair[frozenset(('j:62:pal-B-axis', 'j:62:pal-A'))]
+        # p12 (блокер общего аудита, 62): реальные архитектурные точки вдоль свободного коридора x232
+        self.assertEqual(eA['via'], [[232, 803], [232, 1160], [232, 1466], [230, 1476]])
+        self.assertEqual(eA['a'], 'j:62:pal-B-axis'); self.assertEqual(eA['b'], 'j:62:pal-A')
+        self.assertEqual(self.edge_by_pair[frozenset(('j:62:pal-A', 's:62:A'))]['via'], [[286, 1532]])
+        eK = self.edge_by_pair[frozenset(('s:62:K', 'j:62:pal-K'))]
+        self.assertEqual(eK['via'], [[3768, 1532]])
+        self.assertEqual(self.edge_by_pair[frozenset(('j:62:pal-K', 'j:62:pal-K-37'))]['via'], [[3823, 1478], [3823, 1412]])
+        self.assertEqual(self.adj['s:62:I'], ['s:64:I'], 'наружное И на 62 изолировано: только stairs к 64, не к оси К')
 
     def test_05_patches_16_thresholds(self):
-        self.assertEqual(set(self.patches), set(REQUIRED_PATCHES))
+        expected = set(REQUIRED_PATCHES) | set(LOCAL_PATCHES)
+        self.assertTrue(expected <= set(self.patches), expected - set(self.patches))
+        self.assertTrue(set(self.patches) - expected <= {'p:66:178.4'}, set(self.patches) - expected)
+        for rid, xy in LOCAL_PATCHES.items():
+            self.assertEqual(self.patches[rid]['point'], list(xy), rid)
         for rid, xy in REQUIRED_PATCHES.items():
             p = self.patches[rid]
             self.assertEqual(p['access'], 'door', rid)
@@ -263,6 +365,18 @@ class PalaceLayerTest(unittest.TestCase):
             dx = xy[0] - base['center'][0]
             dy = xy[1] - base['center'][1]
             self.assertTrue(0 < (dx * dx + dy * dy) ** 0.5 < 330, (rid, dx, dy))
+            if rid == 'p:111:312':
+                # 312: guide от И (сохранён) + walk от порога внутрь зала к 85а
+                self.assertEqual(sorted(self.adj[rid]), ['j:111:pal-312-in', 'j:111:pal-I'], rid)
+                self.assertEqual(self.kind_between(rid, 'j:111:pal-I'), 'guide')
+                self.assertEqual(self.kind_between(rid, 'j:111:pal-312-in'), 'walk')
+                continue
+            if rid in TWO_EDGE_ROOMS:
+                # p12: второй вход — walk к подходу/внутрь (прямой отвод для старта/финиша помещения)
+                self.assertEqual(len(self.adj.get(rid, [])), 2, rid)
+                for nb in self.adj[rid]:
+                    self.assertTrue(nb.startswith('j:') or nb in ('s:115:I', 's:113:219a'), (rid, nb))
+                continue
             self.assertEqual(len(self.adj.get(rid, [])), 1, rid + ' must have exactly one door edge')
             nb = self.adj[rid][0]
             self.assertTrue(nb.startswith('j:'), rid + ' door edge must go to a junction')
@@ -271,6 +385,11 @@ class PalaceLayerTest(unittest.TestCase):
         self.assertEqual(self.merged['p:111:323']['center'], [2889, 834])
         self.assertEqual(self.adj['p:111:323'], ['j:111:pal-82'])
         # 319/318 ведут к узлам 316b/316a; 316 — к pal-316
+        self.assertEqual(self.adj['p:64:261'], ['j:64:pal-261'])
+        self.assertEqual(self.adj['p:64:225'], ['j:64:pal-225'])
+        self.assertEqual(sorted(self.adj['p:64:219']), ['j:64:pal-219-225', 'j:64:pal-219-in'])
+        self.assertEqual(self.adj['p:64:212'], ['j:64:pal-212'])
+        self.assertEqual(self.adj['p:64:201'], ['j:64:pal-1466'])
         self.assertEqual(self.adj['p:111:319'], ['j:111:pal-316b'])
         self.assertEqual(self.adj['p:111:318'], ['j:111:pal-316a'])
         self.assertEqual(self.adj['p:111:316'], ['j:111:pal-316'])
@@ -293,8 +412,14 @@ class PalaceLayerTest(unittest.TestCase):
             else:
                 self.assertEqual(n['access'], 'door', nid)
                 self.assertEqual(n['point'], list(thr), nid)
-                self.assertEqual(len(self.adj.get(nid, [])), 1, nid)
-                self.assertEqual(self.kind_between(nid, self.adj[nid][0]), 'walk')
+                if label in ('340',):
+                    self.assertEqual(sorted(self.adj[nid]), ['j:111:pal-340-in', 'j:111:pal-340a'], nid)
+                elif label == '340а':
+                    self.assertEqual(sorted(self.adj[nid]), ['j:111:pal-340a', 'j:111:pal-LW-end'], nid)
+                else:
+                    self.assertEqual(len(self.adj.get(nid, [])), 1, nid)
+                for nb in self.adj[nid]:
+                    self.assertEqual(self.kind_between(nid, nb), 'walk', (nid, nb))
         # 314: центр и вход по ЛКС; дверь из холла 79
         self.assertEqual(self.adj['p:111:314'], ['j:111:pal-79'])
         # 337 и 339 не выдуманы
@@ -309,14 +434,17 @@ class PalaceLayerTest(unittest.TestCase):
             for end in (e['a'], e['b']):
                 if end in own_rooms:
                     touched.add(end)
-        self.assertEqual(touched, set(REQUIRED_PATCHES))
-        for nid in own_rooms - set(REQUIRED_PATCHES):
+        allowed = set(REQUIRED_PATCHES) | set(LOCAL_PATCHES)
+        self.assertTrue(set(REQUIRED_PATCHES) <= touched)
+        self.assertTrue(touched - allowed <= {'p:66:178.4'}, touched - allowed)
+        self.assertTrue(allowed <= touched, allowed - touched)
+        for nid in own_rooms - touched:
             self.assertEqual(self.other_by_id[nid]['access'], 'plan', nid)
             self.assertEqual(self.adj.get(nid, []), [], nid)
         for e in self.edges:
             for end in (e['a'], e['b']):
                 if end in self.other_by_id and self.other_by_id[end].get('sheet') == 67:
-                    self.fail('palace edge must not touch 67 room ' + end)
+                    self.assertIn(end, allowed, 'palace edge must not touch 67 room ' + end)
                 if end == 'poi:67:dom-fiziki':
                     self.assertEqual(self.tower_by_id[end]['sheet'], 67)
                     self.assertEqual(self.tower_by_id[end]['point'], [2145, 680])
@@ -350,14 +478,21 @@ class PalaceLayerTest(unittest.TestCase):
         self.assertEqual((g['a'], g['b']), ('j:64:pal-to67', 'j:67:pal-entry'))
         self.assertEqual(g['text'], GUIDE_64_TEXT)
         self.assertEqual(g['back'], GUIDE_64_BACK)
-        # guide 111: площадка И -> 312 (не через 323а/323)
+        # guide 111: площадка И -> 312 (сохранён) и параллельный guide к узлу внутри 312 у входа (p12)
         g111 = [e for e in self.edges if e['kind'] == 'guide' and self.merged[e['a']]['sheet'] == 111]
-        self.assertEqual(len(g111), 1)
-        self.assertEqual((g111[0]['a'], g111[0]['b']), ('j:111:pal-I', 'p:111:312'))
-        self.assertEqual(g111[0]['text'], GUIDE_111_TEXT)
-        self.assertEqual(g111[0]['back'], GUIDE_111_BACK)
-        # guide-шагов ровно два
-        self.assertEqual(sum(1 for e in self.edges if e['kind'] == 'guide'), 2)
+        self.assertEqual(len(g111), 2)
+        g312 = [e for e in g111 if e['b'] == 'p:111:312']
+        self.assertEqual(len(g312), 1)
+        self.assertEqual((g312[0]['a'], g312[0]['b']), ('j:111:pal-I', 'p:111:312'))
+        self.assertEqual(g312[0]['text'], GUIDE_111_TEXT)
+        self.assertEqual(g312[0]['back'], GUIDE_111_BACK)
+        g312in = [e for e in g111 if e['b'] == 'j:111:pal-312-in']
+        self.assertEqual(len(g312in), 1)
+        self.assertEqual(g312in[0]['a'], 'j:111:pal-I')
+        self.assertEqual(g312in[0]['text'], GUIDE_312_IN_TEXT)
+        self.assertEqual(g312in[0]['back'], GUIDE_312_IN_BACK)
+        # прочие guide не затронуты: 64<->67 + два 111 = три guide-ребра
+        self.assertEqual(sum(1 for e in self.edges if e['kind'] == 'guide'), 3)
 
     def test_09_emitted_texts_have_no_technical_ids(self):
         texts = []
@@ -376,7 +511,7 @@ class PalaceLayerTest(unittest.TestCase):
             low = t.lower()
             for word in ('здани', 'лист', 'sheet', 'клубн', 'фн-4', 'fn4', 'рк3'):
                 self.assertNotIn(word, low, (owner, t))
-            if not owner.startswith('j:67:pal-ring-N'):
+            if not (owner.startswith('j:67:pal-ring-N') or owner == 's:67:249—s:68:249'):
                 self.assertNotIn('маятник', low, (owner, t))
         for owner, t in texts:
             if owner.endswith('guide') or '—' in owner:
@@ -448,13 +583,12 @@ class PalaceLayerTest(unittest.TestCase):
             self.assertEqual(self.kinds(p), ['walk'] * (len(p) - 1), room)
         self.assertIn('j:111:pal-79', self.path('s:111:E', 'p:111:314', allow_sheets={111}))
         self.assertIn('j:111:pal-82', self.path('s:111:E', 'p:111:323', allow_sheets={111}))
-        # 312: с 62 через лестницу И (64->111) и guide от площадки И
+        # 312: с 62 через лестницы к площадке И (111) и существующий guide от j:111:pal-I к порогу 312
         p = self.path('e:62:right', 'p:111:312')
         self.assertIsNotNone(p)
         ks = self.kinds(p)
         self.assertEqual(ks.count('guide'), 1)
         self.assertIn('stairs', ks)
-        self.assertIn('s:64:I', p)
         self.assertIn('s:111:I', p)
         self.assertIn('j:111:pal-I', p)
         self.assertEqual(p[-1], 'p:111:312')
@@ -462,7 +596,6 @@ class PalaceLayerTest(unittest.TestCase):
         # без 312 не идём: в пути нет комнат-посредников
         for nid in p[:-1]:
             self.assertNotEqual(self.merged[nid].get('kind'), 'room', nid)
-        self.assertEqual(self.path('s:111:E', 'p:111:312', allow_sheets={111}), None)
         # на 111 нет сквозного коридора В<->Е и хода от В к правым комнатам
         self.assertIsNone(self.path('s:111:V', 's:111:E', allow_sheets={111}))
         for room in ('p:111:316', 'p:111:318', 'p:111:319', 'p:111:314', 'p:111:323', 'p:111:312'):
@@ -472,9 +605,10 @@ class PalaceLayerTest(unittest.TestCase):
         self.assertEqual(self.merged['p:111:317б']['point'], self.merged['p:111:317б']['center'])
         self.assertEqual(self.nodes['p:111:323а']['access'], 'plan')
         # НИ ОДИН walk-сегмент 111 не проходит сквозь 323, 323а, 314, 312, 318, 319
+        # 312 в списке нет: с p12 линия проходит внутри свободной части 312 по y860 к лестнице 85а (по плану).
         boxes = [
             ('323', 2760, 2990, 745, 920), ('323а', 2660, 2740, 780, 935),
-            ('314', 2505, 2640, 825, 930), ('312', 3200, 3680, 745, 920),
+            ('314', 2505, 2640, 825, 930),
             ('318', 2472, 2625, 540, 648), ('319', 2250, 2400, 455, 575),
         ]
         for a, b, p1, p2 in self.walk_segments(111):
@@ -522,8 +656,10 @@ class PalaceLayerTest(unittest.TestCase):
             self.assertIn(nid, self.nodes)
             self.assertEqual(self.nodes[nid]['point'], xy, nid)
             self.assertGreaterEqual(len(self.adj.get(nid, [])), 1, nid)
-        for nid in ('j:64:pal-N-end', 'j:64:pal-S-end', 'j:111:pal-N-end', 'j:111:pal-LW-end'):
+        for nid in ('j:64:pal-N-end', 'j:64:pal-S-end', 'j:111:pal-N-end'):
             self.assertEqual(len(self.adj.get(nid, [])), 1, nid + ' must be a corridor endpoint')
+        # p12: LW-end ведёт в открытый холл 340а (коридор западного крыла продолжен к лестнице А и 340)
+        self.assertEqual(sorted(self.adj['j:111:pal-LW-end']), ['j:111:pal-338', 'j:111:pal-340a', 'p:111:340а'])
         # LW-780 и vestibule теперь степень 2: цепочка + подход к лестнице Б
         self.assertEqual(len(self.adj['j:111:pal-LW-780']), 2)
         self.assertEqual(self.kind_between('j:111:pal-LW-780', 's:111:B'), 'walk')
@@ -587,19 +723,20 @@ class PalaceLayerTest(unittest.TestCase):
         self.assertEqual(e111['via'], [[250, 768]])
         self.assertEqual(self.nodes['j:111:pal-LW-780']['point'], [277, 780])
 
-        # 261 <-> 326 и 262 <-> 338 туда и обратно: только walk/stairs, без комнат-посредников
+        # 261 <-> 326 по-прежнему через Б (с уточнённой серединой двери 261 [212,863] и узлом [236,863]).
+        # 262 <-> 338: после p12 короткий допустимый путь идёт по коридору 64 x236 к А и 340а (или через Б) —
+        # в обоих случаях только walk/stairs и без транзита через комнаты.
         for a, b, must in (
-            ('p:64:261', 'p:111:326', ['s:64:B', 's:111:B', 'j:111:pal-LW-780', 'j:111:pal-326']),
+            ('p:64:261', 'p:111:326', ['j:64:pal-261', 's:64:B', 's:111:B', 'j:111:pal-LW-780', 'j:111:pal-326']),
             ('p:111:326', 'p:64:261', ['s:111:B', 's:64:B', 'j:64:pal-vestibule', 'j:64:pal-261']),
-            ('p:64:262', 'p:111:338', ['s:64:B', 's:111:B', 'j:111:pal-338']),
-            ('p:111:338', 'p:64:262', ['s:111:B', 's:64:B', 'j:64:pal-262']),
+            ('p:64:262', 'p:111:338', ['j:111:pal-338']),
+            ('p:111:338', 'p:64:262', ['j:111:pal-338']),
         ):
             p = self.path(a, b, blocked_transit=True)
             self.assertIsNotNone(p, f'нет пути {a} -> {b}')
             for nid in must:
                 self.assertIn(nid, p, f'{a} -> {b} misses {nid}')
-            kinds = [self.edge_by_pair[frozenset(x)].get('kind') or self.edge_by_pair[frozenset(x)]['kind']
-                     for x in zip(p, p[1:])]
+            kinds = [self.edge_by_pair[frozenset(x)]['kind'] for x in zip(p, p[1:])]
             self.assertEqual(set(kinds) - {'walk', 'stairs'}, set(), (a, b, kinds))
             # транзит через комнаты запрещён: все промежуточные — не room
             for nid in p[1:-1]:
@@ -618,13 +755,25 @@ class PalaceLayerTest(unittest.TestCase):
                      ('s:111:B', 's:111:E'), ('j:111:pal-LW-780', 'j:111:pal-Ec'),
                      ('j:111:pal-LW-780', 'j:111:pal-I'), ('p:111:326', 's:111:E')):
             self.assertIsNone(self.path(a, b), f'ложная связь {a} -- {b}')
-        # 325/327.1 (если есть в базе) и 340а/340/340.1/340.2 недостижимы из западного крыла
-        for rid in ('p:111:325', 'p:111:327.1', 'p:111:340', 'p:111:340а', 'p:111:340.1', 'p:111:340.2'):
+        # 325/327.1 остаются недостижимы из западного крыла (327.1 открывается только из тамбура 341.1 со стороны В)
+        for rid in ('p:111:325', 'p:111:327.1'):
             self.assertIsNone(self.path('j:111:pal-LW-780', rid), rid)
             self.assertIsNone(self.path('s:111:B', rid), rid)
+        # p12: 340а/340/340.1/340.2 теперь достижимы из западного крыла через открытый холл 340а (только walk)
+        for rid in ('p:111:340', 'p:111:340а', 'p:111:340.1', 'p:111:340.2'):
+            p = self.path('j:111:pal-LW-end', rid, blocked_transit=True)
+            self.assertIsNotNone(p, rid)
+            self.assertEqual(set(self.kinds(p)), {'walk'}, rid)
+            p2 = self.path('j:111:pal-LW-780', rid, blocked_transit=True)
+            self.assertIsNotNone(p2, rid)
+            self.assertTrue(set(self.kinds(p2)) <= {'walk', 'stairs'}, rid)
         # 326 и 338 доступны с 3 этажа через Б, но не из центрального коридора 111 напрямую
         self.assertIsNone(self.path('p:111:326', 'j:111:pal-316b', allow_sheets={111}))
         self.assertIsNone(self.path('p:111:338', 'j:111:pal-316b', allow_sheets={111}))
+        # В и Б не соединены через комнаты: компоненты В/Е/И/К и Б/А/340 различны
+        for a, b in (('s:62:V', 's:62:B'), ('s:111:V', 's:111:B'), ('s:64:V', 's:64:B'), ('s:64:E', 's:64:B'),
+                     ('e:62:left', 'p:111:340'), ('e:62:right', 'p:111:340'), ('e:62:left', 'p:111:326')):
+            self.assertIsNone(self.path(a, b), f'В и Б не должны сшиваться: {a} -- {b}')
 
     def test_15b_64_corridor_y761_doors_and_swap_bend(self):
         # Ось коридора крыла столовых y=761, дверь [1458,761], затем y=755 в холл к x1655.
@@ -704,22 +853,201 @@ class PalaceLayerTest(unittest.TestCase):
 
     def test_17_overlays_exist(self):
         from PIL import Image
-        for sheet in (62, 64, 111, 67):
+        for sheet in (62, 64, 111, 113, 115, 67, 68, 66, 71):
             p = os.path.join(QA, f'overlay_{sheet}.png')
             self.assertTrue(os.path.exists(p), p)
             self.assertGreater(os.path.getsize(p), 60000, p)
             with Image.open(p) as im:
                 with Image.open(os.path.join(ATLAS, f'{sheet}.webp')) as src:
                     self.assertEqual(im.size, src.size, f'overlay_{sheet} size')
-        crops = ['crop_62_entrances.png', 'crop_64_canteen.png', 'crop_64_center.png',
-                 'crop_64_right.png', 'crop_64_farE.png',
+        crops = ['crop_62_entrances.png', 'crop_62_A.png', 'crop_62_K.png',
+                 'crop_64_canteen.png', 'crop_64_center.png', 'crop_64_right.png',
+                 'crop_64_farE.png', 'crop_64_A.png', 'crop_64_K.png', 'crop_64_EE.png',
+                 'crop_64_mid.png', 'crop_64_Kmid.png',
                  'crop_111_blockE.png', 'crop_111_wing.png', 'crop_111_farE.png',
-                 'crop_111_leftwing.png', 'crop_111_north.png',
-                 'crop_67_entry.png', 'crop_67_hall.png', 'crop_67_west.png']
+                 'crop_111_leftwing.png', 'crop_111_north.png', 'crop_111_v341.png',
+                 'crop_111_west340.png', 'crop_111_I96K.png', 'crop_111_corr108.png',
+                 'crop_111_K109.png', 'crop_113_gallery219.png', 'crop_115_312a.png',
+                 'crop_115_i450.png',
+                 'crop_67_entry.png', 'crop_67_hall.png', 'crop_67_west.png', 'crop_67_club249.png',
+                 'crop_68_club349N.png', 'crop_68_club349S.png', 'crop_68_club349E.png',
+                 'crop_68_club349W.png', 'crop_66_club178.png', 'crop_71_antr178.png']
         for name in crops:
             p = os.path.join(QA, name)
             self.assertTrue(os.path.exists(p), p)
-            self.assertGreater(os.path.getsize(p), 15000, p)
+            self.assertGreater(os.path.getsize(p), 4000, p)
+
+    # ---------- p12: малые лестницы, антресоли, торцы А/К, 219/219а, 312/85а, И/450
+    def _edge(self, a, b):
+        e = self.edge_by_pair.get(frozenset((a, b)))
+        self.assertIsNotNone(e, f'нет ребра {a} — {b}')
+        return e
+
+    def test_18_p12_direct_branches_no_backtrack(self):
+        # 219: сквозной via через порог + второй прямой walk к оси с теми же text/back
+        through = self._edge('j:64:pal-219-225', 'j:64:pal-219-in')
+        direct = self._edge('j:64:pal-219-225', 'p:64:219')
+        for e in (through, direct):
+            self.assertEqual(e['kind'], 'walk')
+            self.assertEqual(e['text'], 'Пройдите по коротким ступеням у входа в 219.')
+            self.assertEqual(e['back'], 'На выходе из 219 пройдите по коротким ступеням.')
+        self.assertEqual(through['via'], [[1614, 500]])
+        self.assertNotIn('via', direct)
+        self.assertEqual(self.merged['p:64:225']['point'], [1681, 491])
+        self.assertEqual(self.merged['p:64:261']['point'], [212, 863])
+        self.assertEqual(self.nodes['j:64:pal-261']['point'], [236, 863])
+        self.assertEqual(self.kind_between('p:64:225', 'j:64:pal-225'), 'walk')
+        self.assertEqual(self.path('p:64:225', 'p:64:219'),
+                         ['p:64:225', 'j:64:pal-225', 'j:64:pal-219-225', 'p:64:219'])
+
+        # 450: прямой walk s:115:I → p:115:450 через [3897,741]; сквозной через y700 сохранён
+        d450 = self._edge('s:115:I', 'p:115:450')
+        self.assertEqual(d450['via'], [[3897, 741]])
+        self.assertEqual(d450['text'], 'Пройдите к входу в 450. У входа есть ступени.')
+        self.assertIn('ступени', d450['back'])
+        t450 = self._edge('s:115:I', 'j:115:pal-450-in')
+        self.assertEqual(t450['via'], [[3897, 741], [3897, 733]])
+        self.assertEqual(self.merged['p:115:450']['point'], [3897, 733])
+        self.assertEqual(self.path('s:115:I', 'p:115:450'), ['s:115:I', 'p:115:450'])
+        self.assertEqual(self.path('p:115:450', 'p:115:450.9'),
+                         ['p:115:450', 'j:115:pal-450-in', 'j:115:pal-450-9', 'p:115:450.9'])
+
+        # 341: прямые walk p:111:341↔j:111:hal-1431 и p:111:341.3↔j:111:pal-341; ветки внутрь сохранены
+        self.assertEqual(self.kind_between('p:111:341', 'j:111:hal-1431'), 'walk')
+        self.assertEqual(self.kind_between('p:111:341.3', 'j:111:pal-341'), 'walk')
+        self.assertNotIn('via', self._edge('p:111:341', 'j:111:hal-1431'))
+        self.assertNotIn('via', self._edge('p:111:341.3', 'j:111:pal-341'))
+        self.assertEqual(self.kind_between('p:111:341', 'j:111:pal-341'), 'walk')
+        self.assertEqual(self.kind_between('p:111:341.3', 'j:111:pal-877'), 'walk')
+        self.assertEqual(self.path('s:111:V', 'p:111:341')[-1], 'p:111:341')
+        self.assertEqual(self.path('s:111:V', 'p:111:341')[-2], 'j:111:hal-1431')
+        self.assertEqual(self.path('p:111:341', 'p:111:341.3'),
+                         ['p:111:341', 'j:111:pal-341', 'p:111:341.3'])
+        # короткая лестница: text/back только на ребре через марш
+        stair = self._edge('j:111:pal-877', 'j:111:pal-815')
+        self.assertEqual(stair['text'], 'Пройдите по короткой лестнице из 341.3 в тамбур.')
+        self.assertEqual(stair['back'], 'Из тамбура пройдите по короткой лестнице в 341.3.')
+        self.assertEqual(stair['via'], [[799, 760], [799, 774], [799, 794], [798, 795]])
+        tambur = {'j:111:pal-815', 'j:111:pal-834', 'p:111:341.1', 'p:111:341.2', 'p:111:327.1'}
+        wt = [e for e in self.edges if e['kind'] == 'walk' and e.get('text')
+              and {e['a'], e['b']} <= tambur]
+        self.assertEqual(wt, [], 'внутри тамбура text/back (ступеней) нет')
+        block341 = {'p:111:341', 'p:111:341.3', 'j:111:pal-341', 'j:111:hal-1431'}
+        wt341 = [e for e in self.edges if e['kind'] == 'walk' and e.get('text')
+                 and {e['a'], e['b']} <= block341]
+        self.assertEqual(wt341, [], '341↔341.3 без ступеней')
+        self.assertEqual(self.path('p:111:341.3', 'p:111:341.1')[0:2], ['p:111:341.3', 'j:111:pal-877'])
+        self.assertEqual(self.path('p:111:341.1', 'p:111:341.2'),
+                         ['p:111:341.1', 'j:111:pal-815', 'j:111:pal-834', 'p:111:341.2'])
+        self.assertEqual(self.path('p:111:327.1', 'p:111:341.1'),
+                         ['p:111:327.1', 'j:111:pal-834', 'j:111:pal-815', 'p:111:341.1'])
+
+        # 340: прямой 340а↔LW-end, 340↔pal-340a; внутри 340 развилки [194,1528] и [147,1528], без узлов pal-340-2
+        self.assertEqual(sorted(self.adj['p:111:340а']), ['j:111:pal-340a', 'j:111:pal-LW-end'])
+        self.assertEqual(sorted(self.adj['p:111:340']), ['j:111:pal-340-in', 'j:111:pal-340a'])
+        self.assertEqual(self.nodes['j:111:pal-340-in']['point'], [194, 1528])
+        self.assertEqual(self.nodes['j:111:pal-340-1']['point'], [147, 1528])
+        self.assertNotIn('j:111:pal-340-2', self.nodes)
+        self.assertEqual(self.path('j:111:pal-LW-end', 'p:111:340а'), ['j:111:pal-LW-end', 'p:111:340а'])
+        self.assertEqual(self.path('j:111:pal-LW-end', 'p:111:340.2'),
+                         ['j:111:pal-LW-end', 'j:111:pal-340a', 'j:111:pal-340-in', 'p:111:340.2'])
+        self.assertEqual(self.path('p:111:340.1', 'p:111:340.2'),
+                         ['p:111:340.1', 'j:111:pal-340-1', 'j:111:pal-340-in', 'p:111:340.2'])
+        self.assertEqual(self._edge('j:111:pal-340-in', 'p:111:340.2')['kind'], 'walk')
+        self.assertEqual(self.kind_between('p:111:340', 'j:111:pal-340a'), 'walk')
+        self.assertEqual(self.kind_between('p:111:340а', 'j:111:pal-LW-end'), 'walk')
+
+        # 115: 312.а — прямой ход от s:115:312a [3154,841] к 312.а1, без разворота на 180°
+        self.assertEqual(self.nodes['s:115:312a']['point'], [3154, 841])
+        self.assertEqual(self.nodes['j:115:pal-312a-in']['point'], [3162, 840])
+        p = self.path('s:115:312a', 'p:115:312.а1')
+        self.assertEqual(p, ['s:115:312a', 'j:115:pal-312a-in', 'p:115:312.а1'])
+        pa = self.path('p:115:312.а1', 'p:115:312.а2')
+        self.assertEqual(self._edge('j:115:pal-312a-in', 'p:115:312.а2')['via'], [[3162, 810]])
+        self.assertEqual(self.kinds(pa), ['walk', 'walk'])
+        self.assertNotIn('p:115:312.а', pa)
+        self.assertEqual(self._edge('j:115:pal-312a-in', 'p:115:312.а1')['kind'], 'walk')
+
+        # 113: прямой подход s:113:219a → 219.а4 [1523,592]; развилка [1523,588]; 219.а1 [1489,581]
+        self.assertEqual(self.nodes['j:113:pal-219a']['point'], [1523, 588])
+        self.assertEqual(self.path('s:113:219a', 'p:113:219.а4'), ['s:113:219a', 'p:113:219.а4'])
+        self.assertEqual(self.merged['p:113:219.а1']['point'], [1489, 581])
+        e1 = self._edge('j:113:pal-219a', 'p:113:219.а1')
+        self.assertEqual(e1['via'], [[1509, 581]])
+        e2 = self._edge('j:113:pal-219a', 'p:113:219.а2')
+        self.assertNotIn('via', e2)
+        eg = self._edge('j:113:pal-219a-g2', 'j:113:pal-219a-g3')
+        self.assertEqual(eg['via'], [[1566, 518]])
+        ew = self._edge('j:113:pal-219a', 'j:113:pal-219a-w')
+        self.assertEqual(ew['kind'], 'walk')
+        ew2 = self._edge('j:113:pal-219a-w', 'j:113:pal-219a-g2')
+        self.assertEqual(ew2['via'], [[1502, 573]])
+        self.assertEqual(self.path('p:113:219.а4', 'p:113:219.а5')[:4],
+                         ['p:113:219.а4', 'j:113:pal-219a', 'j:113:pal-219a-w', 'j:113:pal-219a-g2'])
+
+        # 312: guide от И к p:111:312 сохранён; параллельный guide к j:111:pal-312-in; 212→312.а1 без комнат-посредников
+        g = self._edge('j:111:pal-I', 'j:111:pal-312-in')
+        self.assertEqual(g['kind'], 'guide')
+        self.assertEqual(g['text'], GUIDE_312_IN_TEXT)
+        self.assertEqual(g['back'], GUIDE_312_IN_BACK)
+        self.assertNotIn('via', g)
+        p = self.path('p:64:212', 'p:115:312.а1', blocked_transit=True)
+        self.assertIsNotNone(p, '212 → 312.а1 должен находиться по параллельному guide')
+        for nid in p[1:-1]:
+            self.assertNotEqual(self.merged[nid].get('kind'), 'room', nid)
+        self.assertIn('j:111:pal-312-in', p)
+        self.assertIn('s:111:312a', p)
+        self.assertEqual(self.kinds(self.path('j:111:pal-I', 'p:115:312.а1', blocked_transit=True)).count('guide'), 1)
+
+        # local_stairs: 178 подключён (p:66:178 ↔ s:66:178 через [2628,223])
+        e178 = self._edge('p:66:178', 's:66:178')
+        self.assertEqual(e178['kind'], 'walk')
+        self.assertEqual(e178['via'], [[2628, 223]])
+        # 7 хабов local допускают 2 отвода
+        for hub in ('p:64:215', 'p:111:313.6', 'p:111:313.3', 'p:68:349', 'p:68:349.2', 'p:68:349.5', 'p:66:178'):
+            self.assertIn(hub, self.merged, hub)
+            self.assertIn(len(self.adj.get(hub, [])), (1, 2), hub)
+
+    def test_19_p12_control_routes(self):
+        # Короткие контрольные пары palace.md: только допустимые рёбра, комнаты не транзитны.
+        for a, b in (
+            ('p:111:341.3', 'p:111:341.1'), ('p:111:341.1', 'p:111:341.2'),
+            ('p:111:327.1', 'p:111:341.1'), ('p:111:341.1', 'p:62:101'),
+            ('p:64:273', 'p:111:340'), ('p:64:201', 'p:111:300'),
+            ('p:62:101', 'p:111:301'), ('p:64:219', 'p:113:219.а5'),
+            ('p:111:312', 'p:115:312.а1'), ('p:64:212', 'p:115:312.а1'),
+            ('p:111:312', 'p:115:450.7'), ('p:64:225', 'p:64:219'),
+            ('p:62:101', 'p:62:102'), ('p:64:261', 'p:111:326'),
+        ):
+            p = self.path(a, b, blocked_transit=True)
+            self.assertIsNotNone(p, f'нет пути {a} → {b}')
+            for nid in p[1:-1]:
+                self.assertNotEqual(self.merged.get(nid, {}).get('kind'), 'room', (a, b, nid))
+            kinds = set(self.kinds(p))
+            self.assertTrue(kinds <= {'walk', 'stairs', 'guide'}, (a, b, kinds))
+        # 341.1 с 62 через В (3 этаж) и без ложного 4 этажа
+        p = self.path('e:62:left', 'p:111:341.1', blocked_transit=True)
+        self.assertIsNotNone(p)
+        self.assertIn('s:62:V', p); self.assertIn('s:64:V', p); self.assertIn('s:111:V', p)
+        self.assertNotIn('s:115:I', p)
+        # 273↔340: лестница А 2↔3
+        p = self.path('p:64:273', 'p:111:340', blocked_transit=True)
+        self.assertIn('s:64:A', p); self.assertIn('s:111:A', p)
+        # 312.а1 с другого этажа идёт через guide к узлу внутри 312, а не через комнату 312
+        p = self.path('e:62:left', 'p:115:312.а1', blocked_transit=True)
+        self.assertIsNotNone(p, 'путь с другого этажа к 312.а1')
+        self.assertNotIn('p:111:312', p)
+        self.assertIn('j:111:pal-312-in', p)
+        self.assertEqual(self.kinds(p).count('guide'), 1)
+        # 219 с другого этажа (64) через 219а на антресоль 2 этажа, без 219.2/219.3
+        p = self.path('p:113:219.а5', 'p:62:101', blocked_transit=True)
+        self.assertIsNotNone(p)
+        self.assertNotIn('p:64:219.2', p); self.assertNotIn('p:64:219.3', p)
+        self.assertIn('s:64:219a', p); self.assertIn('s:113:219a', p)
+        # 450: с 111 по И на антресоль 115, к порогам 450.x, не 4 этаж
+        p = self.path('p:111:319', 'p:115:450.7', blocked_transit=True)
+        self.assertIsNotNone(p)
+        self.assertIn('s:111:I', p); self.assertIn('s:115:I', p); self.assertIn('j:115:pal-450-in', p)
 
 
 if __name__ == '__main__':

@@ -2416,7 +2416,7 @@ test('DOM: склейка 9102 берёт производные plans/9102/{64,
   m.map.destroy();
 });
 
-test('DOM: 9102 — каждый .jmap-part (включая дворец 64 с clip) с mix-blend-mode:multiply внутри .jmap-parts; оверлей и другие сборки не затронуты', () => {
+test('DOM: 9101–9103 — растровые .jmap-part (включая дворец с clip) с multiply внутри .jmap-parts; 120, оверлей и 9104/9105 не затронуты', () => {
   const pub = path.join(root, 'public');
   const compRaw = JSON.parse(fs.readFileSync(path.join(pub, 'data', 'composites.json'), 'utf8'));
   const atlasReal = JSON.parse(fs.readFileSync(path.join(pub, 'atlas', 'index.json'), 'utf8'));
@@ -2442,6 +2442,51 @@ test('DOM: 9102 — каждый .jmap-part (включая дворец 64 с c
   const palace = parts.find((p) => p.getAttribute('data-level') === '64');
   assert.ok(palace && String(palace.getAttribute('clip-path')).startsWith('url(#'), 'wrapper дворца 64 с clip тоже multiply');
   assert.ok(palace.children.some((c) => c.tagName === 'image' && c.getAttribute('href') === 'plans/9102/64.webp'), 'дворец 64 — производная 9102');
+
+  // 9101: все пять растровых частей (включая дворец 62 с clip) — multiply, север 109 идёт до дворца.
+  m.map.show({ level: 9101, steps: [], activeStep: -1 });
+  const root9101 = rootOf(m.container);
+  const group9101 = byClass(root9101, 'jmap-parts')[0];
+  const parts9101 = byClass(root9101, 'jmap-part');
+  assert.deepEqual(parts9101.map((p) => p.getAttribute('data-level')), ['118', '75', '109', '62', '66'], '9101: порядок частей прежний');
+  for (const p of parts9101) {
+    assert.equal(p.getAttribute('style'), 'mix-blend-mode:multiply', `9101: часть ${p.getAttribute('data-level')} — multiply`);
+    assert.equal(p.parentNode, group9101, `9101: часть ${p.getAttribute('data-level')} внутри .jmap-parts`);
+    assert.ok(p.getAttribute('clip-path'), `9101: clip части ${p.getAttribute('data-level')} сохранён`);
+  }
+  const north9101 = parts9101.find((p) => p.getAttribute('data-level') === '109');
+  const palace9101 = parts9101.find((p) => p.getAttribute('data-level') === '62');
+  assert.ok(palace9101 && String(palace9101.getAttribute('clip-path')).startsWith('url(#'), '9101: дворец 62 с pclip тоже multiply');
+  assert.ok(north9101.children.some((c) => c.tagName === 'image' && c.getAttribute('href') === 'atlas/109.webp'), '9101: лист 109 присутствует в SVG');
+  assert.ok(palace9101.children.some((c) => c.tagName === 'image' && c.getAttribute('href') === 'atlas/62.webp'), '9101: лист 62 присутствует в SVG');
+  assert.ok(parts9101.indexOf(north9101) < parts9101.indexOf(palace9101), '9101: север 109 рисуется до белой бумаги дворца 62');
+
+  // 9103: растровые части (77, 104, 111, 68) — multiply; ручная схема 120 не тронута.
+  m.map.show({ level: 9103, steps: [], activeStep: -1 });
+  const root9103 = rootOf(m.container);
+  const group9103 = byClass(root9103, 'jmap-parts')[0];
+  const parts9103 = byClass(root9103, 'jmap-part');
+  assert.deepEqual(parts9103.map((p) => p.getAttribute('data-level')), ['120', '77', '104', '111', '68'], '9103: порядок частей прежний');
+  const south120 = parts9103.find((p) => p.getAttribute('data-level') === '120');
+  for (const p of parts9103) {
+    const lvl = p.getAttribute('data-level');
+    assert.equal(p.parentNode, group9103, `9103: часть ${lvl} внутри .jmap-parts`);
+    assert.ok(p.getAttribute('clip-path'), `9103: clip части ${lvl} сохранён`);
+    if (lvl === '120') {
+      assert.ok(!String(p.getAttribute('style') || '').includes('blend'), '9103: ручная схема 120 без multiply');
+      assert.match(String(p.getAttribute('clip-path')), /-clip-south\)$/);
+    } else {
+      assert.equal(p.getAttribute('style'), 'mix-blend-mode:multiply', `9103: растровая часть ${lvl} — multiply`);
+    }
+  }
+  assert.ok(south120.children.some((c) => c.tagName === 'image' && c.getAttribute('href') === 'plans/120.svg'), '9103: ручная схема 120 на месте');
+  const north9103 = parts9103.find((p) => p.getAttribute('data-level') === '104');
+  const palace9103 = parts9103.find((p) => p.getAttribute('data-level') === '111');
+  assert.ok(north9103.children.some((c) => c.tagName === 'image' && c.getAttribute('href') === 'atlas/104.webp'), '9103: лист 104 присутствует в SVG');
+  assert.ok(palace9103.children.some((c) => c.tagName === 'image' && c.getAttribute('href') === 'atlas/111.webp'), '9103: лист 111 присутствует в SVG');
+  assert.ok(palace9103 && String(palace9103.getAttribute('clip-path')).startsWith('url(#'), '9103: дворец 111 с pclip тоже multiply');
+  assert.ok(parts9103.indexOf(north9103) < parts9103.indexOf(palace9103), '9103: север 104 рисуется до белой бумаги дворца 111');
+
   // треки, стрелки, маркеры, подписи — вне .jmap-parts, без blend-режима
   for (const cls of ['jmap-paper', 'jmap-lines-active', 'jmap-lines-inactive', 'jmap-chevrons', 'jmap-markers', 'jmap-end-labels']) {
     for (const el of byClass(rootEl, cls)) {
@@ -2449,8 +2494,8 @@ test('DOM: 9102 — каждый .jmap-part (включая дворец 64 с c
       assert.notEqual(el.parentNode && el.parentNode.className && String(el.parentNode.className).includes('jmap-parts'), true, `${cls}: не внутри .jmap-parts`);
     }
   }
-  // другие сборки не изменены: ни один .jmap-part не получает mix-blend-mode
-  for (const other of [9101, 9103, 9104, 9105]) {
+  // 9104/9105 не изменены: ни один .jmap-part не получает mix-blend-mode
+  for (const other of [9104, 9105]) {
     m.map.show({ level: other, steps: [], activeStep: -1 });
     const r2 = rootOf(m.container);
     const ps = byClass(r2, 'jmap-part');

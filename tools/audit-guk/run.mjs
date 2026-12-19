@@ -5,6 +5,7 @@
 // Данные public/network и tools/network не изменяет.
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   DEFAULT_AUDIT_DIR,
   NAV_ROOT,
@@ -48,6 +49,14 @@ function assertOutputDirAllowed(dir) {
 
 function uniq(arr) {
   return [...new Set(arr)];
+}
+
+// Общее сообщение о несоседних подписях этажей atlas на вертикальных рёбрах (обычные разрывы).
+// Антресольные пары «этаж N ↔ антресоль N» (64/113, 111/115, 66/71, 118/124 и т.п.) сюда не попадают:
+// они проверяются отдельно (analysis.mjs → verticalMezzanineStairs), поэтому сообщение не упоминает
+// конкретные листы/номера высотки.
+export function floorLabelGapsSummary(floorLabelWarn) {
+  return `Несоседние подписи этажей atlas на вертикальных рёбрах (обычные разрывы, не антресольные пары «этаж N ↔ антресоль N»): ${floorLabelWarn.map((e) => `${e.a}—${e.b}`).join(', ')}.`;
 }
 
 function buildSummary({ model, inventory, edges, connectivity, matrix, matrixAnalysis, key, outDir }) {
@@ -308,7 +317,7 @@ function buildSummary({ model, inventory, edges, connectivity, matrix, matrixAna
   if (floorLabelWarn.length) {
     suspicious.push({
       code: 'vertical_floor_label_gaps',
-      summary: `Несоседние подписи этажей atlas на вертикальных рёбрах (лист 84 Высотки помечен -1, далее 11/12): ${floorLabelWarn.map((e) => `${e.a}—${e.b}`).join(', ')}.`,
+      summary: floorLabelGapsSummary(floorLabelWarn),
     });
   }
 
@@ -333,6 +342,7 @@ function buildSummary({ model, inventory, edges, connectivity, matrix, matrixAna
       byKind: edges.summary.byKind,
       seamMaxGap: edges.summary.seamMaxGap,
       verticalTextStats: edges.summary.verticalTextStats,
+      mezzanineStairs: edges.summary.verticalMezzanineStairs,
     },
     connectivity: {
       doors: connectivity.doors.summary.endpoints,
@@ -534,6 +544,8 @@ function buildReportMd({ summary, inventory, edges, connectivity, matrix, matrix
   L.push(`- Листы ГУК (atlas, корпуса 15/17/19/21/22): **${kc.sheets.total}** (с узлами ${kc.sheets.withNodes}, пустые [${kc.sheets.empty.join(', ')}], антресольные [${inventory.totals.altSheets.join(', ')}]).`);
   L.push(`- Узлы ГУК в инвентаре: **${inventory.totals.gukNodes}**; проверено стыков-узлов: ${edges.summary.nodesChecked}, ошибок узлов: ${edges.summary.nodeErrors}.`);
   L.push(`- Рёбра (хотя бы один конец — лист ГУК): **${edges.summary.edgesChecked}**; ok ${edges.summary.edgesOk}, warn ${edges.summary.edgesWarn}, error ${edges.summary.edgesError}; по kinds: ${Object.entries(edges.summary.byKind).map(([k, v]) => `${k} ${v.total}`).join(', ')}.`);
+  const vm = edges.summary.verticalMezzanineStairs;
+  L.push(`- Антресольные лестницы «этаж N ↔ антресоль этого же N» (stairs, один корпус, разные листы, ровно один alt): проверено **${vm.total}**, валидных ${vm.valid}, повреждённых подписей ${vm.invalid}${vm.total ? `: ${vm.edges.map((x) => `${x.a}↔${x.b} (${x.valid ? 'ok' : 'повреждено'}: ${x.textExpected} / ${x.backExpected})`).join('; ')}` : ''}.`);
   L.push(`- Связность всех пар (двери+лестницы): узлов ${ds.summary.endpoints}, пар **${ds.stats.totalPairs}**; connectedNoGap ${ds.stats.connectedNoGapPairs}, gapOnly ${ds.stats.gapOnlyPairs}, disconnected ${ds.stats.disconnectedPairs}.`);
   L.push(`- Связность всех пар (двери+лестницы+лифты): узлов ${connectivity.all.summary.endpoints}, пар **${connectivity.all.stats.totalPairs}**; noGap ${connectivity.all.stats.connectedNoGapPairs}, gapOnly ${connectivity.all.stats.gapOnlyPairs}, disconnected ${connectivity.all.stats.disconnectedPairs}.`);
   L.push(`- Матрица planJourney: маршрутов **${kc.matrix.totalRoutes}**; ok ${kc.matrix.ok}, partial ${kc.matrix.partial}, none ${kc.matrix.none}, same ${kc.matrix.same}; аудит геометрии ok ${kc.matrix.auditOk}, ошибок ${kc.matrix.auditErrors} (маршрутов с ошибками ${kc.matrix.routesWithErrors}).`);
@@ -692,4 +704,8 @@ function main() {
   console.log(`Отчёты: ${path.relative(PROJECT_ROOT, args.outDir)}/ (${files.map((f) => path.basename(f)).join(', ')})`);
 }
 
-main();
+const selfPath = fileURLToPath(import.meta.url);
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
+const isDirectRun = !!invokedPath && (invokedPath === selfPath
+  || (fs.existsSync(invokedPath) && fs.realpathSync(invokedPath) === fs.realpathSync(selfPath)));
+if (isDirectRun) main();

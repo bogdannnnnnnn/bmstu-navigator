@@ -28,6 +28,8 @@ TOWER = os.path.join(NET, 'tower.json')
 ATLAS = os.path.join(ROOT, 'navigator', 'public', 'atlas')
 
 SHEETS = (106, 104, 119, 122)
+# Новые room-узлы extra (только лист 122: 522ю, 506ю, 518ю — проходные-назначения).
+OWN_ROOM_NODES = {'p:122:522ю', 'p:122:506ю', 'p:122:518ю'}
 
 NODES = []
 EDGES = []
@@ -201,8 +203,10 @@ walk('p:119:227ю', j119_227, [])
 # ---------------------------------------------------------------------------
 # 122 · 5 этаж южного крыла (building 22)
 # ---------------------------------------------------------------------------
-# s:122:corner -> main corridor 506ю (stair block bottom open into corridor)
-walk('s:122:corner', 'j:122:c1a', [[720, 2740], [735, 2860], [745, 2935], [700, 2955]])
+# s:122:corner -> западная дверь [702,2808] -> j:122:h1b [600,2845];
+# далее уже есть ход tower через вторую дверь в j:122:c1a. Старый срез угла
+# сквозь южную стену к j:122:c1a убран.
+walk('s:122:corner', 'j:122:h1b', [[745, 2808], [702, 2808], [600, 2808]])
 
 # 506ю <-> 522ю: только через дверную отметку перегородки x1859 в [1859,2969];
 # прежнее прямое ребро tower (via 1800,2945) снимается через removeEdges.
@@ -218,7 +222,7 @@ walk(j122_fork, 'p:122:511ю', [])
 walk(j122_fork, j122_hall, [[2400, 2803]])
 walk(j122_hall, 'j:122:c2c', [])
 PATCHES += [
-    {'id': 's:122:bar', 'point': [2270, 2700]},
+    {'id': 's:122:bar', 'point': [2270, 2700], 'label': 'Лестница В у 511ю и 522ю (5 этаж)'},
     {'id': 'p:122:511ю', 'access': 'door', 'point': [2400, 2603]},
 ]
 # 513ю: ложный проход через 520ю (ex-f513 -> ex-t513) снят; без других подтверждений — честный gap.
@@ -245,16 +249,24 @@ walk('p:122:515ю', j122_515, [[3235, 1558]])
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import north5  # noqa: E402
+import south5  # noqa: E402
 
 N5 = north5.build_north5()
 NODES += N5['nodes']
 EDGES += N5['edges']
 PATCHES += N5['patches']
+
+# ---------------------------------------------------------------------------
+# 122 · south5 module (кафедра ИУ3 522ю, 506ю, 518ю, двери 507/503/504/508/510/512/514/516/520)
+# ---------------------------------------------------------------------------
+S5 = south5.build_south5()
+NODES += S5['nodes']
+EDGES += S5['edges']
+PATCHES += S5['patches']
 REMOVE = N5['removeEdges'] + [
-    ['j:122:c1d', 'j:122:c2a'],
     ['j:106:lowA', 'j:106:lowB'],
     ['j:106:lowC', 'j:106:lowD'],
-]
+] + S5['removeEdges']
 
 DOC = {'nodes': NODES, 'edges': EDGES, 'patches': PATCHES, 'removeEdges': REMOVE}
 
@@ -278,16 +290,37 @@ def validate(doc):
     assert len(own) == len(doc['nodes']), 'duplicate node ids'
     assert not (own & tids), 'own ids collide with tower'
     for n in doc['nodes']:
-        ok_prefix = (n['id'].startswith(f'j:{n["sheet"]}:ex-') or n['id'].startswith('j:102:n5-')
-                     or n['id'] == 's:119:bar')
-        assert ok_prefix, n['id']
         w, h = sizes[n['sheet']]
         x, y = n['point']
         assert n['sheet'] in (SHEETS + (102,)) and 0 <= x <= w and 0 <= y <= h, n
+        if n['id'] in OWN_ROOM_NODES:
+            # Новые комнаты extra: только лист 122, access:"door", центр/метка/алиасы на месте.
+            assert n['sheet'] == 122 and n['kind'] == 'room', n
+            assert n.get('access') == 'door' and n.get('building') == 22, n
+            assert isinstance(n.get('label'), str) and n['label'].strip(), n
+            assert n['id'] == f'p:122:{n["label"]}', n
+            cx, cy = n['center']
+            assert 0 <= cx <= w and 0 <= cy <= h, n
+            assert isinstance(n.get('aliases'), list) and n['aliases'], n
+            assert all(isinstance(a, str) and a.strip() for a in n['aliases']), n
+            if 'displayLabel' in n:
+                assert isinstance(n['displayLabel'], str) and n['displayLabel'].strip(), n
+            if 'roomTitle' in n:
+                assert isinstance(n['roomTitle'], str) and n['roomTitle'].strip(), n
+            if 'approachVia' in n:
+                # Сырое указание общей развилки подхода (учитывает JS-ранжирование).
+                assert isinstance(n['approachVia'], str) and n['approachVia'].strip(), n
+                assert n['approachVia'].startswith(f'j:{n["sheet"]}:ex-'), n
+            continue
+        ok_prefix = (n['id'].startswith(f'j:{n["sheet"]}:ex-') or n['id'].startswith('j:102:n5-')
+                     or n['id'] == 's:119:bar')
+        assert ok_prefix, n['id']
         if n['id'] == 's:119:bar':
             assert n['kind'] == 'stairs' and n.get('label'), n
         else:
             assert n['kind'] == 'junction', n
+    assert set(n['id'] for n in doc['nodes'] if n['kind'] == 'room') == OWN_ROOM_NODES, \
+        'extra may add only p:122:522ю, p:122:506ю, p:122:518ю as rooms'
     for p in doc['patches']:
         assert p['id'] in tids, p
         sh = int(p['id'].split(':')[1])
@@ -297,8 +330,12 @@ def validate(doc):
         assert 0 <= x <= w and 0 <= y <= h, p
         if 'access' in p:
             assert p['access'] == 'door', p
+        if 'aliases' in p:
+            assert isinstance(p['aliases'], list) and p['aliases'], p
+            assert all(isinstance(a, str) and a.strip() for a in p['aliases']), p
     tsheet = {n['id']: n['sheet'] for n in tower['nodes']}
     osheet = {n['id']: n['sheet'] for n in doc['nodes']}
+    room_ids = {n['id'] for n in tower['nodes'] if n.get('kind') == 'room'} | OWN_ROOM_NODES
 
     def sheet_of(nid):
         return osheet.get(nid, tsheet.get(nid))
@@ -313,10 +350,32 @@ def validate(doc):
             assert sheet_of(e['a']) == sheet_of(e['b']) and sheet_of(e['a']) in (102, 119, 122), e
             assert e.get('text') and e.get('back'), e
             assert not e.get('via'), e
+            assert 'doorPoint' not in e, e
         else:
             assert sheet_of(e['a']) == sheet_of(e['b']), e
-    assert doc['removeEdges'] == [['j:102:cg0', 'j:102:cg1'], ['j:122:c1d', 'j:122:c2a'],
-                                  ['j:106:lowA', 'j:106:lowB'], ['j:106:lowC', 'j:106:lowD']]
+            w, h = sizes[sheet_of(e['a'])]
+            if 'text' in e or 'back' in e:
+                assert e.get('text') and e.get('back'), e
+            # doorPoint — второй порог комнаты на walk ровно с одной комнатой (px того же листа).
+            if 'doorPoint' in e:
+                room_ends = [end for end in (e['a'], e['b']) if end in room_ids]
+                assert len(room_ends) == 1, e
+                dp = e['doorPoint']
+                assert isinstance(dp, list) and len(dp) == 2, e
+                assert 0 <= dp[0] <= w and 0 <= dp[1] <= h, e
+    assert doc['removeEdges'] == [
+        ['j:102:cg0', 'j:102:cg1'],
+        ['j:106:lowA', 'j:106:lowB'],
+        ['j:106:lowC', 'j:106:lowD'],
+        ['j:122:c1d', 'j:122:c2a'],
+        ['j:122:c2b', 'j:122:c2c'],
+        ['j:122:h1b', 'j:122:c1a'],
+        ['j:122:h1t', 'j:122:h1m'],
+        ['p:122:504аю', 'j:122:h1m'],
+        ['j:122:c1a', 'j:122:c1b'],
+        ['j:122:c1b', 'j:122:c1c'],
+        ['j:122:c1c', 'j:122:c1d'],
+    ]
     return sizes, tower
 
 

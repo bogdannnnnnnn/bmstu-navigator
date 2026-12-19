@@ -377,9 +377,16 @@ function refLabel(x) {
     if (gateUi.isGateNode(x)) return gateUi.gateTitle(x);
     if (x.uncertain) return 'Номер не подтверждён';
     const dl = typeof x.displayLabel === 'string' ? x.displayLabel.trim() : '';
-    if (dl) return dl;
+    const base = dl || (typeof x.label === 'string' ? x.label.trim() : '') || x.title || 'Ориентир';
+    if (x.kind === 'room' && typeof x.roomTitle === 'string') {
+      const title = x.roomTitle.trim();
+      if (title) {
+        const norm = (s) => s.toLowerCase().replace(/ё/g, 'е');
+        if (!norm(base).includes(norm(title))) return `${base} · ${title}`;
+      }
+    }
     if (Number(x.building) === 17 && x.kind === 'poi') return 'Дом физики · Клубный корпус';
-    return x.label || x.title || 'Ориентир';
+    return base;
   }
   return x.number || x.short || x.title || x.id;
 }
